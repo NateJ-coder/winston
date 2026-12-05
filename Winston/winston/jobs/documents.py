@@ -68,6 +68,10 @@ def run_search(job_id: str, params: dict, ctx) -> dict:
         "distinguish": report.get("distinguish"),
         "ruled_out": report["excluded"][:5],
         "warnings": report["warnings"],
+        # Provider availability is separate from coverage: coverage counts documents Winston checked itself.
+        "windows_search": {k: (report.get("windows_search") or {}).get(k)
+                           for k in ("waited_ms", "budget_s", "fallback", "state")},
+        "search_ms": report.get("elapsed_ms"),
     }
     partial = not cov.get("complete", False)
     headline = (f"{report['outcome']}: {len(report['candidates'])} candidate(s); coverage "

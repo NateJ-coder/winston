@@ -343,6 +343,11 @@ def _render_search(r):
         L.append(f"  Unavailable folders: {', '.join(map(str, c['unavailable_folders']))}")
     if c.get("pending"):
         L.append(f"  {c['pending']} document(s) were not read in this pass; the answer may change.")
+    ws = r.get("windows_search") or {}
+    if ws.get("waited_ms") is not None:
+        L.append(f"Windows Search (optional, affects read order only): waited {ws['waited_ms']} ms of "
+                 f"{ws.get('budget_s')} s budget; {'not used — ' + str(ws.get('state')) if ws.get('fallback') else 'used'}. "
+                 f"Total search {r.get('search_ms')} ms.")
     for i, cand in enumerate(r.get("candidates") or [], 1):
         L.append(f"  [{i}] {cand['path']}  (score {cand['score']})")
         why = cand.get("why")

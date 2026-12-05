@@ -27,6 +27,15 @@ def make_ref(root: str, rel: str, sha: str) -> str:
 
 def search(description: str, root: str | None = None, within: str | None = None, limit: int = 5,
            max_reads: int | None = None) -> dict:
+    """Search approved folders. Waiting on Windows Search is capped per call (winsearch.BUDGET)."""
+    with winsearch.search_budget() as budget:
+        report = _search(description, root, within, limit, max_reads)
+    if "folders" in report:
+        report["windows_search"] = budget.summary()
+    return report
+
+
+def _search(description: str, root: str | None, within: str | None, limit: int, max_reads: int | None) -> dict:
     """Search approved folders.
 
     Coverage rule: a definitive "no_match" requires every eligible document in
