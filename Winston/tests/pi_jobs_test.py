@@ -62,14 +62,26 @@ def cli_json(*args):
     return code, json.loads(out) if out.strip() else None, err
 
 
-def wait(pred, timeout=60, every=0.2):
+def dump_worker_stack(why):
+    """Where every non-main thread is waiting (printed before the test gives up)."""
+    import traceback
+    print(f"--- {why}: thread stacks", flush=True)
+    names = {t.ident: t.name for t in threading.enumerate()}
+    for ident, frame in sys._current_frames().items():
+        if names.get(ident) in (None, "MainThread"):
+            continue
+        print(f"[{names.get(ident)}]\n" + "".join(traceback.format_stack(frame)[-6:]), flush=True)
+
+
+def wait(pred, timeout=60, every=0.2, why="condition"):
     end = time.time() + timeout
     while time.time() < end:
         v = pred()
         if v:
             return v
         time.sleep(every)
-    raise AssertionError("timed out")
+    dump_worker_stack(f"timed out waiting for {why}")
+    raise AssertionError(f"timed out waiting for {why}")
 
 
 def status(jid):
@@ -77,7 +89,37 @@ def status(jid):
 
 
 def done(jid):
-    return wait(lambda: (s := status(jid))["state"] in wj.TERMINAL and s)
+    t0 = time.time()
+    s = wait(lambda: (s := status(jid))["state"] in wj.TERMINAL and s, why=f"{jid} to finish")
+    print(f"      timing: {jid} terminal after {time.time() - t0:.1f}s of waiting", flush=True)
+    return s
+
+
+# Job order control (PI_JOBS_ORDER=tariff-first | genesis-first | random). The gate offers queued jobs in
+# file-name order and job IDs end in random hex, so without this the order of the first two jobs is chance.
+ORDER = os.environ.get("PI_JOBS_ORDER", "random")
+_real_uuid4 = wj.uuid.uuid4
+_next_prefix = []
+
+
+class _UuidShim:
+    @staticmethod
+    def uuid4():
+        u = _real_uuid4()
+        if _next_prefix:
+            class U:
+                hex = _next_prefix.pop() * 3 + u.hex[3:]
+            return U
+        return u
+
+
+wj.uuid = _UuidShim
+
+
+def order_tariff():
+    """Make the tariff job ID (submitted in-process) sort before or after the Genesis job when ORDER asks."""
+    if ORDER != "random":
+        _next_prefix.append("0" if ORDER == "tariff-first" else "f")
 
 
 # ------------------------------------------------------------- worker wiring (local pipe, no SSH)
@@ -176,6 +218,7 @@ def main():
             raise OSError("injected: power lost before the job was published")
         return orig(self, folder, name, data)
     wj.State.publish_new = flaky
+    order_tariff()
     try:
         wj.submit_search(STATE, DEVICE, "work-documents", "Genesis COJ tariff letter", request_id="tariff-1")
         crashed = False
@@ -196,8 +239,13 @@ def main():
 
     # ---------------------------------------------------------------- 3 run the worker; search result
     w = wmod.Worker(cfg)
+    first = "tariff" if j_tariff < j1 else "genesis"
+    print(f"      order: gate offers {first} first (PI_JOBS_ORDER={ORDER}); worker starting", flush=True)
     w.start()
-    st = done(j1)
+    # Two jobs are queued before the worker starts and it runs one job at a time, in the gate's job-ID order.
+    # Wait for each in that order so each job's budget covers only that job, not the one queued ahead of it.
+    finished = {jid: done(jid) for jid in sorted([j1, j_tariff])}
+    st = finished[j1]
     local = w.store.get(j1)
     local_summary = json.loads(local["result"])["summary"] if isinstance(local["result"], str) else local["result"]["summary"]
     r = st["result"]
@@ -215,7 +263,7 @@ def main():
     code, txt, _ = cli("status", j1)
     check("status text shows coverage, candidates and how to retrieve",
           "Coverage: PARTIAL" in txt and "[1]" in txt and "retrieve --from-job" in txt)
-    st_t = done(j_tariff)
+    st_t = finished[j_tariff]
     check("the recovered submission ran once", RUNS.get(j_tariff) == 1, st_t["state"])
 
     # ---------------------------------------------------------------- 4 partial coverage with pending documents
