@@ -1,0 +1,24 @@
+# Builds the double-clickable app into .\App\Winston\Winston.exe
+# Works from any checkout location: every path is relative to this script.
+# Python: set WINSTON_PYTHON to a python.exe, otherwise the "py -3.14" launcher or "python" on PATH is used.
+param([switch]$Dev)  # -Dev also installs the test extras (requirements-dev.txt)
+$ErrorActionPreference = "Stop"
+Set-Location $PSScriptRoot
+$venvPy = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
+if (-not (Test-Path $venvPy)) {
+    if ($env:WINSTON_PYTHON) { & $env:WINSTON_PYTHON -m venv .venv }
+    elseif (Get-Command py -ErrorAction SilentlyContinue) { & py -3.14 -m venv .venv }
+    else { & python -m venv .venv }
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $venvPy)) { throw "Could not create .venv (Python 3.14 required)" }
+}
+$req = if ($Dev) { "requirements-dev.txt" } else { "requirements.txt" }
+& $venvPy -m pip install --disable-pip-version-check -q -r (Join-Path $PSScriptRoot $req)
+if ($LASTEXITCODE -ne 0) { throw "pip install -r $req failed" }
+$ui = Join-Path $PSScriptRoot "winston\ui"
+$ico = Join-Path $PSScriptRoot "winston.ico"
+& (Join-Path $PSScriptRoot ".venv\Scripts\pyinstaller.exe") --noconfirm --clean --windowed --name Winston --icon $ico `
+  --add-data "$ui;winston\ui" --hidden-import pystray._win32 `
+  --distpath (Join-Path $PSScriptRoot "App") --workpath (Join-Path $PSScriptRoot "build\work") `
+  --specpath (Join-Path $PSScriptRoot "build") (Join-Path $PSScriptRoot "launch.py")
+if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+Write-Host "Built: $PSScriptRoot\App\Winston\Winston.exe"

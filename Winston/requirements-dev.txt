@@ -1,0 +1,4 @@
+# Test-only extras (SSH loopback stand-in server, lint).
+-r requirements.txt
+paramiko==5.1.0
+pyflakes==4.1.0

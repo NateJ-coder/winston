@@ -1,0 +1,145 @@
+"""Small Windows helpers (ctypes, registry). Per-user only; nothing needs admin."""
+from __future__ import annotations
+
+import ctypes
+import os
+import subprocess
+import threading
+import winreg
+from ctypes import wintypes
+from pathlib import Path
+
+from . import paths
+
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+WINDOW_TITLE = "Winston"
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+RUN_VALUE = "Winston"
+
+_mutex = None
+
+
+def acquire_single_instance() -> bool:
+    """True if we are the only worker for this signed-in user session."""
+    global _mutex
+    name = "Local\\WinstonCompanionWorker"
+    if os.environ.get("WINSTON_HOME"):  # isolated test copy
+        name += "-" + str(abs(hash(os.environ["WINSTON_HOME"])))
+    _mutex = kernel32.CreateMutexW(None, False, name)
+    return ctypes.get_last_error() != 183  # ERROR_ALREADY_EXISTS
+
+
+def message_box(text, title="Winston", yes_no=False) -> bool:
+    MB_YESNO, MB_ICONQUESTION, MB_ICONINFO, MB_TOPMOST, MB_SETFOREGROUND = 0x4, 0x20, 0x40, 0x40000, 0x10000
+    flags = (MB_YESNO | MB_ICONQUESTION if yes_no else MB_ICONINFO) | MB_TOPMOST | MB_SETFOREGROUND
+    return user32.MessageBoxW(None, text, title, flags) == 6  # IDYES
+
+
+# ------------------------------------------------------------ start at sign-in
+def set_start_at_sign_in(enabled: bool):
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+        if enabled:
+            cmd = subprocess.list2cmdline(paths.launcher_command() + ["--background"])
+            winreg.SetValueEx(k, RUN_VALUE, 0, winreg.REG_SZ, cmd)
+        else:
+            try:
+                winreg.DeleteValue(k, RUN_VALUE)
+            except FileNotFoundError:
+                pass
+
+
+def get_start_at_sign_in():
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+            return winreg.QueryValueEx(k, RUN_VALUE)[0]
+    except FileNotFoundError:
+        return None
+
+
+# ---------------------------------------------------------------- the window
+def edge_path():
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            with winreg.OpenKey(hive, r"Software\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe") as k:
+                p = winreg.QueryValueEx(k, None)[0]
+                if Path(p).exists():
+                    return p
+        except FileNotFoundError:
+            continue
+    return None
+
+
+def find_windows(title=WINDOW_TITLE):
+    found = []
+    EnumProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def cb(hwnd, _):
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        buf = ctypes.create_unicode_buffer(256)
+        user32.GetWindowTextW(hwnd, buf, 256)
+        cls = ctypes.create_unicode_buffer(256)
+        user32.GetClassNameW(hwnd, cls, 256)
+        if buf.value == title and cls.value.startswith("Chrome_WidgetWin"):
+            found.append(hwnd)
+        return True
+
+    user32.EnumWindows(EnumProc(cb), 0)
+    return found
+
+
+def focus_window(hwnd):
+    SW_RESTORE = 9
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, SW_RESTORE)
+    # Allow foreground change: briefly attach to the foreground thread's input.
+    fg = user32.GetForegroundWindow()
+    cur = kernel32.GetCurrentThreadId()
+    fg_thread = user32.GetWindowThreadProcessId(fg, None)
+    user32.AttachThreadInput(fg_thread, cur, True)
+    user32.SetForegroundWindow(hwnd)
+    user32.BringWindowToTop(hwnd)
+    user32.AttachThreadInput(fg_thread, cur, False)
+
+
+def close_windows(title=WINDOW_TITLE):
+    WM_CLOSE = 0x10
+    for h in find_windows(title):
+        user32.PostMessageW(h, WM_CLOSE, 0, 0)
+
+
+def launch_window(url: str):
+    edge = edge_path()
+    if edge:
+        args = [edge, f"--app={url}", f"--user-data-dir={paths.ui_profile_dir()}", "--window-size=460,800",
+                "--no-first-run", "--no-default-browser-check", "--disable-extensions",
+                "--disable-sync", "--disable-features=Translate,msEdgeSidebarV2"]
+        subprocess.Popen(args, creationflags=0x08000000, close_fds=True)
+    else:
+        os.startfile(url)
+
+
+# --------------------------------------------------------------- folder picker
+_picker_lock = threading.Lock()
+
+
+def choose_folder(title="Choose a folder", initial=None):
+    """Native folder picker. Returns a path string or None if cancelled."""
+    with _picker_lock:
+        import tkinter
+        from tkinter import filedialog
+        root = tkinter.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        try:
+            p = filedialog.askdirectory(parent=root, title=title, initialdir=initial or str(Path.home()),
+                                        mustexist=True)
+        finally:
+            root.destroy()
+        return str(Path(p)) if p else None
+
+
+def reveal_in_explorer(path: Path):
+    subprocess.Popen(["explorer", "/select,", str(path)])

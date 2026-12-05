@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Winston</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="demoBanner" class="demo-banner" hidden>LOCAL DEMO · synthetic data · simulated Pi — no real connection</div>
+
+  <header class="top">
+    <div class="brand"><span class="brand-mark">W</span><span class="brand-name">WINSTON</span></div>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="home">Home</button>
+      <button class="tab" data-tab="setup">Setup</button>
+      <button class="tab" data-tab="activity">Activity</button>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="hero-copy">
+        <div class="availability" id="stateLine"><i id="stateDot"></i><span id="stateLabel">Starting…</span></div>
+        <h1 id="heroTitle">Winston is getting ready</h1>
+        <p id="stateDetail" class="detail"></p>
+        <div class="hero-actions">
+          <button class="button primary" id="pauseBtn">Pause</button>
+          <button class="button secondary" id="retryBtn" hidden>Retry now</button>
+        </div>
+      </div>
+      <img class="avatar" src="winston-avatar.png" alt="">
+    </section>
+
+    <!-- HOME -->
+    <section class="view active" data-view="home">
+      <div class="card" id="currentCard" hidden>
+        <div class="card-heading"><h3>Working on</h3><span class="tag" id="currentId"></span></div>
+        <ol class="steps" id="steps"></ol>
+      </div>
+
+      <div class="card setup-nudge" id="setupNudge" hidden>
+        <h3>Finish setup</h3>
+        <p>Choose the documents folder Winston may read. You can create a synthetic sample folder to try it.</p>
+        <button class="button primary" data-goto="setup">Open Setup</button>
+      </div>
+
+      <div class="card demo-card" id="demoCard" hidden>
+        <div class="card-heading"><h3>Try it (simulated Pi)</h3><span class="tag sim">SIMULATED</span></div>
+        <p class="muted">These buttons stand in for the Pi until it is enrolled. Every document and person is synthetic.</p>
+        <button class="button primary wide" id="demoSubmit">Prepare Unit 3 Azores email draft</button>
+        <div class="demo-grid">
+          <button class="button secondary" id="demoLink">Drop connection</button>
+          <button class="button secondary" id="demoIdentity">Simulate Pi identity change</button>
+          <button class="button secondary" id="demoRedeliver">Pi re-sends last job</button>
+          <button class="button secondary" id="demoReset">Clear demo queue</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-heading"><h3>Recent jobs</h3><button class="text-button" id="openDrafts">Drafts folder →</button></div>
+        <div id="jobs" class="jobs"><p class="muted">No jobs yet.</p></div>
+      </div>
+    </section>
+
+    <!-- SETUP -->
+    <section class="view" data-view="setup">
+      <div class="card">
+        <div class="card-heading"><h3><span class="num">1</span> Documents folder</h3></div>
+        <div id="folderInfo" class="kv"></div>
+        <div class="row">
+          <button class="button primary" id="chooseFolder">Choose folder…</button>
+          <button class="button secondary" id="createSample">Create sample folder…</button>
+        </div>
+        <p class="muted small">Winston only reads the folder you choose. If it is renamed or moved, choose it again here and waiting jobs continue.</p>
+      </div>
+
+      <div class="card">
+        <div class="card-heading"><h3><span class="num">2</span> Connect to the Pi</h3><span class="tag" id="enrollTag"></span></div>
+        <p class="muted small" id="enrollIntro"></p>
+        <form id="enrollForm" class="form" autocomplete="off">
+          <label>Pi address<input name="host" placeholder="name or IP address" required></label>
+          <div class="form-row">
+            <label>Port<input name="port" value="22" inputmode="numeric"></label>
+            <label>Worker account<input name="user" placeholder="account on the Pi" required></label>
+          </div>
+          <button class="button secondary" type="submit">Read Pi identity</button>
+        </form>
+        <div id="enrollStep2" hidden>
+          <p class="small"><strong>The Pi presented:</strong></p>
+          <ul id="fpList" class="fp"></ul>
+          <p class="small">Give this line to the Pi administrator. It lets this device's own key run only the Winston job interface:</p>
+          <textarea id="akLine" readonly rows="4"></textarea>
+          <button class="text-button" id="copyAk" type="button">Copy line</button>
+          <label class="small">Fingerprint shown <em>on the Pi itself</em><input id="fpConfirm" placeholder="SHA256:…"></label>
+          <button class="button primary" id="enrollConfirm" type="button">Confirm and enroll</button>
+        </div>
+        <p id="enrollMsg" class="msg"></p>
+        <button class="text-button" id="useDemo" hidden>Use local demo instead</button>
+      </div>
+
+      <div class="card">
+        <div class="card-heading"><h3><span class="num">3</span> Start with Windows</h3></div>
+        <label class="switch"><input type="checkbox" id="startAtSignIn"><span></span>Start Winston when I sign in</label>
+        <p class="muted small">Runs as you, in the tray. No administrator rights needed.</p>
+      </div>
+
+      <div class="card">
+        <div class="card-heading"><h3>Drafts</h3></div>
+        <div id="draftsInfo" class="kv"></div>
+        <div class="row"><button class="button primary" id="finishSetup">Done</button></div>
+      </div>
+    </section>
+
+    <!-- ACTIVITY -->
+    <section class="view" data-view="activity">
+      <div class="card">
+        <div class="card-heading"><h3>Activity</h3><span class="muted small" id="pidInfo"></span></div>
+        <ul id="events" class="events"></ul>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span class="muted small">Closing this window keeps Winston running in the tray.</span>
+    <button class="text-button danger" id="quitBtn">Quit Winston…</button>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="gone" id="gone" hidden><div><h2>Winston has stopped</h2><p>Open Winston again from the Start menu or the app shortcut.</p></div></div>
+  <script src="app.js"></script>
+</body>
+</html>
