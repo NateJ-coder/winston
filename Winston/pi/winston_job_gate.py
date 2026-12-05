@@ -12,9 +12,14 @@ client asks for is ignored; this program only speaks newline-delimited JSON:
   {"op":"hello"} {"op":"poll","wait":20} {"op":"progress",...} {"op":"result",...}
 
 Jobs live as JSON files under the state directory (on the Pi system disk):
-  queue/<job-id>.json   {"id","kind","params","state":"queued|leased|done","lease_until"}
+  queue/<job-id>.json   {"id","kind","params","device","state":"queued|leased|done","lease_until",
+                         "progress": last {"status","text","at"} reported by the device}
   results/<job-id>.json last result reported by the device
   checkins/<device>.json last time the device was seen
+
+New jobs are published by the operator tool (winston_jobs.py), never by this
+gate. A device can only lease, report progress on, and report results for its
+own jobs (or jobs with no device set).
 """
 from __future__ import annotations
 
@@ -38,7 +43,14 @@ class Gate:
     def _write(self, path: Path, data):
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, indent=1))
-        os.replace(tmp, path)
+        for attempt in range(20):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:  # Windows test hosts only: target briefly open by a reader. Never on Linux.
+                if attempt == 19:
+                    raise
+                time.sleep(0.05)
 
     def _checkin(self):
         self._write(self.dir / "checkins" / f"{self.device}.json", {"device": self.device, "seen": time.time()})
@@ -57,6 +69,19 @@ class Gate:
                 return {"id": j["id"], "kind": j["kind"], "params": j["params"]}
         return None
 
+    def _own_job(self, msg: dict):
+        """Queue file and job for an ID reported by this device, or (None, None)."""
+        jid = str(msg.get("id", ""))
+        if not jid or "/" in jid or "\\" in jid or jid.startswith("."):
+            return None, None
+        f = self.dir / "queue" / f"{jid}.json"
+        if not f.exists():
+            return None, None
+        j = json.loads(f.read_text())
+        if j.get("device") not in (None, self.device):
+            return None, None
+        return f, j
+
     def handle(self, msg: dict) -> dict:
         op = msg.get("op")
         self._checkin()
@@ -64,7 +89,7 @@ class Gate:
             # Jobs leased to this device in an earlier session are offered again.
             for f in (self.dir / "queue").glob("*.json"):
                 j = json.loads(f.read_text())
-                if j["state"] == "leased":
+                if j["state"] == "leased" and j.get("device") in (None, self.device):
                     j["state"] = "queued"
                     self._write(f, j)
             return {"ok": True, "server": "winston-pi"}
@@ -77,13 +102,19 @@ class Gate:
                     return {"ok": True, "job": job}
                 time.sleep(0.5)
         if op == "progress":
+            # Recorded so the operator can see the current step or a question the worker is waiting on
+            # (needs_input / waiting_folder). Never changes the job state.
+            f, j = self._own_job(msg)
+            if f and j["state"] != "done":
+                j["progress"] = {"status": str(msg.get("status", ""))[:40], "text": str(msg.get("text", ""))[:500],
+                                 "at": time.time()}
+                self._write(f, j)
             return {"ok": True}
         if op == "result":
-            jid = str(msg.get("id", ""))
-            f = self.dir / "queue" / f"{jid}.json"
-            if not jid or "/" in jid or not f.exists():
+            f, j = self._own_job(msg)
+            if not f:
                 return {"ok": False, "error": "unknown job"}
-            j = json.loads(f.read_text())
+            jid = j["id"]
             res = self.dir / "results" / f"{jid}.json"
             dup = res.exists()
             j["state"] = "done"
