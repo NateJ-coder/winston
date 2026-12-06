@@ -175,6 +175,35 @@ class CaseMemory:
         self.db.commit()
         return {"case_id": case_id, "property_id": property_id, "unit": unit, "title": title}
 
+    def cases(self) -> list[dict]:
+        return [dict(row) for row in self.db.execute("SELECT * FROM cases ORDER BY id")]
+
+    def case_subject(self, case_id: str) -> str:
+        """The case title and what was requested, for matching a new request by subject."""
+        rows = self.db.execute("SELECT title FROM cases WHERE id=? UNION ALL SELECT request_text FROM actions WHERE case_id=?",
+                               (case_id, case_id))
+        return " ".join(row[0] for row in rows)
+
+    def open_actions(self) -> list[dict]:
+        """Unfinished obligations across every case, with who asked and when."""
+        rows = self.db.execute(
+            "SELECT a.*, e.occurred_at, e.metadata FROM actions a JOIN evidence e ON e.id=a.created_event_id "
+            "WHERE a.status IN ('candidate','open','waiting') ORDER BY e.occurred_at, a.id")
+        return [
+            {
+                "kind": "case",
+                "id": row["id"],
+                "case_id": row["case_id"],
+                "text": row["request_text"],
+                "status": row["status"],
+                "due_at": row["due_at"],
+                "asked_at": row["occurred_at"],
+                "asked_by": json.loads(row["metadata"]).get("from"),
+                "responsible": row["responsible"],
+            }
+            for row in rows
+        ]
+
     def set_source_coverage(
         self, source: str, available: bool, covered_through: str | None, detail: str
     ) -> dict:
@@ -771,13 +800,13 @@ class CaseMemory:
                 }
                 for action in candidates
             ],
-            "closure_review": self._closure_review(case_id),
+            "closure_review": self.closure_review(case_id),
             "coverage": coverage,
             "archive_cutoff": self.archive_cutoff(),
             "unknowns": self._unknowns(case_id, coverage),
         }
 
-    def _closure_review(self, case_id: str) -> list[dict]:
+    def closure_review(self, case_id: str) -> list[dict]:
         """Completed actions whose closing evidence has since changed or turned out not to belong."""
         rows = self.db.execute(
             """SELECT a.id, a.request_text, a.closed_by_event_id, c.relevance,

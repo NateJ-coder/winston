@@ -10,6 +10,7 @@ The detailed working plan is kept privately outside this repository. This file h
 | --- | --- | --- |
 | Pi service | Raspberry Pi 5 | Conversations, desk UI, touch, audio, scheduler and the durable job queue. Writable job state lives on the system disk. |
 | Desk UI | `desk/` | The on-screen companion with an animated 3D model (`desk/assets/Winston_animated_v2.glb`). |
+| Shared core | `core/` | Cases, job records, tasks, priorities, email reading and drafts. Runs offline today; not yet called by the Pi service or the worker. |
 | Windows worker | `Winston/` | A per-user tray app on the PC. It owns an outbound SSH connection to the Pi, polls a restricted job interface, and runs approved typed jobs on local files. |
 | Pi job gate | `pi/winston_job_gate.py` | The forced command behind the worker's SSH key. It speaks only the JSON job protocol: `hello`, `poll`, `progress`, `result`. |
 
@@ -31,22 +32,39 @@ Design rules:
 
 ## Milestones
 
+Updated 6 December 2026. "Sample data" means invented files and messages, with no real account.
+
 | # | Milestone | Status |
 | --- | --- | --- |
-| 1 | Windows worker 0.1.0: tray lifecycle, pause/resume, capped-backoff reconnect, SSH enrollment, durable job store | Done. Tested against a simulated Pi and a local SSH stand-in server. |
-| 2 | First typed job: combine two years of financial statements for one unit and prepare an email draft. Rejects a wrong-unit decoy and a superseded version, and verifies the attachment. | Done on **synthetic fixtures only**. |
-| 3 | Document search and retrieval (`winston.docsearch`) with coverage reporting, run as worker jobs | Done on **synthetic fixtures only**. |
-| 4 | First boot of the Pi, maintenance SSH, enrolling the worker against the real job gate | In progress (hardware) |
-| 5 | Audio (two I2S microphones), touch display and Bluetooth playback. One spoken conversation turn runs a job end-to-end. | Pending |
-| 6 | Mail and calendar integration with the principal's authorized identity: a real draft, a known document, a daily brief | Pending |
-| 7 | Messaging channel: the same job from a test handset, plus status, duplicates, away-mode intake and urgent escalation | Pending |
-| 8 | Handover: enroll the principal's PC, verify file coverage and restart behaviour, signed updates and rollback | Pending |
+| 1 | Windows worker: tray app, reconnect, enrollment, durable jobs | Done |
+| 2 | Combine two years of statements into a draft (one fixed job) | Done on sample data |
+| 3 | Document search with coverage reporting | Done on sample data |
+| 4 | Real Pi and enrolled worker: search and version check end to end | Done 5 December (v0.1.0) on sample data. The file itself is not transferred yet. |
+| 5 | Offline core: case memory, case finder, job records, tasks, priorities, briefing, file tools, email drafts | Done on sample data. Not connected to the worker, Pi or desk screen. |
+| 6 | Typed conversation that chooses between the tested tools | **Next.** Needs a model account and key. |
+| 7 | First real sources on the principal's PC: one approved folder, then read email and create drafts | Pending. Needs the Outlook type, sign-in and agreed folders. |
+| 8 | Messaging channel and away mode, using the same jobs and priorities | Pending. Needs a messaging account and test handset. |
+| 9 | Voice: microphone, touch and speaker on top of the typed conversation | Pending. Needs working audio hardware. |
+| 10 | Handover: restart behaviour, updates and rollback | Pending |
+
+Later ideas are in [PROSPECTIVE-PROJECTS.md](PROSPECTIVE-PROJECTS.md). The design behind case memory is in [context-building](context-building/README.md).
+
+## Known gaps
+
+- The knowledge base is not imported. Its entries should start as "to confirm"; current ownership should come from the property system.
+- Cases and their property and unit are still supplied by the caller. Reading them from a new email is part of milestone 6.
+- Priorities use fixed rules and word lists. They need tuning with the principal's own examples.
+- No OCR, old `.doc`/`.xls` files or password-protected files. Workbooks with charts, images or pivot tables are left for Excel.
+
+## Housekeeping
+
+- The worker stays in `Winston/` while the installed app runs from `Winston/App`. Rename it to `worker/` at the next planned rebuild.
+- The Pi scripts moved from `Winston/pi/` to `pi/`. The copies already on the Pi are unaffected.
 
 ## Hardware tests still pending
 
-- Real Pi enrollment
 - Network disconnect and Pi reboot recovery
-- PC sleep/wake
+- PC sleep and wake
 - Actual start at sign-in
 
 ## About the examples

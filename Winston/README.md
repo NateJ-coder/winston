@@ -89,7 +89,7 @@ Dependencies are pinned in `requirements.txt` (runtime + PyInstaller) and `requi
 - `tests\ssh_loopback_test.py` tests the real Windows OpenSSH client against a local paramiko test server. It needs `WINSTON_HOME` set to a scratch folder.
 - `WINSTON_TEST_API=1` lets test scripts pass folder paths instead of using the picker. Normal launches ignore it.
 
-Not in this build: Outlook/Graph, sending, external HDD changes, automatic updates.
+Not in this build: Outlook/Graph, sending, external HDD changes, automatic updates. `winston/filetools.py` (create, edit and combine files) is tested from source but is not a worker job yet.
 
 ## Document search tool (`winston.docsearch`)
 

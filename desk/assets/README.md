@@ -15,7 +15,7 @@
 **Regenerate the runtime GLB from the committed input:**
 
 ```powershell
-blender --background --python deskssetsework_winston_v2.py
+blender --background --python desk\assets\rework_winston_v2.py
 ```
 
 Or open `Winston_animated_clean.blend`, then run the script from the Scripting tab. The assets folder comes from `WINSTON_ASSETS` if set, otherwise from the script's folder, otherwise from the folder of the open `.blend`. No machine path is hard-coded.
