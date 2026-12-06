@@ -64,4 +64,4 @@ If a command fails or the connection drops, re-run it with the same `--request-i
 
 ## Tests
 
-`tests/pi_jobs_test.py` runs the committed gate as a subprocess, the real worker loop, job store and document runners, and this tool's CLI. Everything is in a temporary state directory with synthetic files. Only SSH is replaced, by a local pipe.
+`Winston/tests/pi_jobs_test.py` runs the committed gate as a subprocess, the real worker loop, job store and document runners, and this tool's CLI. Everything is in a temporary state directory with synthetic files. Only SSH is replaced, by a local pipe.

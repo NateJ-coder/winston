@@ -14,7 +14,7 @@ from pathlib import Path
 
 import paramiko
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pi"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "pi"))
 from winston_job_gate import Gate  # noqa: E402
 
 

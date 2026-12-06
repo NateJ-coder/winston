@@ -1,4 +1,4 @@
-# Winston — one repository for the desk UI (root) and the Windows worker / Pi gate (Winston/).
+# Winston — one repository: desk/ (screen), Winston/ (Windows worker), pi/ (Pi side), core/ (shared logic).
 # Rules are anchored where possible so they do not hide source elsewhere.
 
 # ---------------------------------------------------------------- Python
@@ -81,11 +81,11 @@ credentials*.json
 /WINSTON-ROADMAP.md
 
 # ---------------------------------------------------------------- Assets kept local only (originals stay on disk)
-# Committed in ordinary Git (see assets/README.md): Winston_animated_v2.glb (runtime),
+# Committed in ordinary Git (see desk/assets/README.md): Winston_animated_v2.glb (runtime),
 # Winston_animated_v2.blend (editable), Winston_animated_clean.blend (input to rework_winston_v2.py).
 # Older models, unused exports and videos:
-/assets/Winston_animated.blend
-/assets/Winston_rigged.blend
-/assets/Winston_animated.glb
-/assets/Winston_animated_clean.glb
-/assets/Videos/
+/desk/assets/Winston_animated.blend
+/desk/assets/Winston_rigged.blend
+/desk/assets/Winston_animated.glb
+/desk/assets/Winston_animated_clean.glb
+/desk/assets/Videos/

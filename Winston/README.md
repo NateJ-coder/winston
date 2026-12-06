@@ -42,7 +42,7 @@ In demo mode each state is prefixed “Simulated ·”.
 
 - **Device key** `%LOCALAPPDATA%\Winston\Companion\device\winston_device_ed25519` is created on first enrollment and ACL-restricted to the user. It is separate from `~/.ssh` and any administrator key; the user's ssh config, agent and known_hosts are bypassed (`-F none`, `IdentityAgent=none`, `IdentitiesOnly`).
 - **Host key verification:** enrollment reads the Pi's key with `ssh-keyscan`. The user then types the fingerprint shown on the Pi itself. Only a match is pinned, in the app's own known_hosts. After that `StrictHostKeyChecking=yes`, so a changed key stops the connection.
-- **Restricted interface:** on the Pi the key is installed with `restrict,command="…winston-job-gate --device <id>"`, so it can only speak the JSON job protocol (`hello`, `poll`, `progress`, `result`). See `pi/winston_job_gate.py`.
+- **Restricted interface:** on the Pi the key is installed with `restrict,command="…winston-job-gate --device <id>"`, so it can only speak the JSON job protocol (`hello`, `poll`, `progress`, `result`). See `../pi/winston_job_gate.py`.
 - **Typed jobs only:** the worker never executes commands from the Pi. Unknown job kinds are rejected.
 - **Local window API:** bound to 127.0.0.1, with a per-run random token and Host-header check.
 - **No machine details in code:** the Pi address, account, fingerprint, folders and sender mailbox live in `%LOCALAPPDATA%\Winston\Companion\config.json`. The Windows OpenSSH client is located via `%SystemRoot%`.
@@ -68,7 +68,7 @@ The synthetic sample includes:
 
 ## Pi side (pending hardware)
 
-1. Create a worker account on the Pi, for example `winston-worker`. Install `pi/winston_job_gate.py` as `/usr/local/lib/winston/winston-job-gate` (executable). Its state directory defaults to `/var/lib/winston/jobs` on the system disk.
+1. Create a worker account on the Pi, for example `winston-worker`. Install `../pi/winston_job_gate.py` as `/usr/local/lib/winston/winston-job-gate` (executable). Its state directory defaults to `/var/lib/winston/jobs` on the system disk.
 2. In Setup → *Connect to the Pi*, enter the address, port and worker account, then click **Read Pi identity**.
 3. Paste the shown `authorized_keys` line into the worker account's `~/.ssh/authorized_keys`.
 4. On the Pi, run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Type that fingerprint into Setup and click **Confirm and enroll**.
@@ -130,5 +130,5 @@ The background worker runs these typed jobs from the Pi job queue, including wit
 
 - **Partial searches:** a `doc_search` with incomplete coverage finishes with job status `partial`. The Pi sees the pending count.
 - **Full report:** the local job store keeps the full report with all evidence.
-- **One result per job:** the Pi (simulated and `pi/winston_job_gate.py`) records the first result for a job ID and counts later duplicate reports without overwriting.
+- **One result per job:** the Pi (simulated and `../pi/winston_job_gate.py`) records the first result for a job ID and counts later duplicate reports without overwriting.
 - **Tests:** `tests\worker_docsearch_demo.py` drives the packaged exe in an isolated profile.

@@ -27,7 +27,7 @@ os.environ.update(WINSTON_HOME=str(TMP / "home"), WINSTON_DRAFTS=str(TMP / "draf
                   WINSTON_BACKOFF_BASE="0.3", WINSTON_BACKOFF_CAP="2")
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(PROJ))
-sys.path.insert(0, str(PROJ / "pi"))
+sys.path.insert(0, str(PROJ.parent / "pi"))
 
 import openpyxl  # noqa: E402
 from docsearch_fixtures import build  # noqa: E402
@@ -40,8 +40,8 @@ from winston.jobs import azores  # noqa: E402
 from winston.pdfmini import write_pdf  # noqa: E402
 from winston.transport import SshTransport  # noqa: E402
 
-GATE = PROJ / "pi" / "winston_job_gate.py"
-TOOL = PROJ / "pi" / "winston_jobs.py"
+GATE = PROJ.parent / "pi" / "winston_job_gate.py"
+TOOL = PROJ.parent / "pi" / "winston_jobs.py"
 GENESIS = "Find the files that explain how we calculated the Genesis COJ bills in 2022 and 2023."
 RESULTS = []
 

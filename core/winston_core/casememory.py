@@ -1,4 +1,4 @@
-"""Offline, source-linked case memory for the Windows companion.
+"""Offline, source-linked case memory.
 
 The database is a derived working copy. Source evidence remains elsewhere and
 is represented by stable source IDs, dates, locations and optional hashes.

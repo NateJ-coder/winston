@@ -9,9 +9,9 @@ The detailed working plan is kept privately outside this repository. This file h
 | Part | Where | Responsibility |
 | --- | --- | --- |
 | Pi service | Raspberry Pi 5 | Conversations, desk UI, touch, audio, scheduler and the durable job queue. Writable job state lives on the system disk. |
-| Desk UI | repository root (`index.html`, `app.js`, `winston-3d.js`, `assets/`) | The on-screen companion with an animated 3D model (`assets/Winston_animated_v2.glb`). |
+| Desk UI | `desk/` | The on-screen companion with an animated 3D model (`desk/assets/Winston_animated_v2.glb`). |
 | Windows worker | `Winston/` | A per-user tray app on the PC. It owns an outbound SSH connection to the Pi, polls a restricted job interface, and runs approved typed jobs on local files. |
-| Pi job gate | `Winston/pi/winston_job_gate.py` | The forced command behind the worker's SSH key. It speaks only the JSON job protocol: `hello`, `poll`, `progress`, `result`. |
+| Pi job gate | `pi/winston_job_gate.py` | The forced command behind the worker's SSH key. It speaks only the JSON job protocol: `hello`, `poll`, `progress`, `result`. |
 
 Design rules:
 

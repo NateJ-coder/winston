@@ -8,8 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from winston.casememory import CaseMemory, CaseMemoryError, SOURCES  # noqa: E402
-from winston.pdfmini import write_pdf  # noqa: E402
+from winston_core.casememory import CaseMemory, CaseMemoryError, SOURCES  # noqa: E402
 
 
 RESULTS = []
@@ -39,10 +38,7 @@ def write_synthetic_files(root: Path) -> dict[str, Path]:
         encoding="utf-8",
     )
     wrong = files / "Unit 3 - Riverside Lodge statement.pdf"
-    write_pdf(
-        wrong,
-        [["SYNTHETIC", "Riverside Lodge, Unit 3", "Service charge statement 2025"]],
-    )
+    wrong.write_text("SYNTHETIC - Riverside Lodge, Unit 3 - Service charge statement 2025", encoding="utf-8")
     ack = files / "acknowledgment-both-statements.eml"
     ack.write_text(
         "From: manager@example.invalid\n"
