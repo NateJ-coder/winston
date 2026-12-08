@@ -1,0 +1,182 @@
+"""Maintainer feedback and digests. Reports use job metadata only."""
+from collections import Counter
+from datetime import datetime, time as day_time, timedelta, timezone
+import json
+import os
+import re
+import time
+
+
+LOCAL = timezone(timedelta(hours=2), "SAST")
+PREFIX = re.compile(r"^just let nate know\b[\s,:-]*", re.I)
+EVENTS = ("operator_feedback", "maintenance_daily", "maintenance_weekly", "maintenance_incident")
+GROUPS = {
+    "doc_search": "file searches", "filepath_search": "file searches",
+    "file_index_status": "index checks", "doc_retrieve": "file checks",
+    "file_edit_copy": "document edits", "azores_financials_draft": "drafts",
+    "screen_observe": "screen help", "screen_watch": "screen help",
+    "screen_describe_latest": "screen help", "troubleshoot": "troubleshooting",
+    "file_ocr": "OCR", "microsoft365_check_one": "mail checks",
+    "screen_open_file": "files opened", "screen_summary_note": "notes",
+}
+
+
+def install(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS maintenance_dispatch (
+        key TEXT PRIMARY KEY, outbox_id INTEGER UNIQUE, expires REAL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS technical_incidents (
+        key TEXT PRIMARY KEY, operator TEXT NOT NULL, category TEXT NOT NULL,
+        outbox_id INTEGER, last_notice TEXT NOT NULL DEFAULT 'pending')""")
+
+
+def record_incident(db, key, operator, category, now):
+    """Record a redacted alert and the operator follow-up in the caller's transaction."""
+    db.execute("""INSERT OR IGNORE INTO technical_incidents(key,operator,category)
+                  VALUES(?,?,?)""", (key, operator, category))
+    incident = db.execute("SELECT * FROM technical_incidents WHERE key=?", (key,)).fetchone()
+    if incident["outbox_id"]:
+        row = db.execute("SELECT state FROM outbox WHERE id=?", (incident["outbox_id"],)).fetchone()
+        return row["state"] if row else "route_unavailable"
+    try:
+        state = enqueue(
+            db, key, "maintenance_incident",
+            f"Winston technical alert: {category}. Reference: {key}. No client content included.",
+            now,
+        )
+    except ValueError:
+        db.execute("DELETE FROM maintenance_dispatch WHERE key=? AND outbox_id IS NULL", (key,))
+        return "route_unavailable"
+    dispatch = db.execute("SELECT outbox_id FROM maintenance_dispatch WHERE key=?", (key,)).fetchone()
+    if dispatch and dispatch["outbox_id"]:
+        db.execute("UPDATE technical_incidents SET outbox_id=?,last_notice=? WHERE key=?",
+                   (dispatch["outbox_id"], state if state == "blocked_opt_out" else "pending", key))
+    return state
+
+
+def enqueue(db, key, event, body, now, expires=None):
+    """Create the deduplication record and outbox entry in the same transaction."""
+    if not db.execute("INSERT OR IGNORE INTO maintenance_dispatch(key,expires) VALUES(?,?)",
+                      (key, expires)).rowcount:
+        return "already recorded"
+    contact = db.execute("SELECT * FROM contacts WHERE role='maintainer'").fetchone()
+    if not contact or event not in json.loads(contact["events"]):
+        raise ValueError("Maintainer event routing needs configuration")
+    state = "blocked_opt_out" if contact["opted_out"] else "queued"
+    oid = db.execute("""INSERT INTO outbox(recipient,role,event,body,kind,state,created,updated)
+        VALUES(?,'maintainer',?,?,'maintenance',?,?,?)""",
+        (contact["e164"], event, body, state, now, now)).lastrowid
+    db.execute("UPDATE maintenance_dispatch SET outbox_id=? WHERE key=?", (oid, key))
+    return state
+
+
+def record_feedback(db, key, note, now):
+    note = " ".join(note.split())
+    if not 0 < len(note) <= 480:
+        return "What should I tell Nate? Use up to 480 characters."
+    try:
+        state = enqueue(db, key, EVENTS[0], "Craige asked me to let you know: " + note, now)
+    except ValueError:
+        # Roll back the dedupe reservation so a later retry can succeed.
+        db.execute("DELETE FROM maintenance_dispatch WHERE key=? AND outbox_id IS NULL", (key,))
+        return "Nate’s feedback route needs setup. Please try again later."
+    if state == "blocked_opt_out":
+        return "Nate has paused WhatsApp notifications."
+    return "Your note is recorded for Nate. WhatsApp delivery is pending."
+
+
+def accept_desk_notes(gateway, now):
+    directory = gateway.state_dir / "maintenance-feedback" / gateway.device
+    for path in sorted(directory.glob("*.json"))[:30]:
+        note = json.loads(path.read_text(encoding="utf-8"))["message"]
+        with gateway.store.connect() as db:
+            result = record_feedback(db, f"desk/{gateway.device}/{path.stem}", note, now)
+        if "needs setup" in result:
+            return
+        path.unlink(missing_ok=True)
+
+
+def compose(gateway, start, end, weekly):
+    outcomes, activities, trouble = Counter(), Counter(), Counter()
+    for path in (gateway.state_dir / "results").glob("*.json"):
+        if not start.timestamp() <= path.stat().st_mtime < end.timestamp():
+            continue
+        queue = gateway.state_dir / "queue" / path.name
+        if not queue.exists():
+            continue
+        job = json.loads(queue.read_text(encoding="utf-8"))
+        if job.get("device") != gateway.device:
+            continue
+        group = GROUPS.get(job.get("kind"), "other tools")
+        status = job.get("status")
+        if status not in {"completed", "partial", "failed", "rejected"}:
+            continue
+        outcomes[status] += 1
+        activities[group] += 1
+        if status in {"failed", "partial"}:
+            trouble[group] += 1
+    title = "Week of" if weekly else "Daily report for"
+    lines = [f"{title} {start:%d %b}: {sum(activities.values())} finished jobs on Craige’s worker.",
+             f"{outcomes['completed']} completed, {outcomes['partial']} partial, "
+             f"{outcomes['failed']} failed, {outcomes['rejected']} rejected."]
+    def top(counts):
+        return ", ".join(f"{name} ({count})" for name, count in counts.most_common(3))
+    if activities:
+        lines.append("Activity: " + top(activities) + ".")
+    if trouble:
+        lines.append("Check: " + top(trouble) + ".")
+    with gateway.store.connect() as db:
+        counts = dict(db.execute("""SELECT event,COUNT(*) FROM outbox WHERE role='maintainer'
+            AND event IN ('maintenance_incident','operator_feedback') AND created>=? AND created<?
+            GROUP BY event""", (start.timestamp(), end.timestamp())).fetchall())
+    incidents = counts.get("maintenance_incident", 0)
+    if incidents:
+        lines.append(f"Technical alerts recorded: {incidents}.")
+    if weekly and counts.get("operator_feedback"):
+        lines.append(f"Notes from Craige: {counts['operator_feedback']}.")
+    return " ".join(lines), bool(activities or counts) if weekly else bool(trouble)
+
+
+def report_tick(gateway, now):
+    local = datetime.fromtimestamp(now, LOCAL)
+    if local.hour < 8:
+        return
+    end = datetime.combine(local.date(), day_time.min, LOCAL)
+    weekly = local.weekday() == 0
+    start = end - timedelta(days=7 if weekly else 1)
+    event = EVENTS[2 if weekly else 1]
+    key = f"{event}/{start.date()}"
+    with gateway.store.connect() as db:
+        if db.execute("SELECT 1 FROM maintenance_dispatch WHERE key=?", (key,)).fetchone():
+            return
+        body, useful = compose(gateway, start, end, weekly)
+        if useful:
+            enqueue(db, key, event, body, now, (end + timedelta(days=1)).timestamp())
+        else:
+            db.execute("INSERT OR IGNORE INTO maintenance_dispatch(key) VALUES(?)", (key,))
+
+
+def claim_delivery(gateway, row):
+    """Only a current, enrolled maintainer may receive a note or digest."""
+    now = time.time()
+    with gateway.store.connect() as db:
+        if not db.execute("""UPDATE outbox SET state='submitting' WHERE id=?
+                AND state IN ('queued','retry','blocked_service_window')""", (row["id"],)).rowcount:
+            return False
+        c = db.execute("SELECT * FROM contacts WHERE role='maintainer'").fetchone()
+        record = db.execute("SELECT expires FROM maintenance_dispatch WHERE outbox_id=?", (row["id"],)).fetchone()
+        if not c or c["e164"] != row["recipient"] or row["event"] not in json.loads(c["events"]):
+            state = "blocked_contact"
+        elif c["opted_out"]:
+            state = "blocked_opt_out"
+        elif record and record["expires"] and now >= record["expires"]:
+            state = "expired"
+        elif c["last_inbound"] > now - 86400:
+            return True
+        else:
+            sid = os.environ.get("WINSTON_TEMPLATE_" + row["event"].upper(), "")
+            if re.fullmatch(r"HX[0-9a-fA-F]{32}", sid):
+                row["content_sid"] = sid
+                return True
+            state = "blocked_service_window"
+        db.execute("UPDATE outbox SET state=?,updated=? WHERE id=?", (state, now, row["id"]))
+        return False

@@ -32,7 +32,7 @@ function hydrateIcons(root = document) {
 const pageData = {
   tasks: {
     icon: 'check', title: 'Tasks', subtitle: 'A clear place for everything that needs doing.',
-    hero: 'Your priorities, thoughtfully organized.', copy: 'Winsotn keeps the important work moving, quietly handling dependencies, reminders, and next steps.',
+    hero: 'Your priorities, thoughtfully organized.', copy: 'Winston keeps the important work moving, quietly handling dependencies, reminders, and next steps.',
     stats: [['Open', '6', '2 due today'], ['In progress', '3', 'Making good progress'], ['Completed', '24', 'This month']],
     rows: [['Send revised brand proposal', 'Client work · Due today', 'High'], ['Prepare interview questions', 'Hiring · Tomorrow', 'Medium'], ['Review Q4 team goals', 'Leadership · Due today', 'High']]
   },
@@ -44,31 +44,31 @@ const pageData = {
   },
   mail: {
     icon: 'mail', title: 'Email', subtitle: 'A calmer inbox with the important work surfaced.',
-    hero: 'Good communication, with less effort.', copy: 'Winsotn groups your mail, flags what matters, and prepares thoughtful replies in your voice.',
+    hero: 'Good communication, with less effort.', copy: 'Winston groups your mail, flags what matters, and prepares thoughtful replies in your voice.',
     stats: [['Needs a response', '4', '1 marked urgent'], ['For your review', '7', 'Summaries ready'], ['Archived today', '12', 'Handled with care']],
     rows: [['Alex Lin · Re: The proposal looks great', 'Can we schedule a quick call to walk through it?', '9:42'], ['Helena Moore · Design research notes', 'I’ve attached the findings from our latest sessions.', '8:16'], ['Quarterly · December edition', 'Ideas, updates, and projects worth following.', 'Yesterday']]
   },
   calendar: {
     icon: 'calendar', title: 'Calendar', subtitle: 'Protect time for what matters.',
-    hero: 'Your day has room to breathe.', copy: 'Plan meetings, reserve focus time, and let Winsotn prepare the context before you arrive.',
+    hero: 'Your day has room to breathe.', copy: 'Plan meetings, reserve focus time, and let Winston prepare the context before you arrive.',
     stats: [['Today', '3', 'Events planned'], ['Focus time', '90m', 'Protected this morning'], ['Open space', '2.5h', 'Available after lunch']],
     rows: [['10:00 · Product design sync', 'Design room · 4 guests', 'In 25 min'], ['11:30 · Focus time', 'Project proposal · 90 minutes', 'Protected'], ['14:00 · Lunch with Maya', 'The Greenhouse', 'Confirmed']]
   },
   memory: {
     icon: 'sparkle', title: 'Memory', subtitle: 'Context that grows with you.',
-    hero: 'The useful details, remembered.', copy: 'Winsotn connects preferences, people, projects, and decisions so every answer feels more relevant.',
+    hero: 'The useful details, remembered.', copy: 'Winston connects preferences, people, projects, and decisions so every answer feels more relevant.',
     stats: [['Memories', '128', 'Across 6 topics'], ['Connections', '46', 'People and projects'], ['Added this week', '9', 'All reviewable']],
     rows: [['Work preferences', 'Craige prefers concise updates before 9am', 'Last used today'], ['Important people', 'Maya leads product design at Northstar', 'Connected'], ['Active projects', 'Project Atlas · Discovery phase', 'Updated Monday']]
   },
   jobs: {
     icon: 'briefcase', title: 'Jobs', subtitle: 'Delegate the work and follow its progress.',
-    hero: 'Working quietly in the background.', copy: 'Set a job in motion, review its plan, and let Winsotn report back when there is something meaningful to see.',
+    hero: 'Working quietly in the background.', copy: 'Set a job in motion, review its plan, and let Winston report back when there is something meaningful to see.',
     stats: [['Running', '2', 'No attention needed'], ['Scheduled', '3', 'Starting this week'], ['Completed', '17', 'In your review queue']],
     rows: [['Research competitor launches', 'Scanning 18 trusted sources', 'Running'], ['Prepare weekly project digest', 'Scheduled for Friday, 8:00', 'Scheduled'], ['Organize travel confirmations', '12 documents categorized', 'Complete']]
   },
   research: {
     icon: 'search', title: 'Research', subtitle: 'Find the signal. Follow the evidence.',
-    hero: 'From question to considered answer.', copy: 'Start a research thread, collect trusted sources, and ask Winsotn to synthesize what matters.',
+    hero: 'From question to considered answer.', copy: 'Start a research thread, collect trusted sources, and ask Winston to synthesize what matters.',
     stats: [['Research threads', '8', '4 currently active'], ['Sources saved', '62', 'Across all projects'], ['Briefings', '5', 'Ready to read']],
     rows: [['AI assistant market landscape', '14 sources · Started yesterday', 'Active'], ['Sustainable materials for packaging', '8 sources · Brief ready', 'Ready'], ['Hybrid work trends for 2026', '6 sources · Added today', 'Collecting']]
   },
@@ -86,7 +86,7 @@ function renderStagedPage(page) {
   if (!data || !target || target.dataset.rendered) return;
   target.innerHTML = `
     <div class="stage-header">
-      <div><p class="eyebrow">WINSOTN WORKSPACE</p><h1>${data.title}</h1><p>${data.subtitle}</p></div>
+      <div><p class="eyebrow">WINSTON WORKSPACE</p><h1>${data.title}</h1><p>${data.subtitle}</p></div>
       <button class="button primary stage-new"><span class="icon" data-icon="plus"></span><span>New ${data.title.toLowerCase().replace(/s$/, '')}</span></button>
     </div>
     <section class="stage-hero">

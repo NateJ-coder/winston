@@ -8,7 +8,7 @@ A desk companion and personal assistant. Start with [docs/ROADMAP.md](docs/ROADM
 | `Winston/` | The Windows worker: tray app, file search, file creation and editing. |
 | `pi/` | The job gate and operator tool that run on the Raspberry Pi. |
 | `desk/` | The desk screen and its 3D model. |
-| `docs/` | The roadmap, plans and design notes. |
+| `docs/` | The roadmap, plans and design notes. [TOOLS.md](docs/TOOLS.md) lists every tool; `tool-proposals/` holds draft scripts that are not built yet. |
 
 Keep private data out of this folder: mail, the knowledge base, case databases, keys and customer documents. On the PC they live under `%LOCALAPPDATA%\Winston`. The tests use invented data in temporary folders.
 

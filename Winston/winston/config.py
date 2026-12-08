@@ -10,13 +10,32 @@ import uuid
 from copy import deepcopy
 
 from . import paths
+from .touch import DEFAULT_SHORTCUTS, normalize_shortcuts
 
 DEFAULTS = {
     "device_id": None,            # random, created on first run
     "mode": "demo",               # "demo" until a Pi is enrolled, then "pi"
     "paused": False,
+    "desktop_notifications": True,
+    "index_scope": "approved_roots",
+    "ocr_enabled": True,
+    "screen_analysis_enabled": False,
+    "audio_input_mode": "follow",
+    "audio_input_device_id": "",
+    "audio_input_device_name": "",
+    "camera_checks_enabled": False,
+    "camera_pi_status": "off",
+    "camera_choice_revision": 0,
+    "listening_available": False,
+    "meeting_prompt_pending": False,
+    "meeting_recording": False,
+    "idle_minutes": 15,
+    "vision_provider_url": "",
     "start_at_sign_in": False,
     "setup_complete": False,
+    "welcome_complete": False,
+    "welcome_settings": {},
+    "touch_shortcuts": deepcopy(DEFAULT_SHORTCUTS),
     "pi": {                       # filled in during enrollment
         "host": "",
         "port": 22,
@@ -49,6 +68,7 @@ class Config:
                 except (OSError, ValueError):
                     stored = {}
                 _merge(self._data, stored)
+            self._data["touch_shortcuts"] = normalize_shortcuts(None)
             if not self._data.get("device_id"):
                 self._data["device_id"] = "win-" + uuid.uuid4().hex[:12]
             if not self._data.get("drafts_dir"):
@@ -69,7 +89,41 @@ class Config:
     def set(self, key, value):
         with self._lock:
             self.load()  # another process (CLI tool / app) may have changed the file
-            self._data[key] = value
+            self._data[key] = normalize_shortcuts(None) if key == "touch_shortcuts" else value
+            self.save()
+
+    def save_welcome(self, settings: dict, complete=False):
+        """Atomically save Welcome choices and the authoritative gesture mapping."""
+        if not isinstance(settings, dict):
+            raise ValueError("Welcome settings must be an object")
+        with self._lock:
+            self.load()
+            shortcuts = normalize_shortcuts(None)
+            welcome = {key: value for key, value in settings.items() if key != "taps"}
+            self._data["touch_shortcuts"] = shortcuts
+            self._data["welcome_settings"] = welcome
+            privacy = settings.get("privacy") or {}
+            self._data["camera_checks_enabled"] = privacy.get("cameraChecks") is True
+            self._data["camera_pi_status"] = (
+                "pending_enable" if self._data["camera_checks_enabled"] else "pending_disable"
+            )
+            self._data["camera_choice_revision"] = (
+                int(self._data.get("camera_choice_revision") or 0) + 1
+            )
+            wake = settings.get("wake") or {}
+            idle = wake.get("idleMinutes")
+            if isinstance(idle, int) and 2 <= idle <= 120:
+                self._data["idle_minutes"] = idle
+            if complete:
+                self._data["welcome_complete"] = True
+            self.save()
+            return shortcuts
+
+    def restart_welcome(self):
+        with self._lock:
+            self.load()
+            self._data["welcome_complete"] = False
+            self._data["welcome_progress"] = {"stage": "hello"}
             self.save()
 
     def update_pi(self, **kw):

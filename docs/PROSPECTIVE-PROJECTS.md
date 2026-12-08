@@ -20,6 +20,30 @@ The [context-building brief](context-building/README.md) owns case history, evid
 | Deployment and maintenance | Develop on the maintainer laptop, run the assistant on the Pi and enroll the background worker on the user's PC. Verify startup, reconnection, authorized updates, rollback and an actionable fault report. |
 | New capabilities | Record unmet requests with a reproducible example. A coding assistant can develop a candidate tool in the development workspace for testing and release. |
 
+## Meeting assistant and remote maintenance pilot
+
+Proposed for the sandbox after the approval and reconnect checks pass. Capture online meetings on the Windows PC where Craige joins the call. The Pi coordinates the session and links the reviewed outcome to the case.
+
+| Capability | Acceptance check |
+| --- | --- |
+| Schedule a meeting | Show available times, attendees, duration and time zone. After Craige confirms the exact proposal, create or update one calendar event. A reconnect produces one invitation per attendee. |
+| Live transcript and notes | Start and stop explicitly with participants aware of capture and any cloud processing. Test both sides of a headset call. Show live text, timestamp Craige’s bookmarks, and preserve gaps after disconnect. Only finalized transcript passages support follow-up actions. |
+| Update tasks from decisions | Link a proposed change to the meeting timestamp and existing task. If Friday changes to Monday, show one proposed revision with owner and due date. An unclear owner stays unassigned. Craige can accept, edit or dismiss; replay creates no duplicate. |
+
+First remote maintenance test: deploy a transcript importer and timestamped bookmark action to Nathan’s isolated Windows profile, using a fictional meeting transcript. Disconnect and reconnect, check the installed version and saved bookmark, then roll back the feature and verify ordinary Winston search still works. Record the outcome before adding live microphones, provider credentials or calendar writes.
+
 ## Reference workflow
+
+### Proposed morning and evening briefing on arrival
+
+The Pi starts a lightweight arrival listener at boot. With the user's opt-in, a USB webcam checks locally for the enrolled user seated at the desk. Enable, pause and remove enrollment from settings. A sustained match during the user's chosen morning or evening window makes a briefing eligible. Check the signed-in Windows worker and presentation display before offering. Keep raw camera frames transient. Offer manual start by voice or touch as well.
+
+Speak a short invitation and wait. Acceptance starts narration and the corresponding Today presentation. “Not today” suppresses further automatic briefing invitations for that local date, including after restart. Silence returns Winston to idle. A manual request can start the briefing at any time. Afternoon or evening eligibility should also be checked when a window begins while the user is already seated.
+
+In Welcome and later settings, show the current Windows display mode. Offer an explicit, reversible change from Duplicate to Extend, identify the screens visually, let the user choose the briefing screen, and preview placement. The Windows worker records the previous configuration before applying a change, reverts an unconfirmed preview on timeout and offers Restore previous layout. If the chosen screen is unavailable, offer voice-only or a window on request. Keep the user's active work window focused during automatic presentation.
+
+Reuse Today's morning and evening scenes. Advance at narration boundaries with short transitions and support pause, repeat, skip, stop and reduced motion. Verify the invitation and suppression rules with simulated arrival before testing recognition, audio and both physical displays.
+
+### Document delivery
 
 A message asks for two years of a property's financials to be combined and sent to its owner. Resolve the property, years and recipient. Find and verify the source versions. Apply the agreed merge specification to a new file and check its contents. Draft the email, attach the verified output, send under the user's instruction, record the outcome and return a status update. Keep each operation callable on its own. Use fixtures to verify each tool and the sequence before allowing a model to choose it.

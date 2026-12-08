@@ -1,0 +1,752 @@
+#!/usr/bin/env python3
+"""Durable, signature-checked Twilio WhatsApp gateway for Winston."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sqlite3
+import threading
+import time
+import urllib.parse
+from contextlib import closing, contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from winston_jobs import JobToolError, RELEASE_TOOLS, job_status, knowledge_module, submit_call
+import winston_maintenance as maintenance
+
+
+class ContactDenied(RuntimeError):
+    pass
+
+
+class WhatsappStore:
+    def __init__(self, path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.connect() as db:
+            db.executescript(
+                """CREATE TABLE IF NOT EXISTS inbound (
+                    sid TEXT PRIMARY KEY, sender TEXT NOT NULL, body TEXT NOT NULL,
+                    role TEXT NOT NULL, state TEXT NOT NULL, created REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS conversations (
+                    sender TEXT PRIMARY KEY, role TEXT NOT NULL, stage TEXT NOT NULL,
+                    job_id TEXT, updated REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS outbox (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, recipient TEXT NOT NULL, role TEXT NOT NULL,
+                    event TEXT NOT NULL, body TEXT NOT NULL, kind TEXT NOT NULL,
+                    state TEXT NOT NULL, provider_sid TEXT, attempts INTEGER NOT NULL DEFAULT 0,
+                    created REAL NOT NULL, updated REAL NOT NULL, last_error TEXT, content_sid TEXT
+                );
+                CREATE TABLE IF NOT EXISTS contacts (
+                    role TEXT PRIMARY KEY, name TEXT NOT NULL, e164 TEXT NOT NULL,
+                    events TEXT NOT NULL, opted_out INTEGER NOT NULL DEFAULT 0,
+                    last_inbound REAL NOT NULL DEFAULT 0
+                );
+                CREATE TABLE IF NOT EXISTS deliveries (
+                    provider_sid TEXT PRIMARY KEY, status TEXT NOT NULL,
+                    message_sid TEXT, error_code TEXT, updated REAL NOT NULL
+                );"""
+            )
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(outbox)")}
+            if "content_sid" not in columns:
+                db.execute("ALTER TABLE outbox ADD COLUMN content_sid TEXT")
+            db.execute("CREATE TABLE IF NOT EXISTS dialogue_plans (sid TEXT PRIMARY KEY, plan TEXT NOT NULL)")
+
+    @contextmanager
+    def connect(self):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.row_factory = sqlite3.Row
+            yield db
+
+
+class TwilioTransport:
+    def __init__(self, account_sid, api_key_sid, api_key_secret, sender, status_callback):
+        from twilio.rest import Client
+
+        self.client = Client(api_key_sid, api_key_secret, account_sid)
+        self.sender = sender
+        self.status_callback = status_callback
+
+    def send(self, row):
+        options = {
+            "from_": self.sender,
+            "to": "whatsapp:" + row["recipient"],
+        }
+        if row.get("content_sid"):
+            options["content_sid"] = row["content_sid"]
+            options["content_variables"] = json.dumps({
+                "1": row["body"],
+            })
+        else:
+            options["body"] = row["body"]
+        if self.status_callback:
+            options["status_callback"] = self.status_callback
+        message = self.client.messages.create(**options)
+        return str(message.sid)
+
+
+class WhatsappGateway:
+    def __init__(
+        self, *, state_dir, private_dir, contact_file, public_base_url,
+        auth_token, sender, transport=None, device="win-bddc37674d8e", dialogue=None,
+    ):
+        self.state_dir = Path(state_dir)
+        self.private_dir = Path(private_dir)
+        self.public_base_url = public_base_url.rstrip("/")
+        self.auth_token = auth_token
+        self.sender = sender
+        self.transport = transport
+        self.device = device
+        self.dialogue = dialogue
+        self.store = WhatsappStore(self.private_dir / "whatsapp.sqlite")
+        self.contacts = json.loads(Path(contact_file).read_text(encoding="utf-8"))
+        self._install_contacts()
+        with self.store.connect() as db:
+            maintenance.install(db)
+            db.execute("UPDATE inbound SET state='queued' WHERE state='processing'")
+            db.execute("UPDATE outbox SET state='outcome_unknown' WHERE state='submitting'")
+        self._next_maintenance = 0
+        self._lock = threading.Lock()
+
+    def _install_contacts(self):
+        configured = {item["role"]: item for item in self.contacts.get("contacts", [])}
+        if set(configured) != {"operator", "maintainer"} or len({c["e164"] for c in configured.values()}) != 2:
+            raise ValueError("Two distinct operator and maintainer contacts are required")
+        with self.store.connect() as db:
+            db.execute("DELETE FROM contacts WHERE role NOT IN ('operator','maintainer')")
+            for role, item in configured.items():
+                db.execute(
+                    """INSERT INTO contacts(role,name,e164,events) VALUES(?,?,?,?)
+                       ON CONFLICT(role) DO UPDATE SET name=excluded.name,e164=excluded.e164,
+                       last_inbound=CASE WHEN contacts.e164=excluded.e164 THEN contacts.last_inbound ELSE 0 END,
+                       events=excluded.events""",
+                    (role, item["name"], item["e164"], json.dumps(item.get("events", []))),
+                )
+            db.commit()
+
+    def validate_signature(self, raw_params, signature):
+        if not self.auth_token:
+            return False
+        from twilio.request_validator import RequestValidator
+
+        url = self.public_base_url + "/twilio/whatsapp/inbound"
+        return RequestValidator(self.auth_token).validate(url, raw_params, signature or "")
+
+    def inbound(self, raw_params, signature):
+        if not self.validate_signature(raw_params, signature):
+            raise ContactDenied("invalid Twilio signature")
+        sid = str(raw_params.get("MessageSid") or "")
+        sender = str(raw_params.get("From") or "").removeprefix("whatsapp:").strip()
+        body = str(raw_params.get("Body") or "").strip()[:1600]
+        if str(raw_params.get("NumMedia") or "0") != "0":
+            body = "[WhatsApp attachment]"
+        destination = str(raw_params.get("To") or "").removeprefix("whatsapp:")
+        if not sid or not sender:
+            raise ContactDenied("missing Twilio message identity")
+        if destination != self.sender.removeprefix("whatsapp:"):
+            raise ContactDenied("message was not sent to Winston")
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            contact = db.execute("SELECT * FROM contacts WHERE e164=?", (sender,)).fetchone()
+            if not contact:
+                raise ContactDenied("sender is not an enrolled Winston contact")
+            existing = db.execute("SELECT 1 FROM inbound WHERE sid=?", (sid,)).fetchone()
+            if existing:
+                return {"ok": True, "duplicate": True, "sid": sid}
+            db.execute(
+                "INSERT INTO inbound(sid,sender,body,role,state,created) VALUES(?,?,?,?,?,?)",
+                (sid, sender, body, contact["role"], "queued", time.time()),
+            )
+            db.execute("UPDATE contacts SET last_inbound=? WHERE role=?", (time.time(), contact["role"]))
+            db.commit()
+        return {"ok": True, "duplicate": False, "sid": sid}
+
+    def status_callback(self, params, signature):
+        # Status callbacks use a distinct public URL for signature validation.
+        from twilio.request_validator import RequestValidator
+
+        url = self.public_base_url + "/twilio/whatsapp/status"
+        if not RequestValidator(self.auth_token).validate(
+            url, params, signature or ""
+        ):
+            raise ContactDenied("invalid Twilio signature")
+        sid = str(params.get("MessageSid") or "")
+        status = str(params.get("MessageStatus") or "unknown")
+        if not sid:
+            raise ContactDenied("missing status MessageSid")
+        with self.store.connect() as db:
+            previous = db.execute(
+                "SELECT status FROM deliveries WHERE provider_sid=?", (sid,)
+            ).fetchone()
+            order = {"accepted": 0, "scheduled": 0, "queued": 1, "sending": 2,
+                     "sent": 3, "failed": 4, "undelivered": 4, "delivered": 5, "read": 6}
+            if status not in order:
+                return {"ok": True, "ignored": "unknown_status"}
+            if previous and order.get(previous["status"], -1) > order[status]:
+                return {"ok": True, "sid": sid, "status": previous["status"], "ignored": "out_of_order"}
+            db.execute(
+                """INSERT INTO deliveries(provider_sid,status,message_sid,error_code,updated)
+                   VALUES(?,?,?,?,?) ON CONFLICT(provider_sid) DO UPDATE SET
+                   status=excluded.status,error_code=excluded.error_code,updated=excluded.updated""",
+                (sid, status, sid, str(params.get("ErrorCode") or ""), time.time()),
+            )
+            db.execute(
+                "UPDATE outbox SET state=?, provider_sid=?, updated=? WHERE provider_sid=?",
+                (status, sid, time.time(), sid),
+            )
+            db.commit()
+        return {"ok": True, "sid": sid, "status": status}
+
+    @staticmethod
+    def _redact(text):
+        return str(text or "").replace("\n", " ")[:600]
+
+    def _queue_reply(self, db, recipient, role, body, event="command_reply", template_sid=None, force=False):
+        contact = db.execute("SELECT * FROM contacts WHERE role=?", (role,)).fetchone()
+        opted_out = bool(contact and contact["opted_out"])
+        in_window = bool(contact and time.time() - contact["last_inbound"] < 24 * 60 * 60)
+        if opted_out and not force:
+            state = "blocked_opt_out"
+            kind = "suppressed"
+        elif in_window:
+            state = "queued"
+            kind = "freeform"
+        elif template_sid:
+            state = "queued"
+            kind = "template"
+        else:
+            state = "blocked_service_window"
+            kind = "blocked"
+        cursor = db.execute(
+            """INSERT INTO outbox(recipient,role,event,body,kind,state,created,updated,content_sid)
+               VALUES(?,?,?,?,?,?,?,?,?)""",
+            (
+                recipient, role, event, self._redact(body), kind, state,
+                time.time(), time.time(), template_sid,
+            ),
+        )
+        return int(cursor.lastrowid)
+
+    def notify(self, role, event, message, template_sid=None):
+        with self.store.connect() as db:
+            contact = db.execute("SELECT * FROM contacts WHERE role=?", (role,)).fetchone()
+            if not contact:
+                return {"ok": False, "state": "contact_missing"}
+            allowed = json.loads(contact["events"] or "[]")
+            if event not in allowed:
+                return {"ok": False, "state": "event_not_allowed"}
+            outbox_id = self._queue_reply(db, contact["e164"], role, message, event, template_sid)
+            state = db.execute("SELECT state FROM outbox WHERE id=?", (outbox_id,)).fetchone()["state"]
+            return {"ok": True, "state": state, "outbox_id": outbox_id}
+
+    def _conversation(self, db, row):
+        return db.execute(
+            "SELECT * FROM conversations WHERE sender=?", (row["sender"],)
+        ).fetchone()
+
+    @staticmethod
+    def _incident_reply(state):
+        if state in ("delivered", "read"):
+            return "Nate has received my technical alert."
+        if state == "blocked_opt_out":
+            return "Nate has paused alerts, so I couldn't notify him."
+        if state == "route_unavailable":
+            return "I couldn't queue an alert to Nate because the maintenance route needs setup."
+        if state in ("failed", "undelivered", "blocked_contact", "blocked_service_window", "outcome_unknown"):
+            return "I couldn't confirm delivery of Nate's alert. Please contact him another way."
+        return "I've queued an alert to Nate; delivery isn't confirmed yet."
+
+    def _incident(self, db, key, recipient, category):
+        return self._incident_reply(
+            maintenance.record_incident(db, key, recipient, category, time.time())
+        )
+
+    def incident_followups(self):
+        """Report confirmed or blocked delivery without claiming a queued alert was delivered."""
+        messages = {
+            "delivered": "Nate has received my technical alert.",
+            "blocked_opt_out": "Nate has paused alerts, so I couldn't notify him.",
+            "blocked_contact": "I couldn't notify Nate because the maintenance contact needs setup.",
+            "blocked_service_window": "I couldn't send Nate's alert yet: WhatsApp needs an approved template or a new message from him.",
+            "failed": "WhatsApp couldn't deliver Nate's alert. Please contact him another way.",
+            "undelivered": "WhatsApp couldn't deliver Nate's alert. Please contact him another way.",
+            "outcome_unknown": "I can't confirm whether Nate received my alert. Please contact him another way.",
+        }
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            incidents = db.execute("SELECT * FROM technical_incidents").fetchall()
+            for incident in incidents:
+                if not incident["outbox_id"]:
+                    maintenance.record_incident(db, incident["key"], incident["operator"],
+                                                incident["category"], time.time())
+                    incident = db.execute("SELECT * FROM technical_incidents WHERE key=?",
+                                          (incident["key"],)).fetchone()
+                if not incident["outbox_id"]:
+                    continue
+                alert = db.execute("SELECT state FROM outbox WHERE id=?", (incident["outbox_id"],)).fetchone()
+                state = alert["state"] if alert else "blocked_contact"
+                if state == "read":
+                    state = "delivered"
+                if state in messages and state != incident["last_notice"]:
+                    self._queue_reply(db, incident["operator"], "operator", messages[state], "job_completed")
+                    db.execute("UPDATE technical_incidents SET last_notice=? WHERE key=?",
+                               (state, incident["key"]))
+
+    def _plan_dialogue(self):
+        if self.dialogue is None:
+            return None, None
+        with self.store.connect() as db:
+            item = db.execute("SELECT * FROM inbound WHERE state='queued' ORDER BY created,rowid LIMIT 1").fetchone()
+            if not item:
+                return None, None
+            saved = db.execute("SELECT plan FROM dialogue_plans WHERE sid=?", (item["sid"],)).fetchone()
+            if saved:
+                return item["sid"], json.loads(saved[0])
+            contact = db.execute("SELECT * FROM contacts WHERE role=? AND e164=?",
+                                 (item["role"], item["sender"])).fetchone()
+            body = item["body"].strip()
+            if (not contact or contact["opted_out"] or maintenance.PREFIX.match(body)
+                    or body.casefold() in {"stop", "opt out", "unsubscribe", "start", "opt in", "subscribe",
+                                           "cancel", "stop that", "yes", "confirm", "send it", "status"}
+                    or body.startswith("[WhatsApp attachment]") or re.match(r"(?i)^yes.*send", body)):
+                return None, None
+            reset = db.execute("""SELECT max(created) FROM inbound WHERE sender=? AND role=? AND state='done'
+                               AND lower(trim(body)) IN ('stop','opt out','unsubscribe','start','opt in','subscribe',
+                                                         'cancel','stop that')""", (item["sender"], item["role"])).fetchone()[0]
+            since = max(time.time()-86400, reset or 0)
+            history = db.execute("""SELECT speaker,body FROM (
+                SELECT 'user' speaker,body,created FROM inbound
+                WHERE sender=? AND role=? AND state='done' AND created>?
+                UNION ALL SELECT 'assistant',body,created FROM outbox
+                WHERE recipient=? AND role=? AND event='command_reply' AND created>?
+                AND state IN ('sent','submitted','delivered','read')
+                ) ORDER BY created DESC LIMIT 8""",
+                (item["sender"], item["role"], since, item["sender"], item["role"], since)).fetchall()
+        try:
+            plan = self.dialogue.plan(item["role"], [(r[0], r[1]) for r in reversed(history)], body)
+        except (OSError, ValueError, KeyError, TypeError, TimeoutError) as error:
+            print("WhatsApp dialogue unavailable:", type(error).__name__, getattr(error, "code", ""), flush=True)
+            plan = ("offline", {})
+        # Preserve the exact request across a crash between job submission and the reply.
+        with self.store.connect() as db:
+            db.execute("INSERT OR IGNORE INTO dialogue_plans(sid,plan) VALUES(?,?)", (item["sid"], json.dumps(plan)))
+            saved = db.execute("SELECT plan FROM dialogue_plans WHERE sid=?", (item["sid"],)).fetchone()
+        return item["sid"], json.loads(saved[0]) if saved and saved[0] else None
+
+    def _execute_dialogue(self, db, item, conversation, plan):
+        name, args = plan
+        if name == "get_status":
+            if item["role"] == "operator" and conversation and conversation["job_id"]:
+                current = job_status(str(self.state_dir), conversation["job_id"])
+                return f"Your {current['kind'].replace('_', ' ')} is {current['state']}."
+            return "I’m here. There’s no WhatsApp job in progress for you."
+        if name == "get_help":
+            topic = args["topic"]
+            if item["role"] == "operator" and re.search(r"(?i)\b(file|files|report|search|here|whatsapp)\b", topic):
+                return ("Tell me which file to look for, for example ‘Find the 2023 Azores report’. "
+                        "I can search your approved PC folder and report matches here. I can also prepare "
+                        "an unsent Azores Unit 3 draft. You review sends in Winston on your PC.")
+            return knowledge_module().explain(topic, RELEASE_TOOLS, channel="whatsapp", role=item["role"])["answer"]
+        if name == "reply":
+            return args["text"]
+        if name == "get_results" and item["role"] == "operator":
+            if not conversation or not conversation["job_id"]:
+                return "There’s no tracked WhatsApp search yet. Which document would you like me to find?"
+            current = job_status(str(self.state_dir), conversation["job_id"])
+            if current["kind"] in ("doc_search", "filepath_search") and current["state"] in ("completed", "partial"):
+                return self._search_result(current)
+            return f"Your last {current['kind'].replace('_', ' ')} is {current['state']}."
+        if name == "offline":
+            alert = self._incident(db, "technical-dialogue/" + item["sid"], item["sender"],
+                                   "the conversation service is unavailable") if item["role"] == "operator" else ""
+            return ("My conversation service is temporarily unavailable. You can still text status or cancel. "
+                    + alert)
+        if item["role"] != "operator" or name not in {"search_files", "prepare_azores_draft"}:
+            return "That action is unavailable on this WhatsApp channel."
+        if conversation and conversation["stage"] == "queued":
+            return "I’m still tracking your last request. Text status to check it."
+        root = os.environ.get("WINSTON_WHATSAPP_ROOT", "work-documents")
+        if name == "search_files":
+            root = os.environ.get("WINSTON_WHATSAPP_SEARCH_ROOT", root)
+            kind = os.environ.get("WINSTON_WHATSAPP_SEARCH_TOOL", "doc_search")
+            if kind not in ("doc_search", "filepath_search"):
+                alert = self._incident(db, "technical-submit/" + item["sid"], item["sender"],
+                                       "the file search route is misconfigured")
+                return "My file search route needs setup. " + alert
+            params = {"folder": root, "query" if kind == "filepath_search" else "description": args["query"]}
+            label = "search for “" + args["query"] + "”"
+        else:
+            year = args["year"]
+            if not (re.fullmatch(r"(19|20)\d{2}", year) and year in item["body"]
+                    and re.search(r"\bdraft\b", item["body"], re.I)):
+                return "To prepare the unsent draft, tell me ‘Draft the Azores Unit 3 report for’ and the year."
+            kind = "azores_financials_draft"
+            params = {"building": "Azores", "unit": "3", "years": [int(year)], "root_id": root}
+            label = f"Azores Unit 3 draft for {year}"
+        try:
+            result = submit_call(str(self.state_dir), self.device, kind, params, request_id="whatsapp-" + item["sid"])
+        except JobToolError:
+            alert = self._incident(db, "technical-submit/" + item["sid"], item["sender"],
+                                   "a PC request could not be queued")
+            return "I couldn’t queue that request. Check the enrolled PC and its approved documents folder in Winston. " + alert
+        if not result.get("ok") or not result.get("job_id"):
+            alert = self._incident(db, "technical-submit/" + item["sid"], item["sender"],
+                                   "a PC request was not accepted")
+            return "The PC tool didn’t accept that request. " + alert
+        db.execute("""INSERT INTO conversations(sender,role,stage,job_id,updated) VALUES(?,?,'queued',?,?)
+                   ON CONFLICT(sender) DO UPDATE SET stage='queued',job_id=excluded.job_id,updated=excluded.updated""",
+                   (item["sender"], item["role"], result["job_id"], time.time()))
+        return f"I’ve queued the {label} on your PC. I’ll let you know when it finishes."
+
+    def process_one(self):
+        with self._lock:
+            return self._process_one()
+
+    def _process_one(self):
+        # HTTP runs outside SQLite's write transaction so inbound webhooks can still be acknowledged.
+        planned_sid, plan = self._plan_dialogue()
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            item = db.execute(
+                "SELECT * FROM inbound WHERE state='queued' ORDER BY created,rowid LIMIT 1"
+            ).fetchone()
+            if not item:
+                return False
+            contact = db.execute("SELECT * FROM contacts WHERE role=? AND e164=?", (item["role"], item["sender"])).fetchone()
+            if not contact:
+                db.execute("UPDATE inbound SET state='blocked_contact' WHERE sid=?", (item["sid"],))
+                return True
+            lower = item["body"].strip().casefold()
+            conversation = self._conversation(db, item)
+            force_reply = False
+            if lower in ("stop", "opt out", "unsubscribe"):
+                db.execute("UPDATE contacts SET opted_out=1 WHERE role=?", (item["role"],))
+                reply = "Winston notifications are off. Text START to opt back in."
+                force_reply = True
+            elif lower in ("start", "opt in", "subscribe"):
+                db.execute("UPDATE contacts SET opted_out=0,last_inbound=? WHERE role=?",
+                           (time.time(), item["role"]))
+                reply = "Winston WhatsApp replies are on again."
+            elif contact["opted_out"]:
+                db.execute("UPDATE inbound SET state='blocked_opt_out' WHERE sid=?", (item["sid"],))
+                return True
+            elif item["body"] == "[WhatsApp attachment]":
+                reply = "I received an attachment. Please type your request for now. Voice-note transcription hasn’t been enabled."
+            elif maintenance.PREFIX.match(item["body"].strip()):
+                if item["role"] != "operator":
+                    reply = "Only Craige’s operator contact can submit a note to Nate."
+                else:
+                    note = maintenance.PREFIX.sub("", item["body"].strip(), count=1)
+                    reply = maintenance.record_feedback(db, "whatsapp/" + item["sid"], note, time.time())
+            elif planned_sid == item["sid"] and plan is not None:
+                reply = self._execute_dialogue(db, item, conversation, plan)
+            elif planned_sid is not None:
+                return False
+            elif knowledge_module().help_request(lower):
+                reply = knowledge_module().explain(lower, RELEASE_TOOLS, channel="whatsapp", role=item["role"])["answer"]
+            elif item["role"] != "operator":
+                reply = "Your maintenance channel is available for Winston feedback and service reports."
+            elif lower == "status":
+                if conversation and conversation["job_id"]:
+                    current = job_status(str(self.state_dir), conversation["job_id"])
+                    reply = f"Job {current['kind']} is {current['state']}."
+                else:
+                    reply = "I’m here. There’s no WhatsApp job in progress. What would you like me to find?"
+            elif lower in ("cancel", "stop that"):
+                if conversation and conversation["job_id"]:
+                    current = job_status(str(self.state_dir), conversation["job_id"])
+                    reply = f"The PC job is {current['state']}. Cancel here cannot withdraw a submitted job. You can still check its status."
+                elif conversation:
+                    db.execute("DELETE FROM conversations WHERE sender=?", (item["sender"],))
+                    reply = "Cancelled the report request before it reached your PC."
+                else:
+                    reply = "There is no pending WhatsApp request to cancel."
+            elif "azores" in lower and "report" in lower and conversation and conversation["stage"] == "queued":
+                reply = "I’m still tracking your existing PC request. Text status for its progress."
+            elif "azores" in lower and "report" in lower:
+                db.execute(
+                    """INSERT INTO conversations(sender,role,stage,job_id,updated)
+                       VALUES(?,?,?,NULL,?) ON CONFLICT(sender) DO UPDATE SET
+                       stage=excluded.stage,job_id=NULL,updated=excluded.updated""",
+                    (item["sender"], item["role"], "awaiting_year", time.time()),
+                )
+                reply = "Which year should I use? The file folder has more than one."
+            elif lower in ("only 2022", "2022 only", "2022") and conversation and conversation["stage"] == "awaiting_year":
+                request_id = "whatsapp-" + item["sid"]
+                try:
+                    result = submit_call(str(self.state_dir), self.device, "azores_financials_draft",
+                                         {"building": "Azores", "unit": "3", "years": [2022],
+                                          "root_id": os.environ.get("WINSTON_WHATSAPP_ROOT", "work-documents")},
+                                         request_id=request_id)
+                except JobToolError:
+                    alert = self._incident(db, "technical-submit/" + item["sid"], item["sender"],
+                                           "a report request could not be queued")
+                    reply = "I could not queue the report. Check the enrolled PC and its approved documents folder in Winston. " + alert
+                else:
+                    db.execute("UPDATE conversations SET stage='queued',job_id=?,updated=? WHERE sender=?",
+                               (result["job_id"], time.time(), item["sender"]))
+                    reply = "I queued the 2022 report. I’ll send the outcome when your PC finishes. Sending email requires review in Winston."
+            elif lower in ("yes", "confirm", "send it") or (
+                lower.startswith("yes") and "send" in lower
+            ):
+                reply = (
+                    "A bare WhatsApp reply cannot approve a send. Open the exact preview in Winston "
+                    "and confirm the sender, recipient, body and attachment there."
+                )
+            else:
+                reply = (
+                    "I did not match that to a supported remote command. Try 'find the Azores report', "
+                    "'status' or 'cancel'."
+                )
+            db.execute("UPDATE inbound SET state='done' WHERE sid=?", (item["sid"],))
+            db.execute("DELETE FROM dialogue_plans WHERE sid=?", (item["sid"],))
+            self._queue_reply(db, item["sender"], item["role"], reply,
+                              "opt_out_ack" if force_reply else "command_reply", force=force_reply)
+            return True
+
+    @staticmethod
+    def _search_result(status):
+        result = status.get("result") or {}
+        candidates = result.get("candidates") or []
+        names = [str(c.get("path") or c.get("ref") or "").replace("\\", "/").split("/")[-1][:100]
+                 for c in candidates[:3]]
+        message = f"Your search returned {len(candidates)} possible match" + ("" if len(candidates) == 1 else "es") + "."
+        if names:
+            message += " " + ", ".join(names) + "."
+        if status["state"] == "partial" or (result.get("coverage") or {}).get("complete") is False:
+            message += " Some files could not be checked."
+        return message
+
+    def complete_jobs(self):
+        completed = []
+        with self.store.connect() as db:
+            rows = db.execute(
+                "SELECT * FROM conversations WHERE job_id IS NOT NULL AND stage != 'completed'"
+            ).fetchall()
+            for conversation in rows:
+                status = job_status(str(self.state_dir), conversation["job_id"])
+                if status["state"] not in ("completed", "partial", "failed", "rejected"):
+                    continue
+                result = status.get("result") or {}
+                if status["kind"] in ("doc_search", "filepath_search") and status["state"] in ("completed", "partial"):
+                    message = self._search_result(status)
+                elif status["state"] == "completed":
+                    attachment = (result.get("attachment") or {}).get("name", "")
+                    draft_state = (result.get("outlook_draft") or {}).get("state")
+                    location = ("in Outlook Drafts" if draft_state == "verified_unsent"
+                                else "as a local file; Outlook Drafts is not confirmed")
+                    message = (
+                        f"Ready: one unsent draft {location} for {result.get('recipient', 'the selected recipient')}"
+                        + (f" with {attachment}." if attachment else ".")
+                        + " Review the exact details in Winston before confirming send."
+                    )
+                else:
+                    if "is not an approved folder on this PC" in str(status.get("message") or ""):
+                        message = ("I couldn't search: the Pi and PC disagree about the approved folder. "
+                                   "No other folder was searched.")
+                    else:
+                        message = f"The request ended {status['state']}. Review the reason in Winston."
+                completed.append((conversation, message, status["state"]))
+        for conversation, message, state in completed:
+            with self.store.connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                updated = db.execute(
+                    "UPDATE conversations SET stage='completed',updated=? WHERE sender=? AND job_id=? AND stage!='completed'",
+                    (time.time(), conversation["sender"], conversation["job_id"]),
+                )
+                if updated.rowcount:
+                    if state in ("failed", "rejected"):
+                        message += " " + self._incident(
+                            db, "technical-job/" + conversation["job_id"], conversation["sender"],
+                            "a PC job failed or was rejected",
+                        )
+                    self._queue_reply(db, conversation["sender"], conversation["role"], message, "job_completed")
+        return len(completed)
+
+    def send_pending(self):
+        if self.transport is None:
+            return 0
+        sent = 0
+        with self.store.connect() as db:
+            rows = db.execute(
+                """SELECT * FROM outbox WHERE provider_sid IS NULL AND ((state IN ('queued','retry') AND attempts < 5)
+                   OR (state='blocked_service_window' AND updated < ?))
+                   ORDER BY updated,id LIMIT 10""", (time.time() - 60,)
+            ).fetchall()
+        for raw in rows:
+            row = dict(raw)
+            if row["kind"] == "maintenance" and not maintenance.claim_delivery(self, row):
+                continue
+            if row["kind"] != "maintenance":
+                with self.store.connect() as db:
+                    if not db.execute("""UPDATE outbox SET state='submitting' WHERE id=? AND provider_sid IS NULL
+                                      AND state IN ('queued','retry','blocked_service_window')""", (row["id"],)).rowcount:
+                        continue
+                    contact = db.execute("SELECT * FROM contacts WHERE role=? AND e164=?",
+                                         (row["role"], row["recipient"])).fetchone()
+                    state = None
+                    if not contact:
+                        state = "blocked_contact"
+                    elif contact["opted_out"] and row["event"] != "opt_out_ack":
+                        state = "blocked_opt_out"
+                    elif row["event"] not in ("command_reply", "opt_out_ack") and row["event"] not in json.loads(contact["events"]):
+                        state = "blocked_contact"
+                    elif time.time() - contact["last_inbound"] >= 86400:
+                        template = row["content_sid"] or os.environ.get("WINSTON_TEMPLATE_" + row["event"].upper(), "")
+                        if re.fullmatch(r"HX[0-9a-fA-F]{32}", template):
+                            row["content_sid"] = template
+                        else:
+                            state = "blocked_service_window"
+                    else:
+                        row["content_sid"] = None
+                    if state:
+                        db.execute("UPDATE outbox SET state=?,updated=? WHERE id=?", (state, time.time(), row["id"]))
+                        continue
+            try:
+                sid = self.transport.send(row)
+            except Exception as exc:
+                with self.store.connect() as db:
+                    # A timed-out POST can already be accepted by Twilio. Replaying it can double-message Craige.
+                    db.execute("UPDATE outbox SET attempts=attempts+1,last_error=?,state='outcome_unknown',updated=? WHERE id=?",
+                               (type(exc).__name__, time.time(), row["id"]))
+            else:
+                with self.store.connect() as db:
+                    db.execute(
+                        """UPDATE outbox SET provider_sid=?,
+                           state=COALESCE((SELECT status FROM deliveries WHERE provider_sid=?),'sent'),
+                           updated=? WHERE id=?""", (sid, sid, time.time(), row["id"]),
+                    )
+                    db.commit()
+                sent += 1
+        return sent
+
+    def loop(self, stop):
+        while not stop.is_set():
+            try:
+                self.process_one()
+                self.complete_jobs()
+                self.incident_followups()
+                if time.monotonic() >= self._next_maintenance:
+                    self._next_maintenance = time.monotonic() + 60
+                    try:
+                        now = time.time()
+                        maintenance.accept_desk_notes(self, now)
+                        maintenance.report_tick(self, now)
+                    except (OSError, ValueError, sqlite3.Error) as error:
+                        # Report the class only; a malformed note may contain private text.
+                        print("Maintenance cycle deferred:", type(error).__name__, flush=True)
+                self.send_pending()
+            except (OSError, ValueError, sqlite3.Error, JobToolError) as error:
+                print("WhatsApp cycle deferred:", type(error).__name__, flush=True)
+                stop.wait(2)
+            stop.wait(0.5)
+
+
+def create_server(gateway, host="127.0.0.1", port=8787):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def params(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            if length < 0 or length > 65536:
+                raise ValueError("Unexpected webhook body size")
+            body = self.rfile.read(length).decode("utf-8", errors="replace")
+            return {key: values[-1] for key, values in urllib.parse.parse_qs(
+                body, keep_blank_values=True
+            ).items()}
+
+        def reply(self, status, body=b"OK"):
+            self.send_response(status)
+            self.send_header("Content-Type", "text/xml" if body.startswith(b"<?xml") else "text/plain")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if self.path == "/healthz":
+                self.reply(200, b"ok") if gateway is not None else self.reply(503, b"WhatsApp setup pending")
+            else:
+                self.reply(404)
+
+        def do_POST(self):
+            path = self.path
+            try:
+                if path not in ("/twilio/whatsapp/inbound", "/twilio/whatsapp/status"):
+                    self.reply(404)
+                    return
+                if gateway is None:
+                    self.reply(503, b"WhatsApp setup pending")
+                    return
+                params = self.params()
+                if path == "/twilio/whatsapp/inbound":
+                    gateway.inbound(params, self.headers.get("X-Twilio-Signature", ""))
+                    self.reply(200, b'<?xml version="1.0" encoding="UTF-8"?><Response></Response>')
+                    return
+                if path == "/twilio/whatsapp/status":
+                    gateway.status_callback(params, self.headers.get("X-Twilio-Signature", ""))
+                    self.reply(200)
+                    return
+            except ContactDenied:
+                self.reply(403)
+                return
+            except ValueError:
+                self.reply(400)
+                return
+            self.reply(404)
+
+    return ThreadingHTTPServer((host, port), Handler)
+
+
+def read_secret(path):
+    path = Path(path)
+    return path.read_text(encoding="utf-8").strip() if path.is_file() else ""
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--state-dir", required=True)
+    parser.add_argument("--private-dir", required=True)
+    parser.add_argument("--contacts", required=True)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8787)
+    parser.add_argument("--device", required=True)
+    args = parser.parse_args()
+    public_url = os.environ.get("PUBLIC_BASE_URL", "")
+    sender = os.environ.get("WINSTON_WHATSAPP_FROM", "")
+    auth = read_secret(os.environ.get("TWILIO_AUTH_TOKEN_FILE", ""))
+    if not public_url or not sender or not auth:
+        raise SystemExit("PUBLIC_BASE_URL, WINSTON_WHATSAPP_FROM and TWILIO_AUTH_TOKEN_FILE are required")
+    transport = None
+    if all(os.environ.get(key) for key in ("TWILIO_ACCOUNT_SID", "TWILIO_API_KEY_SID")) and os.environ.get("TWILIO_API_KEY_SECRET_FILE"):
+        transport = TwilioTransport(
+            os.environ["TWILIO_ACCOUNT_SID"], os.environ["TWILIO_API_KEY_SID"],
+            read_secret(os.environ["TWILIO_API_KEY_SECRET_FILE"]), sender,
+            public_url + "/twilio/whatsapp/status",
+        )
+    key = read_secret(Path(os.environ.get("CREDENTIALS_DIRECTORY", "/run/credentials/winston-whatsapp.service")) / "ANTHROPIC_API_KEY")
+    dialogue = None
+    if key:
+        from whatsapp_dialogue import Dialogue
+        dialogue = Dialogue(key, os.environ.get("WINSTON_WHATSAPP_MODEL", "claude-haiku-4-5-20251001"))
+    gateway = WhatsappGateway(
+        state_dir=args.state_dir, private_dir=args.private_dir, contact_file=args.contacts,
+        public_base_url=public_url, auth_token=auth, sender=sender,
+        transport=transport, device=args.device, dialogue=dialogue,
+    )
+    stop = threading.Event()
+    threading.Thread(target=gateway.loop, args=(stop,), daemon=True).start()
+    server = create_server(gateway, args.host, args.port)
+    try:
+        server.serve_forever()
+    finally:
+        stop.set()
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

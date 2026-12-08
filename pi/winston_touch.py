@@ -1,0 +1,316 @@
+#!/usr/bin/env python3
+"""Recognise GPIO17 tap gestures and publish one durable event per gesture."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import selectors
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+import importlib.util
+from pathlib import Path
+
+EVENTS = {
+    "one": "touch_pressed",
+    "two": "touch_double_pressed",
+    "three": "touch_triple_pressed",
+    "hold": "touch_held",
+    "wake": "winston_wake",
+    "interrupt": "touch_interrupt",
+}
+DEFAULT_BETWEEN_SECONDS = 0.5
+DEFAULT_HOLD_SECONDS = 0.8
+
+
+class Gestures:
+    """Feed active/released edges and poll ``due`` to recognise physical gestures."""
+
+    def __init__(self, between=DEFAULT_BETWEEN_SECONDS, hold=DEFAULT_HOLD_SECONDS):
+        self.between = float(between)
+        self.hold = float(hold)
+        self.count = 0
+        self.pressed_at = None
+        self.released_at = None
+        self.held = False
+
+    def press(self, now: float) -> list[str]:
+        if self.pressed_at is not None:
+            return []
+        emitted = self.due(now)
+        self.count += 1
+        self.pressed_at = now
+        self.held = False
+        return emitted
+
+    def release(self, now: float) -> list[str]:
+        if self.pressed_at is None:
+            return []
+        emitted = self.due(now)
+        self.pressed_at = None
+        if self.held:
+            self.count = 0
+            self.held = False
+        else:
+            self.released_at = now
+        return emitted
+
+    def due(self, now: float) -> list[str]:
+        if self.pressed_at is not None:
+            if self.count == 1 and not self.held and now - self.pressed_at >= self.hold:
+                self.held = True
+                self.count = 0
+                return ["hold"]
+        elif self.count and self.released_at is not None and now - self.released_at >= self.between:
+            count = min(self.count, 3)
+            self.count = 0
+            self.released_at = None
+            return [("one", "two", "three")[count - 1]]
+        return []
+
+    def next_due(self, now: float) -> float:
+        if self.pressed_at is not None and self.count == 1 and not self.held:
+            return max(0.0, self.pressed_at + self.hold - now)
+        if self.count and self.released_at is not None:
+            return max(0.0, self.released_at + self.between - now)
+        return 1.0
+
+
+def write_atomic(path: Path, data: dict):
+    fd, name = tempfile.mkstemp(prefix=f".{path.stem}.", suffix=".part", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(data, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(name, 0o660)
+        os.replace(name, path)
+    finally:
+        try:
+            os.unlink(name)
+        except FileNotFoundError:
+            pass
+
+
+class WakeBoundary:
+    """The resting gate; background jobs never call it."""
+
+    def __init__(self, idle_after: float):
+        self.idle_after = idle_after
+        self.last_deliberate = 0.0
+
+    def resting(self, now: float) -> bool:
+        return not self.last_deliberate or now - self.last_deliberate >= self.idle_after
+
+    def wake(self, now: float):
+        self.last_deliberate = now
+
+    def deliberate(self, now: float):
+        self.last_deliberate = now
+
+
+def event_for_gesture(
+    found: str, when: float, *, device: str, idle_level: int,
+    wake: WakeBoundary, presence,
+) -> dict:
+    """Resolve one recognised gesture through the rest/wake boundary."""
+    wake_result = None
+    original_gesture = found
+    if wake.resting(when):
+        wake_result = presence()
+        found = "wake"
+        if wake_result.get("wake_allowed") is True:
+            wake.wake(when)
+    else:
+        wake.deliberate(when)
+    event_id = f"touch-{uuid.uuid4().hex}"
+    payload = {"gpio": 17, "gesture": found, "idle_level": idle_level}
+    if wake_result is not None:
+        payload["wake_gesture"] = original_gesture
+        payload.update(wake_result)
+    return {
+        "id": event_id,
+        "kind": EVENTS[found],
+        "at": when,
+        "device": device,
+        "state": "pending",
+        "acked_by": [],
+        "payload": payload,
+    }
+
+
+def interrupt_event(when: float, *, device: str, idle_level: int) -> dict:
+    """First-contact notice: may stop speech, but never toggles the completed gesture action."""
+    event_id = f"touch-{uuid.uuid4().hex}"
+    return {
+        "id": event_id,
+        "kind": EVENTS["interrupt"],
+        "at": when,
+        "device": device,
+        "state": "pending",
+        "acked_by": [],
+        "payload": {"gpio": 17, "gesture": "interrupt", "idle_level": idle_level},
+    }
+
+
+def interrupt_voice(socket_path):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.settimeout(8)
+        client.connect(str(socket_path))
+        client.sendall(b'{"op":"stop"}\n')
+        with client.makefile("rb") as stream:
+            line = stream.readline(4097)
+    if len(line) > 4096 or not line.endswith(b"\n"):
+        raise ValueError("Invalid voice service response")
+    response = json.loads(line)
+    if not isinstance(response, dict) or response.get("ok") is not True:
+        raise ValueError("Voice service could not stop playback")
+
+
+def _interrupt_voice_async(socket_path):
+    try:
+        interrupt_voice(socket_path)
+    except (OSError, ValueError) as exc:
+        print(f"Voice interruption unavailable: {exc}", file=sys.stderr, flush=True)
+
+
+def _presence(provider_path: Path, *, profile: str, root: Path) -> dict:
+    if not profile:
+        return {"enabled": False, "status": "disabled", "wake_allowed": True}
+    verifier_file = provider_path / "verify.py"
+    if not verifier_file.is_file():
+        return {"enabled": True, "status": "camera_unavailable", "wake_allowed": False}
+    spec = importlib.util.spec_from_file_location("winston_face_verify", verifier_file)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    consent = module.camera_consent(root / "private")
+    if not consent["enabled"]:
+        return {"enabled": False, "status": "disabled", "wake_allowed": True}
+    result = module.verify_once(
+        profile=profile,
+        models=root / "models",
+        private_dir=root / "private",
+        timeout=8,
+        threshold=0.55,
+        purpose="touch_wake",
+    )
+    # Only the minimum presence outcome leaves the Pi.
+    status = result.get("status", "inconclusive")
+    return {"enabled": True, "status": status, "wake_allowed": status == "match"}
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Publish GPIO17 touch events for Winston.")
+    parser.add_argument("--state-dir", default="/var/lib/winston/jobs")
+    parser.add_argument("--device", default=os.environ.get("WINSTON_TOUCH_DEVICE"),
+                        help="Enrolled worker ID (inferred only when exactly one device is enrolled)")
+    parser.add_argument("--chip", default="gpiochip0")
+    parser.add_argument("--line", type=int, default=17)
+    parser.add_argument("--double-tap-seconds", type=float, default=DEFAULT_BETWEEN_SECONDS,
+                        help="Maximum quiet interval between taps (default: 0.5; tune after the hardware check)")
+    parser.add_argument("--hold-seconds", type=float, default=DEFAULT_HOLD_SECONDS,
+                        help="Time before a held touch is recognised (default: 0.8)")
+    parser.add_argument("--idle-after", type=float, default=15 * 60,
+                        help="Seconds without a deliberate touch before the next gesture is a wake")
+    parser.add_argument("--voice-socket", type=Path,
+                        help="Optional restricted Pi voice socket for first-contact interruption")
+    parser.add_argument("--face-profile", default="",
+                        help="Optional enrolled profile; camera remains off unless Pi consent says enabled")
+    parser.add_argument("--face-provider", type=Path, default=Path(__file__).resolve().parent / "briefing_arrival")
+    parser.add_argument(
+        "--face-root", type=Path,
+        default=Path("/home/winstonadmin/winston-acceptance-20261207/face"),
+    )
+    args = parser.parse_args()
+    if args.double_tap_seconds <= 0 or args.hold_seconds <= 0:
+        parser.error("touch intervals must be greater than zero")
+
+    state = Path(args.state_dir)
+    events = state / "events"
+    events.mkdir(parents=True, exist_ok=True)
+    device = args.device
+    if not device:
+        enrolled = []
+        devices_dir = state / "devices"
+        if devices_dir.is_dir():
+            for path in devices_dir.glob("*.json"):
+                try:
+                    enrolled.append(json.loads(path.read_text(encoding="utf-8"))["device"])
+                except (OSError, ValueError, KeyError):
+                    continue
+        if len(enrolled) != 1:
+            parser.error("--device is required unless exactly one worker is enrolled")
+        device = enrolled[0]
+    idle = int(
+        subprocess.check_output(
+            ["gpioget", "--numeric", "-c", args.chip, "-C", "winston-touch-idle", str(args.line)],
+            text=True,
+        ).strip()
+    )
+    print(f"READY idle={idle} line={args.chip}:{args.line}", flush=True)
+    monitor = subprocess.Popen(
+        [
+            "gpiomon", "-c", args.chip, "-C", "winston-touch", "--debounce-period", "30ms",
+            "-F", "%E", "-E", "realtime", str(args.line),
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    gestures = Gestures(args.double_tap_seconds, args.hold_seconds)
+    wake = WakeBoundary(args.idle_after)
+    selector = selectors.DefaultSelector()
+    selector.register(monitor.stdout, selectors.EVENT_READ)
+
+    def publish(found: str, when: float):
+        event = event_for_gesture(
+            found, when, device=device, idle_level=idle, wake=wake,
+            presence=lambda: _presence(
+                args.face_provider, profile=args.face_profile, root=args.face_root
+            ),
+        )
+        event["payload"]["gpio"] = args.line
+        write_atomic(events / f"{event['id']}.json", event)
+        print(
+            f"PUBLISHED {event['payload']['gesture']} {event['id']} for {device}",
+            flush=True,
+        )
+
+    try:
+        while monitor.poll() is None:
+            now = time.time()
+            for found in gestures.due(now):
+                publish(found, now)
+            ready = selector.select(gestures.next_due(time.time()))
+            if not ready:
+                continue
+            edge = monitor.stdout.readline().strip()
+            if not edge:
+                continue
+            now = time.time()
+            level = 1 if edge == "rising" else 0 if edge == "falling" else None
+            if level is None:
+                continue
+            if level != idle and gestures.pressed_at is None and gestures.count == 0:
+                event = interrupt_event(now, device=device, idle_level=idle)
+                write_atomic(events / f"{event['id']}.json", event)
+                if args.voice_socket:
+                    threading.Thread(target=_interrupt_voice_async, args=(args.voice_socket,), daemon=True).start()
+            emitted = gestures.press(now) if level != idle else gestures.release(now)
+            for found in emitted:
+                publish(found, now)
+    finally:
+        selector.close()
+        monitor.terminate()
+        try:
+            monitor.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            monitor.kill()
+
+
+if __name__ == "__main__":
+    main()

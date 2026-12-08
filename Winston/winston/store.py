@@ -29,6 +29,33 @@ CREATE TABLE IF NOT EXISTS jobs (
     created REAL NOT NULL,
     updated REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS desktop_requests (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    status TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    created REAL NOT NULL,
+    updated REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS troubleshooting_sessions (
+    job_id TEXT PRIMARY KEY,
+    state TEXT NOT NULL,
+    updated REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS approval_requests (
+    id TEXT PRIMARY KEY,
+    device TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    scope_sha256 TEXT NOT NULL,
+    action TEXT NOT NULL,
+    status TEXT NOT NULL,
+    created REAL NOT NULL,
+    updated REAL NOT NULL,
+    last_error TEXT
+);
 """
 
 
@@ -47,7 +74,17 @@ class Store:
             row = self._db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
             now = time.time()
             if row:
-                self._db.execute("UPDATE jobs SET deliveries=deliveries+1, updated=? WHERE id=?", (now, job_id))
+                if row["status"] in ("needs_input", "waiting_folder", "paused"):
+                    self._db.execute(
+                        "UPDATE jobs SET deliveries=deliveries+1, params=?, status='received', "
+                        "updated=? WHERE id=?",
+                        (json.dumps(params), now, job_id),
+                    )
+                else:
+                    self._db.execute(
+                        "UPDATE jobs SET deliveries=deliveries+1, updated=? WHERE id=?",
+                        (now, job_id),
+                    )
                 self._db.commit()
                 return self.get(job_id), False
             self._db.execute(
@@ -100,6 +137,180 @@ class Store:
     def delete_source(self, source):
         with self._lock:
             self._db.execute("DELETE FROM jobs WHERE source=?", (source,))
+            self._db.commit()
+
+    def enqueue_desktop_request(self, request_id: str, kind: str, payload: dict) -> bool:
+        """Durably enqueue one user-desktop action. True only for the first delivery."""
+        now = time.time()
+        with self._lock:
+            cursor = self._db.execute(
+                """INSERT OR IGNORE INTO desktop_requests(id,kind,payload,status,created,updated)
+                   VALUES(?,?,?,?,?,?)""",
+                (request_id, kind, json.dumps(payload), "pending", now, now),
+            )
+            self._db.commit()
+            return cursor.rowcount == 1
+
+    def next_desktop_request(self):
+        with self._lock:
+            row = self._db.execute(
+                """SELECT * FROM desktop_requests WHERE status IN ('pending','retry')
+                   ORDER BY created LIMIT 1"""
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "id": row["id"],
+            "kind": row["kind"],
+            "payload": json.loads(row["payload"]),
+            "status": row["status"],
+            "attempts": row["attempts"],
+        }
+
+    def desktop_request(self, request_id: str):
+        with self._lock:
+            row = self._db.execute(
+                "SELECT * FROM desktop_requests WHERE id=?", (request_id,)
+            ).fetchone()
+        if not row:
+            return None
+        return {**dict(row), "payload": json.loads(row["payload"])}
+
+    def mark_desktop_request(self, request_id: str, status: str, error: str | None = None):
+        if status not in ("running", "done", "retry", "failed"):
+            raise ValueError(f"Invalid desktop request status: {status}")
+        with self._lock:
+            self._db.execute(
+                """UPDATE desktop_requests
+                   SET status=?, attempts=attempts+?, last_error=?, updated=? WHERE id=?""",
+                (status, 1 if status == "running" else 0, error, time.time(), request_id),
+            )
+            self._db.commit()
+
+    def desktop_requests(self, limit=20):
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM desktop_requests ORDER BY created DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [
+            {
+                **dict(row),
+                "payload": json.loads(row["payload"]),
+            }
+            for row in rows
+        ]
+
+    def recover_desktop_requests(self):
+        with self._lock:
+            self._db.execute(
+                """UPDATE desktop_requests SET status='failed',
+                   last_error='Winston stopped after this one-time desktop action started; it was not retried',
+                   updated=? WHERE status='running' AND kind='select_screen'""",
+                (time.time(),),
+            )
+            cursor = self._db.execute(
+                "UPDATE desktop_requests SET status='retry', updated=? "
+                "WHERE status='running' AND kind!='select_screen'",
+                (time.time(),),
+            )
+            self._db.commit()
+            return cursor.rowcount
+
+    def touch_practice_events(self, after=0.0, limit=20):
+        with self._lock:
+            rows = self._db.execute(
+                """SELECT * FROM desktop_requests
+                   WHERE kind='touch_practice' AND created>? ORDER BY created LIMIT ?""",
+                (float(after), limit),
+            ).fetchall()
+        return [{**dict(row), "payload": json.loads(row["payload"])} for row in rows]
+
+    def troubleshooting_session(self, job_id: str):
+        with self._lock:
+            row = self._db.execute(
+                "SELECT state,updated FROM troubleshooting_sessions WHERE job_id=?", (job_id,)
+            ).fetchone()
+        return json.loads(row["state"]) if row else None
+
+    def save_troubleshooting_session(self, job_id: str, state: dict):
+        value = json.dumps(state)
+        with self._lock:
+            self._db.execute(
+                """INSERT INTO troubleshooting_sessions(job_id,state,updated)
+                   VALUES(?,?,?) ON CONFLICT(job_id) DO UPDATE SET
+                   state=excluded.state,updated=excluded.updated""",
+                (job_id, value, time.time()),
+            )
+            self._db.commit()
+
+    def receive_approval_request(self, item: dict) -> bool:
+        now = time.time()
+        with self._lock:
+            cursor = self._db.execute(
+                """INSERT OR IGNORE INTO approval_requests
+                   (id,device,request_id,tool,scope_sha256,action,status,created,updated)
+                   VALUES(?,?,?,?,?,?,?, ?,?)""",
+                (
+                    item["id"], item.get("device", ""), item["request_id"],
+                    item["tool"], item["scope_sha256"], json.dumps(item["action"]),
+                    "pending", now, now,
+                ),
+            )
+            self._db.commit()
+            return cursor.rowcount == 1
+
+    def approval_requests(self, limit=20):
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM approval_requests ORDER BY created DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [
+            {
+                **dict(row),
+                "action": json.loads(row["action"]),
+            }
+            for row in rows
+        ]
+
+    def approve_request(self, approval_id: str):
+        with self._lock:
+            row = self._db.execute(
+                "SELECT * FROM approval_requests WHERE id=?", (approval_id,)
+            ).fetchone()
+            if not row:
+                return False
+            if row["status"] not in ("pending", "unresolved"):
+                return False
+            self._db.execute(
+                "UPDATE approval_requests SET status='confirming',updated=? WHERE id=?",
+                (time.time(), approval_id),
+            )
+            self._db.commit()
+            return True
+
+    def approval_requests_by_status(self, *statuses):
+        if not statuses:
+            return []
+        marks = ",".join("?" for _ in statuses)
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT * FROM approval_requests WHERE status IN ({marks})",
+                statuses,
+            ).fetchall()
+        return [
+            {
+                **dict(row),
+                "action": json.loads(row["action"]),
+            }
+            for row in rows
+        ]
+
+    def finish_approval_request(self, approval_id: str, status: str, error=None):
+        with self._lock:
+            self._db.execute(
+                "UPDATE approval_requests SET status=?,last_error=?,updated=? WHERE id=?",
+                (status, error, time.time(), approval_id),
+            )
             self._db.commit()
 
 

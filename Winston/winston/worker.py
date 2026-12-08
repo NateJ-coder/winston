@@ -13,8 +13,8 @@ import threading
 import time
 from pathlib import Path
 
-from . import paths
-from .jobs import azores, documents
+from . import touch
+from .jobs import azores, documents, files, microsoft, sendmail, troubleshoot
 from .store import TERMINAL, Store
 from .transport import (AuthFailed, DemoTransport, IdentityChanged, NotEnrolled, SimulatedPi, SshTransport,
                         TransientError, TransportError)
@@ -26,7 +26,16 @@ BACKOFF_CAP = float(os.environ.get("WINSTON_BACKOFF_CAP", "60"))
 DEMO_STEP_DELAY = float(os.environ.get("WINSTON_DEMO_STEP_DELAY", "1.5"))
 
 JOB_KINDS = {azores.KIND: azores.run, documents.SEARCH_KIND: documents.run_search,
-             documents.RETRIEVE_KIND: documents.run_retrieve}
+             documents.RETRIEVE_KIND: documents.run_retrieve, files.SEARCH_KIND: files.run_search,
+             files.STATUS_KIND: files.run_status, files.OPEN_KIND: files.run_open,
+             files.EDIT_KIND: files.run_edit_copy, files.NOTE_KIND: files.run_summary_note,
+             files.OCR_KIND: files.run_ocr, files.OBSERVE_KIND: files.run_observe,
+             files.WATCH_KIND: files.run_watch, files.DESCRIBE_KIND: files.run_describe_latest,
+             troubleshoot.KIND: troubleshoot.run, microsoft.KIND: microsoft.run,
+             sendmail.KIND: sendmail.run}
+JOB_APPROVALS = {files.OPEN_KIND: "ask", files.EDIT_KIND: "ask", files.OCR_KIND: "ask",
+                 files.OBSERVE_KIND: "ask", files.WATCH_KIND: "ask",
+                 files.DESCRIBE_KIND: "ask", troubleshoot.KIND: "ask", sendmail.KIND: "ask"}
 
 STATE_LABELS = {
     "starting": "Starting…",
@@ -66,6 +75,13 @@ class Worker:
         self.transport = None
         self.link_lost_during_job = False
         self.thread = threading.Thread(target=self._run, name="winston-worker", daemon=True)
+        self._touch_practice_until = 0.0
+        self._camera_retry_after = 0.0
+        self._voice_retry_after = 0.0
+        self._voice_status = {
+            "say": False, "preview": False, "catalog": [],
+            "reason": "The Pi voice service is not connected; captions remain available.",
+        }
 
     # ------------------------------------------------------------ public api
     def start(self):
@@ -94,6 +110,79 @@ class Worker:
     def retry_now(self):
         self.wake.set()
 
+    def approve_pending(self, approval_id: str):
+        transport = self.transport
+        if transport is None or self.state.get("code") != "connected":
+            raise RuntimeError("The Pi is disconnected. The exact approval remains pending.")
+        reply = transport.request(
+            {"op": "approval_confirm", "id": approval_id}, timeout=15
+        )
+        if not reply.get("ok"):
+            raise RuntimeError(reply.get("error") or "The Pi did not confirm the approval")
+        return reply
+
+    def decline_pending(self, approval_id: str):
+        transport = self.transport
+        if transport is None or self.state.get("code") != "connected":
+            raise RuntimeError("The Pi is disconnected; the decline remains pending.")
+        reply = transport.request(
+            {"op": "approval_decide", "id": approval_id, "decision": "declined"},
+            timeout=15,
+        )
+        if not reply.get("ok"):
+            raise RuntimeError(reply.get("error") or "The Pi did not confirm the decline")
+        return reply
+
+    def voice_status(self):
+        with self._lock:
+            if self.state.get("code") != "connected" or self.transport is None:
+                return {"say": False, "preview": False, "catalog": [],
+                        "reason": "The Pi voice service is not connected; captions remain available."}
+            return dict(self._voice_status)
+
+    def voice_request(self, operation, voice_id=None):
+        if operation not in ("prepare", "preview", "stop"):
+            raise ValueError("Unsupported voice operation")
+        transport = self.transport
+        if transport is None or self.state.get("code") != "connected" or transport.simulated:
+            raise RuntimeError("The Pi voice service is not connected")
+        request = {"op": "voice_" + operation}
+        if operation != "stop":
+            if not isinstance(voice_id, str) or not voice_id or len(voice_id) > 160:
+                raise ValueError("A verified voice ID is required")
+            request["voice"] = voice_id
+        reply = transport.request(request, timeout=70 if operation == "preview" else 10)
+        if not reply.get("ok"):
+            raise RuntimeError(reply.get("error") or "The Pi voice service rejected the request")
+        return reply
+
+    def _sync_voice(self, transport):
+        if transport.simulated or time.monotonic() < self._voice_retry_after:
+            return
+        self._voice_retry_after = time.monotonic() + 30
+        try:
+            reply = transport.request({"op": "voice_status"}, timeout=15)
+        except TransientError:
+            raise
+        except TransportError as exc:
+            reply = {"ok": False, "error": str(exc)}
+        if (reply.get("ok") is True and isinstance(reply.get("catalog"), list)
+                and type(reply.get("preview")) is bool):
+            status = {"say": False, "preview": reply["preview"], "catalog": reply["catalog"],
+                      "reason": reply.get("reason")}
+        else:
+            status = {"say": False, "preview": False, "catalog": [],
+                      "reason": reply.get("error") or "The Pi voice service is unavailable"}
+        with self._lock:
+            self._voice_status = status
+
+    def set_touch_practice(self, enabled: bool):
+        self._touch_practice_until = time.time() + 300 if enabled else 0.0
+        self.event("Touch practice " + ("started" if enabled else "stopped"))
+
+    def touch_practice_active(self):
+        return time.time() < self._touch_practice_until
+
     def event(self, text, level="info"):
         entry = {"t": time.time(), "text": text, "level": level}
         self.events.append(entry)
@@ -106,7 +195,9 @@ class Worker:
             st["retry_in"] = max(0, round(st["next_retry_at"] - time.time()))
         st["mode"] = self.cfg.get("mode")
         st["paused"] = self.cfg.get("paused")
-        st["current"] = self.current
+        st["current"] = dict(self.current) if self.current else None
+        if st["current"]:
+            st["current"]["elapsed_seconds"] = round(time.time() - st["current"].get("started", time.time()))
         return st
 
     # --------------------------------------------------------------- state
@@ -206,6 +297,12 @@ class Worker:
         if self.transport:
             self.transport.close()
             self.transport = None
+        self._voice_retry_after = 0.0
+        with self._lock:
+            self._voice_status = {
+                "say": False, "preview": False, "catalog": [],
+                "reason": "The Pi voice service is not connected; captions remain available.",
+            }
 
     def _session(self, transport, mode):
         source = mode
@@ -223,14 +320,158 @@ class Worker:
                 if job["status"] == "needs_input":
                     continue
                 self._execute(transport, job)
+            self._sync_camera(transport)
+            self._reconcile_approvals(transport)
+            self._sync_voice(transport)
             # 3) ask the Pi for new work
             reply = transport.request({"op": "poll", "wait": 20}, timeout=40)
+            for approval in reply.get("approvals") or []:
+                self._on_approval_request(approval)
+            for event in reply.get("events") or []:
+                self._on_event(transport, event)
             j = reply.get("job")
             if j:
                 self._on_delivery(transport, j, source)
 
+    def _on_approval_request(self, item):
+        item["device"] = self.cfg.get("device_id")
+        created = self.store.receive_approval_request(item)
+        if created:
+            self.event(
+                f"Approval needed locally: {item['tool']} for request {item['request_id']}"
+            )
+
+    def _reconcile_approvals(self, transport):
+        for item in self.store.approval_requests_by_status(
+            "unresolved", "unresolved_decline", "confirming"
+        ):
+            try:
+                if item["status"] in ("unresolved", "confirming"):
+                    reply = transport.request(
+                        {"op": "approval_status", "id": item["id"]}, timeout=10
+                    )
+                else:
+                    reply = transport.request(
+                        {
+                            "op": "approval_decide", "id": item["id"],
+                            "decision": "declined",
+                        },
+                        timeout=10,
+                    )
+            except TransportError:
+                return
+            state = reply.get("state")
+            if item["status"] == "confirming" and state in ("pending", "offered"):
+                self.store.finish_approval_request(item["id"], "unresolved")
+            elif state in ("approved", "declined", "withdrawn", "expired"):
+                self.store.finish_approval_request(
+                    item["id"], "released" if state == "approved" else state
+                )
+
+    def _sync_camera(self, transport):
+        status = self.cfg.get("camera_pi_status", "off")
+        if status not in ("pending_enable", "pending_disable", "pending_delete"):
+            return
+        desired = {
+            "enabled": bool(self.cfg.get("camera_checks_enabled", False)),
+            "delete_profile": status == "pending_delete",
+            "revision": int(self.cfg.get("camera_choice_revision", 0)),
+        }
+        if time.monotonic() < self._camera_retry_after:
+            return
+        try:
+            reply = transport.request({"op": "camera_sync", **desired}, timeout=15)
+        except TransportError as exc:
+            if str(exc) != "unsupported operation":
+                raise
+            # Keep the consent change pending until a capable gate acknowledges it.
+            self._camera_retry_after = time.monotonic() + 60
+            return
+        if int(reply.get("revision") or 0) != desired["revision"]:
+            return
+        if not reply.get("ok") or not reply.get("applied"):
+            return
+        if int(self.cfg.get("camera_choice_revision", 0)) != desired["revision"]:
+            return
+        self.cfg.set(
+            "camera_pi_status",
+            "deleted" if desired["delete_profile"] else ("enabled" if desired["enabled"] else "off"),
+        )
+
+    def _on_event(self, transport, event):
+        event_id = str(event.get("id", ""))
+        kind = event.get("kind")
+        if kind == "winston_wake":
+            payload = event.get("payload") or {}
+            camera_requested = bool(self.cfg.get("camera_checks_enabled", False))
+            presence_ok = payload.get("wake_allowed") is True
+            if camera_requested and payload.get("status") != "match":
+                presence_ok = False
+            if self.touch_practice_active():
+                desktop_kind = "touch_practice"
+            elif not presence_ok:
+                desktop_kind = "touch_noop"
+            elif payload.get("wake_gesture") == "one":
+                desktop_kind = "touch_listen_toggle"
+            else:
+                desktop_kind = "touch_listen_wake"
+            request_id = f"pi-event:{event_id}"
+            created = self.store.enqueue_desktop_request(request_id, desktop_kind, {
+                "gesture": "wake",
+                "kind": desktop_kind,
+                "source_event": event_id,
+                "presence": payload.get("status", "unknown"),
+            })
+            transport.request({"op": "event_ack", "id": event_id}, timeout=10)
+            wake_outcome = (
+                "recorded tutorial gesture" if desktop_kind == "touch_practice"
+                else "woke Winston" if presence_ok else "stayed quiet"
+            )
+            self.event(
+                f"Wake event {event_id}: {wake_outcome}"
+                + ("" if created else " (already resolved)")
+            )
+            return
+        if kind == "touch_interrupt":
+            request_id = f"pi-event:{event_id}"
+            created = self.store.enqueue_desktop_request(request_id, "touch_interrupt", {
+                "gesture": "interrupt", "source_event": event_id,
+            })
+            if event_id:
+                transport.request({"op": "event_ack", "id": event_id}, timeout=10)
+            self.event(
+                "First contact asked Winston to stop speaking"
+                + ("" if created else " (already resolved)")
+            )
+            return
+        if not event_id or kind not in touch.EVENT_GESTURES:
+            self.event(f"Rejected unsupported Pi event {event_id or '<missing>'}", "warn")
+            if event_id:
+                transport.request({"op": "event_ack", "id": event_id}, timeout=10)
+            return
+        if self.touch_practice_active():
+            payload = touch.resolve(event, self.cfg.get("touch_shortcuts"))
+            desktop_kind = "touch_practice"
+        else:
+            payload = touch.resolve(event, self.cfg.get("touch_shortcuts"))
+            desktop_kind = payload["kind"]
+        request_id = f"pi-event:{event_id}"
+        created = self.store.enqueue_desktop_request(request_id, desktop_kind, payload)
+        transport.request({"op": "event_ack", "id": event_id}, timeout=10)
+        if created:
+            self.event(f"Queued {desktop_kind} for {payload['gesture']} gesture {event_id}")
+        else:
+            stored = self.store.desktop_request(request_id)
+            self.event(
+                f"Pi event {event_id} already resolved to {stored['kind'] if stored else desktop_kind}; "
+                "acknowledgment re-sent"
+            )
+
     def _on_delivery(self, transport, j, source):
         job, is_new = self.store.receive(j["id"], j["kind"], j.get("params", {}), source)
+        reply_id = j.get("params", {}).get("reply_id")
+        if reply_id:
+            transport.request({"op": "reply_ack", "id": j["id"], "reply_id": reply_id}, timeout=10)
         if not is_new:
             if job["status"] in TERMINAL:
                 self.event(f"Job {j['id']} delivered again — already {job['status']}; re-sending stored result, "
@@ -246,6 +487,13 @@ class Worker:
             self.event(f"Rejected job {j['id']}: job type not registered on this PC", "warn")
             self._report(transport, self.store.get(j["id"]))
             return
+        if permission_error := _permission_error(
+            j, self.cfg.get("device_id"), self.store
+        ):
+            self.store.update(j["id"], status="rejected", message=permission_error)
+            self.event(f"Rejected job {j['id']}: {permission_error}", "warn")
+            self._report(transport, self.store.get(j["id"]))
+            return
         self._execute(transport, self.store.get(j["id"]))
 
     def _root_available(self, root_id):
@@ -254,7 +502,7 @@ class Worker:
 
     def _execute(self, transport, job):
         runner = JOB_KINDS[job["kind"]]
-        self.current = {"id": job["id"], "kind": job["kind"], "steps": [], "step": None}
+        self.current = {"id": job["id"], "kind": job["kind"], "steps": [], "step": None, "started": time.time()}
         self.link_lost_during_job = False
         ctx = JobContext(self, transport, job)
         self.store.update(job["id"], status="running", message="Running")
@@ -273,6 +521,12 @@ class Worker:
             self.store.update(job["id"], status=e.status, message=str(e))
             self.event(f"Job {job['id']}: {e}", "warn")
             ctx.progress(e.status, str(e))
+        except Exception as e:
+            message = f"{type(e).__name__}: {e}"
+            self.store.update(job["id"], status="failed", message=message)
+            self.event(f"Job {job['id']} failed unexpectedly: {message}", "warn")
+            log.exception("job %s failed unexpectedly", job["id"])
+            ctx.progress("failed", message)
         finally:
             self.current = None
         job = self.store.get(job["id"])
@@ -296,7 +550,62 @@ def _summary(result):
         return None
     if "summary" in result:  # document jobs provide their own compact summary
         return result["summary"]
-    return {k: result.get(k) for k in ("draft_file", "recipient", "sending_mailbox", "attachment", "sources_in_order")}
+    return {
+        k: result.get(k)
+        for k in (
+            "draft_file", "recipient", "sending_mailbox", "attachment",
+            "sources_in_order", "subject", "body", "approval_preview", "outlook_draft",
+        )
+    }
+
+
+def _permission_error(delivery, device_id, approval_store=None):
+    """Check the current catalog rule again when the Windows worker receives work."""
+    rule = JOB_APPROVALS.get(delivery.get("kind"))
+    if not rule:
+        return ""
+    import hashlib
+    import json
+
+    params = dict(delivery.get("params") or {})
+    permission = params.pop("_permission", None)
+    if (not isinstance(permission, dict) or permission.get("rule") != rule
+            or not permission.get("approved")
+            or permission.get("source") != "trusted_local_operator"):
+        return f"{delivery['kind']} requires explicit approval"
+    if permission.get("version") != 1:
+        return f"{delivery['kind']} approval version is not accepted by this worker"
+    if not isinstance(permission.get("approval_id"), str) or not permission["approval_id"].startswith("approval-"):
+        return "Approval is not linked to a pending trusted confirmation"
+    if approval_store is not None:
+        rows = {
+            row["id"]: row for row in approval_store.approval_requests(limit=100)
+        }
+        record = rows.get(permission["approval_id"])
+        if (
+            not record
+            or record["status"] not in ("confirming", "approved", "released")
+            or record["scope_sha256"] != permission.get("scope_sha256")
+            or record["device"] != device_id
+        ):
+            return "Approval is not a current trusted local confirmation"
+    now = time.time()
+    issued_at = permission.get("issued_at")
+    expires_at = permission.get("expires_at")
+    if not isinstance(issued_at, (int, float)) or not isinstance(expires_at, (int, float)):
+        return "Approval is missing its issue and expiry times"
+    if issued_at > now + 5 or now >= expires_at or expires_at - issued_at > 605:
+        return "Approval is stale, future-dated or expired"
+    if delivery.get("kind") == troubleshoot.KIND:
+        # A later reply resumes the same approved troubleshooting action.
+        for key in ("reply", "reply_id", "action"):
+            params.pop(key, None)
+    scope = hashlib.sha256(json.dumps({
+        "device": device_id, "tool": delivery.get("kind"), "inputs": params,
+    }, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+    if permission.get("scope_sha256") != scope:
+        return "Approval does not match the exact execution request"
+    return ""
 
 
 class JobContext:
@@ -315,6 +624,25 @@ class JobContext:
 
     def now_iso(self):
         return dt.datetime.now().astimezone().isoformat(timespec="seconds")
+
+    def desktop_request(self, request_id: str, kind: str, payload: dict, timeout=35):
+        """Queue visible desktop work, wait once, and report explicit failure."""
+        if not self.w.store.enqueue_desktop_request(request_id, kind, payload):
+            existing = self.w.store.desktop_request(request_id)
+            if existing and existing["status"] == "done":
+                return existing
+        end = time.time() + timeout
+        while time.time() < end:
+            row = self.w.store.desktop_request(request_id)
+            if row and row["status"] == "done":
+                return row
+            if row and row["status"] == "failed":
+                raise azores.JobError(row.get("last_error") or "Desktop action failed")
+            self._checkpoint()
+            time.sleep(0.2)
+        message = f"Desktop action did not finish within {timeout} seconds"
+        self.w.store.mark_desktop_request(request_id, "failed", message)
+        raise azores.JobError(message)
 
     def root_label(self, root_id):
         r = self.w.cfg.get("roots").get(root_id)

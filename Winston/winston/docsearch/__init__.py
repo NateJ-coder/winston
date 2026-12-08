@@ -52,10 +52,10 @@ def _search(description: str, root: str | None, within: str | None, limit: int, 
     report = {"query": description, "understood": q, "folders": [], "candidates": [], "excluded": [],
               "not_checked": [], "warnings": []}
     scored = []
-    eligible_total, deferred_all = 0, []
+    eligible_total, deferred_all, scan_errors = 0, [], []
     for name in names:
         try:
-            rp = catalog.root_path(name)
+            rp = catalog.root_path(name).resolve()
         except KeyError as e:
             report["warnings"].append(str(e).strip("'\""))
             report["folders"].append({"name": name, "available": False})
@@ -64,7 +64,9 @@ def _search(description: str, root: str | None, within: str | None, limit: int, 
             report["folders"].append({"name": name, "path": str(rp), "available": False})
             report["warnings"].append(f"Folder '{name}' is not available at {rp} — search is incomplete")
             continue
-        disk = [p for p in catalog.walk(rp, within) if p.suffix.lower() in SUPPORTED]
+        disk = [p for p in catalog.walk(
+            rp, within, onerror=lambda e: scan_errors.append(type(e).__name__)
+        ) if p.suffix.lower() in SUPPORTED]
         cov = winsearch.coverage(rp, disk)
         hits = None
         if cov.get("indexed"):
@@ -73,6 +75,7 @@ def _search(description: str, root: str | None, within: str | None, limit: int, 
         # does not prove its contents were indexed (e.g. XLSX cells on this laptop).
         prioritise = hits is not None and len(disk) > LARGE_ROOT
         st = catalog.refresh(name, within, priority=hits if prioritise else None, max_reads=max_reads)
+        scan_errors.extend(st["scan_errors"])
         eligible_total += len(st["eligible"])
         deferred_all += [(name, d) for d in st["deferred"]]
         report["folders"].append({"name": name, "path": str(rp), "available": True, "windows_search": cov["state"],
@@ -112,7 +115,7 @@ def _search(description: str, root: str | None, within: str | None, limit: int, 
     unread = [n for n in report["not_checked"] if n["reason"] in ("image_only", "unreadable")]
     unavailable = [f["name"] for f in report["folders"] if not f.get("available")]
     checked = eligible_total - len(deferred_all) - len(unread)
-    incomplete = bool(unread or unavailable or deferred_all)
+    incomplete = bool(unread or unavailable or deferred_all or scan_errors)
     remains = []
     if deferred_all:
         remains.append(f"{len(deferred_all)} not read yet (deferred; search again to continue)")
@@ -121,6 +124,8 @@ def _search(description: str, root: str | None, within: str | None, limit: int, 
                        + (" …" if len(unread) > 3 else ""))
     if unavailable:
         remains.append("folder(s) unavailable: " + ", ".join(unavailable))
+    if scan_errors:
+        remains.append(f"{len(scan_errors)} directory or file access error(s)")
     report["coverage"] = {"complete": not incomplete, "eligible": eligible_total, "checked": checked,
                           "deferred": len(deferred_all), "deferred_examples": [d for _, d in deferred_all[:5]],
                           "unreadable": len(unread), "unavailable_folders": unavailable,

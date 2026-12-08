@@ -170,13 +170,16 @@ def indexed_files(root: Path):
     return None if rows is None else {str(Path(r[0])) for r in rows}
 
 
-def fulltext_hits(root: Path, terms: list[str]):
+def fulltext_hits(root: Path, terms: list[str], limit: int | None = None):
     """Files under root whose indexed content/properties contain any of the terms. None if unavailable."""
     terms = [t for t in terms if t.isalnum() and len(t) > 2][:8]
     if not terms:
         return set()
+    if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100):
+        raise ValueError("Windows Search limit must be between 1 and 100")
     cond = " OR ".join(f"\"{_q(t)}\"" for t in terms)
-    rows = _query("fulltext", f"SELECT System.ItemPathDisplay FROM SystemIndex "
+    top = f"TOP {limit} " if limit is not None else ""
+    rows = _query("fulltext", f"SELECT {top}System.ItemPathDisplay FROM SystemIndex "
                               f"WHERE SCOPE='{_q(_scope(root))}' AND CONTAINS(*, '{cond}')")
     return None if rows is None else {str(Path(r[0])) for r in rows}
 

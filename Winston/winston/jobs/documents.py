@@ -47,7 +47,8 @@ def run_search(job_id: str, params: dict, ctx) -> dict:
     ctx.step("Check approved folders")
     approved = docsearch.roots()
     if folder and folder not in approved:
-        raise JobError(f"'{folder}' is not an approved folder on this PC")
+        raise JobError(f"'{folder}' is not an approved folder on this PC. "
+                       "Reconcile the Pi and PC folder approvals in Setup; no other folder was searched.")
     if not approved:
         raise JobError("No approved folders are registered on this PC")
 

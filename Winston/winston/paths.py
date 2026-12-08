@@ -60,11 +60,31 @@ def ui_profile_dir() -> Path:
     return sub("window-profile")
 
 
+def browser_profile_dir() -> Path:
+    """Persistent profile reserved for Winston-controlled browser sessions."""
+    return sub("browser-profile")
+
+
 def default_drafts_dir() -> Path:
     override = os.environ.get("WINSTON_DRAFTS")
     if override:
         return Path(override)
     return Path.home() / "Documents" / "Winston Drafts"
+
+
+def default_documents_dir() -> Path:
+    return Path.home() / "Documents"
+
+
+def analysis_dir() -> Path:
+    return sub("analysis-stage")
+
+
+def nav_index_path() -> Path:
+    override = os.environ.get("WINSTON_NAV_INDEX")
+    if override:
+        return Path(override)
+    return sub("indexes") / "nav-index.sqlite"
 
 
 def resource_dir() -> Path:
@@ -76,6 +96,19 @@ def resource_dir() -> Path:
 
 def ui_dir() -> Path:
     return resource_dir() / "ui"
+
+
+def desk_dir() -> Path:
+    """Unpackaged desk UI source. Frozen builds copy its Welcome assets into ui_dir."""
+    if getattr(sys, "frozen", False):
+        return ui_dir()
+    return Path(__file__).resolve().parents[2] / "desk"
+
+
+def desk_home_dir() -> Path:
+    if getattr(sys, "frozen", False):
+        return ui_dir() / "Desk"
+    return desk_dir()
 
 
 def launcher_command() -> list[str]:

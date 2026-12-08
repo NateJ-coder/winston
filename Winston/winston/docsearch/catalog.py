@@ -79,10 +79,13 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def walk(root: Path, within: str | None = None):
-    base = root / within if within else root
+def walk(root: Path, within: str | None = None, onerror=None):
+    root = root.resolve()
+    base = (root / within).resolve() if within else root
+    if base != root and root not in base.parents:
+        raise ValueError("The search subfolder must remain inside the approved root")
     out = []
-    for dirpath, dirnames, filenames in os.walk(base):
+    for dirpath, dirnames, filenames in os.walk(base, onerror=onerror):
         dirnames[:] = [d for d in dirnames if not d.startswith((".", "~$"))]
         for fn in filenames:
             if fn.startswith("~$"):  # Office lock files
@@ -101,22 +104,29 @@ def refresh(name: str, within: str | None = None, priority: set | None = None,
     `max_reads` stops early, the remaining documents are returned as `deferred`
     and must not be treated as checked.
     """
-    root = root_path(name)
+    root = root_path(name).resolve()
     if not root.is_dir():
         return {"root_available": False, "files": []}
     c = db()
     known = {r[0]: r for r in c.execute("SELECT rel, size, mtime_ns, sha256, status, detail FROM files WHERE root=?",
                                         (name,))}
     seen, stats = set(), {"cached": 0, "read": 0}
-    files = walk(root, within)
+    scan_errors = []
+    files = walk(root, within, onerror=lambda e: scan_errors.append(type(e).__name__))
     eligible, todo = [], []
+    failed = []
     for p in files:
         rel = p.relative_to(root).as_posix()
         seen.add(rel)
         if p.suffix.lower() not in SUPPORTED:
             continue
         eligible.append(rel)
-        st = p.stat()
+        try:
+            st = p.stat()
+        except OSError as exc:
+            failed.append(rel)
+            scan_errors.append(type(exc).__name__)
+            continue
         k = known.get(rel)
         if k and k[1] == st.st_size and k[2] == st.st_mtime_ns:
             stats["cached"] += 1
@@ -124,18 +134,22 @@ def refresh(name: str, within: str | None = None, priority: set | None = None,
             todo.append((p, rel, st))
     if priority:
         todo.sort(key=lambda t: str(t[0]) not in priority)  # stable: hits first, then the rest
-    deferred, read_order = [], []
+    deferred, read_order = list(failed), []
     for p, rel, st in todo:
         if max_reads is not None and stats["read"] >= max_reads:
             deferred.append(rel)
             continue
         stats["read"] += 1
         read_order.append(rel)
-        digest = sha256(p)
         try:
+            digest = sha256(p)
             units, status, detail = extract(p), "ok", ""
         except Unreadable as e:
             units, status, detail = [], e.status, e.detail
+        except OSError as e:
+            deferred.append(rel)
+            scan_errors.append(type(e).__name__)
+            continue
         c.execute("DELETE FROM units WHERE root=? AND rel=?", (name, rel))
         c.executemany("INSERT INTO units VALUES (?,?,?,?,?)",
                       [(name, rel, i, loc, text) for i, (loc, text) in enumerate(units)])
@@ -149,7 +163,7 @@ def refresh(name: str, within: str | None = None, priority: set | None = None,
     unsupported = [p.relative_to(root).as_posix() for p in files if p.suffix.lower() not in SUPPORTED]
     c.close()
     return {"root_available": True, "on_disk": files, "unsupported": unsupported, "eligible": eligible,
-            "deferred": deferred, "read_order": read_order, **stats}
+            "deferred": deferred, "read_order": read_order, "scan_errors": scan_errors, **stats}
 
 
 def load(name: str, within: str | None = None, include: set | None = None):

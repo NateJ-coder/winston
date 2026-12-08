@@ -117,7 +117,7 @@ if (canvas && visual) {
 
   const loader = new GLTFLoader();
   loader.load(
-    'assets/Winston_animated_v2.glb',
+    '../assets/Winston_animated_v2.glb',
     (gltf) => {
       const model = gltf.scene;
       const box = new THREE.Box3().setFromObject(model);

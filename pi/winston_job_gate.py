@@ -24,24 +24,32 @@ own jobs (or jobs with no device set).
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
+import socket
 import sys
+import threading
 import time
+import uuid
 from pathlib import Path
 
 LEASE_SECONDS = 300
+APPROVAL_REOFFER_SECONDS = 30
 
 
 class Gate:
-    def __init__(self, state_dir: Path, device: str):
+    def __init__(self, state_dir: Path, device: str, voice_socket=None, voice_device=None):
         self.dir = Path(state_dir)
         self.device = device
-        for d in ("queue", "results", "checkins"):
+        self.voice_socket = voice_socket
+        self.voice_device = voice_device
+        self._reply_lock = threading.Lock()
+        for d in ("queue", "results", "checkins", "events", "replies"):
             (self.dir / d).mkdir(parents=True, exist_ok=True)
 
     def _write(self, path: Path, data):
-        tmp = path.with_suffix(".tmp")
+        tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
         tmp.write_text(json.dumps(data, indent=1))
         for attempt in range(20):
             try:
@@ -67,6 +75,23 @@ class Gate:
                 j["deliveries"] = j.get("deliveries", 0) + 1
                 self._write(f, j)
                 return {"id": j["id"], "kind": j["kind"], "params": j["params"]}
+            reply_path = self.dir / "replies" / f"{j['id']}.json"
+            if j["state"] == "leased" and reply_path.exists():
+                reply = json.loads(reply_path.read_text())
+                if (
+                    reply.get("device") in (None, self.device)
+                    and j.get("acknowledged_reply_id") != reply.get("id")
+                ):
+                    params = dict(j["params"])
+                    params.update(
+                        reply=reply.get("reply"),
+                        reply_id=reply.get("id"),
+                        action=reply.get("action"),
+                    )
+                    j["lease_until"] = now + LEASE_SECONDS
+                    j["deliveries"] = j.get("deliveries", 0) + 1
+                    self._write(f, j)
+                    return {"id": j["id"], "kind": j["kind"], "params": params}
         return None
 
     def _own_job(self, msg: dict):
@@ -82,25 +107,238 @@ class Gate:
             return None, None
         return f, j
 
+    def _next_events(self, limit=8):
+        events = []
+        for f in sorted((self.dir / "events").glob("*.json")):
+            if len(events) >= limit:
+                break
+            event = json.loads(f.read_text())
+            acked_by = event.get("acked_by") or []
+            if event.get("device") not in (None, self.device) or self.device in acked_by:
+                continue
+            events.append({"id": event["id"], "kind": event["kind"], "at": event["at"],
+                           "payload": event.get("payload", {})})
+        return events
+
+    def _next_approvals(self, limit=8):
+        approvals = []
+        folder = self.dir / "approvals"
+        if not folder.exists():
+            return approvals
+        rows = [json.loads(path.read_text(encoding="utf-8")) for path in folder.glob("*.json")]
+        for item in sorted(rows, key=lambda row: row.get("created", 0), reverse=True):
+            if len(approvals) >= limit:
+                break
+            if item.get("device") != self.device or item.get("state") not in ("pending", "offered"):
+                continue
+            path = folder / f"{item['id']}.json"
+            if item.get("expires_at", 0) <= time.time():
+                item.update(state="expired", expired=time.time())
+                self._write(path, item)
+                continue
+            if (
+                item.get("offered_at")
+                and time.time() - item["offered_at"] < APPROVAL_REOFFER_SECONDS
+            ):
+                continue
+            item.update(state="offered", offered_at=time.time())
+            self._write(path, item)
+            approvals.append({
+                "id": item["id"],
+                "tool": item["tool"],
+                "request_id": item["request_id"],
+                "scope_sha256": item["scope_sha256"],
+                "expires_at": item["expires_at"],
+                "action": {"kind": item["kind"], "inputs": item["params"]},
+            })
+        return approvals
+
     def handle(self, msg: dict) -> dict:
         op = msg.get("op")
         self._checkin()
+        if op in ("voice_status", "voice_prepare", "voice_preview", "voice_stop"):
+            if not self.voice_socket or self.voice_device != self.device:
+                return {"ok": False, "error": "Voice service is not enabled for this worker"}
+            operation = op.removeprefix("voice_")
+            request = {"op": operation}
+            allowed = {"op", "rid"}
+            if operation in ("prepare", "preview"):
+                allowed.add("voice")
+                voice_id = msg.get("voice")
+                if not isinstance(voice_id, str) or not voice_id or len(voice_id) > 160:
+                    return {"ok": False, "error": "A verified voice ID is required"}
+                request["voice"] = voice_id
+            if set(msg) - allowed:
+                return {"ok": False, "error": "Unexpected voice request fields"}
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                    client.settimeout(65)
+                    client.connect(str(self.voice_socket))
+                    client.sendall((json.dumps(request) + "\n").encode("utf-8"))
+                    with client.makefile("rb") as stream:
+                        line = stream.readline(65537)
+                if len(line) > 65536 or not line.endswith(b"\n"):
+                    return {"ok": False, "error": "Invalid response from voice service"}
+                result = json.loads(line)
+                if not isinstance(result, dict) or type(result.get("ok")) is not bool:
+                    return {"ok": False, "error": "Invalid response from voice service"}
+                return result
+            except (OSError, ValueError):
+                return {"ok": False, "error": "Pi voice service is unavailable"}
+        if op == "maintenance_feedback":
+            try:
+                key = uuid.UUID(str(msg.get("id")))
+            except ValueError:
+                return {"ok": False, "error": "invalid feedback ID"}
+            note = msg.get("message")
+            if not isinstance(note, str) or not note.strip() or len(note) > 480:
+                return {"ok": False, "error": "invalid feedback note"}
+            directory = self.dir / "maintenance-feedback" / self.device
+            directory.mkdir(parents=True, exist_ok=True)
+            path = directory / f"{key}.json"
+            if not path.exists():
+                self._write(path, {"message": note.strip(), "at": time.time()})
+            return {"ok": True}
         if op == "hello":
             # Jobs leased to this device in an earlier session are offered again.
             for f in (self.dir / "queue").glob("*.json"):
                 j = json.loads(f.read_text())
                 if j["state"] == "leased" and j.get("device") in (None, self.device):
+                    reply_file = self.dir / "replies" / f"{j['id']}.json"
+                    if reply_file.exists():
+                        reply = json.loads(reply_file.read_text())
+                        if j.get("acknowledged_reply_id") != reply.get("id"):
+                            continue
                     j["state"] = "queued"
                     self._write(f, j)
             return {"ok": True, "server": "winston-pi"}
+        if op == "camera_sync":
+            revision = msg.get("revision")
+            enabled = msg.get("enabled")
+            delete_profile = msg.get("delete_profile")
+            if not isinstance(revision, int) or revision < 0 or not isinstance(enabled, bool):
+                return {"ok": False, "error": "invalid camera sync request"}
+            if delete_profile not in (None, True, False):
+                return {"ok": False, "error": "invalid delete request"}
+            if revision == 0:
+                return {"ok": False, "error": "camera choices require a positive revision"}
+            state = self.dir / "camera-sync"
+            state.mkdir(mode=0o770, parents=True, exist_ok=True)
+            path = state / f"{self.device}.json"
+            previous = None
+            if path.exists():
+                previous = json.loads(path.read_text(encoding="utf-8"))
+                if revision < previous.get("revision", 0):
+                    return {
+                        "ok": True, "applied": False, "stale": True,
+                        "revision": previous.get("revision"),
+                        "enabled": previous.get("enabled"),
+                    }
+                if revision == previous.get("revision"):
+                    return {
+                        "ok": True, "applied": previous.get("applied", True),
+                        "revision": revision, "enabled": previous.get("enabled"),
+                        "deleted": previous.get("deleted", False),
+                        "duplicate": True,
+                    }
+            face_root = Path(os.environ.get(
+                "WINSTON_FACE_ROOT", str(Path(self.dir).parent / "face")
+            ))
+            verify_path = face_root / "verify.py"
+            if not verify_path.is_file():
+                return {
+                    "ok": True, "applied": False, "revision": revision,
+                    "error": "Pi face verifier is unavailable; choice remains pending",
+                }
+            spec = importlib.util.spec_from_file_location("winston_face_verify_gate", verify_path)
+            verifier = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(verifier)
+            if delete_profile:
+                consent = verifier.set_camera_consent(
+                    face_root / "private", False, "Windows settings deletion"
+                )
+                profile = os.environ.get("WINSTON_FACE_PROFILE", "craig")
+                deleted = verifier.delete_profile(
+                    profile=profile, private_dir=face_root / "private"
+                )
+                actual = {"enabled": False, "deleted": deleted["status"] == "not_enrolled"}
+            else:
+                consent = verifier.set_camera_consent(
+                    face_root / "private", enabled, "Windows settings"
+                )
+                actual = {"enabled": consent["enabled"], "deleted": False}
+            record = {
+                "device": self.device, "revision": revision,
+                "enabled": actual["enabled"], "deleted": actual["deleted"],
+                "applied": True, "at": time.time(),
+            }
+            self._write(path, record)
+            return {
+                "ok": True, "applied": True, "revision": revision,
+                "enabled": actual["enabled"], "deleted": actual["deleted"],
+            }
         if op == "poll":
             wait = max(0, min(25, float(msg.get("wait", 20))))
             end = time.time() + wait
             while True:
                 job = self._next_job()
-                if job or time.time() >= end:
-                    return {"ok": True, "job": job}
+                events = self._next_events()
+                approvals = self._next_approvals()
+                if job or events or approvals or time.time() >= end:
+                    return {
+                        "ok": True, "job": job, "events": events,
+                        "approvals": approvals,
+                    }
                 time.sleep(0.5)
+        if op == "approval_confirm":
+            approval_id = str(msg.get("id", ""))
+            if not approval_id or "/" in approval_id or "\\" in approval_id:
+                return {"ok": False, "error": "invalid approval"}
+            try:
+                import winston_jobs
+
+                return winston_jobs.apply_trusted_approval(
+                    self.dir, approval_id, self.device
+                )
+            except Exception as exc:
+                return {"ok": False, "error": str(exc)}
+        if op == "approval_decide":
+            try:
+                import winston_jobs
+
+                return winston_jobs.decide_approval(
+                    self.dir, str(msg.get("id", "")), self.device,
+                    str(msg.get("decision", "")),
+                )
+            except Exception as exc:
+                return {"ok": False, "error": str(exc)}
+        if op == "approval_status":
+            try:
+                import winston_jobs
+
+                return winston_jobs.approval_status(
+                    self.dir, str(msg.get("id", "")), self.device
+                )
+            except Exception as exc:
+                return {"ok": False, "error": str(exc)}
+        if op == "event_ack":
+            event_id = str(msg.get("id", ""))
+            if not event_id or "/" in event_id or "\\" in event_id or event_id.startswith("."):
+                return {"ok": False, "error": "invalid event"}
+            f = self.dir / "events" / f"{event_id}.json"
+            if not f.exists():
+                return {"ok": True, "duplicate": True}
+            event = json.loads(f.read_text())
+            if event.get("device") not in (None, self.device):
+                return {"ok": False, "error": "unknown event"}
+            acked_by = event.setdefault("acked_by", [])
+            duplicate = self.device in acked_by
+            if not duplicate:
+                acked_by.append(self.device)
+            event["state"] = "acked" if event.get("device") == self.device else "pending"
+            event["acked_at"] = time.time() if not duplicate else event.get("acked_at")
+            self._write(f, event)
+            return {"ok": True, "duplicate": duplicate}
         if op == "progress":
             # Recorded so the operator can see the current step or a question the worker is waiting on
             # (needs_input / waiting_folder). Never changes the job state.
@@ -110,6 +348,20 @@ class Gate:
                                  "at": time.time()}
                 self._write(f, j)
             return {"ok": True}
+        if op == "reply_ack":
+            f, j = self._own_job(msg)
+            reply_id = str(msg.get("reply_id", ""))
+            if f and reply_id:
+                j["acknowledged_reply_id"] = reply_id
+                self._write(f, j)
+                reply_file = self.dir / "replies" / f"{j['id']}.json"
+                if reply_file.exists():
+                    reply = json.loads(reply_file.read_text())
+                    if reply.get("id") == reply_id:
+                        reply["acknowledged"] = time.time()
+                        self._write(reply_file, reply)
+                return {"ok": True}
+            return {"ok": False, "error": "unknown job or reply"}
         if op == "result":
             f, j = self._own_job(msg)
             if not f:
@@ -128,33 +380,41 @@ class Gate:
         return {"ok": False, "error": "unsupported operation"}
 
     def serve(self, rfile, wfile):
+        def process(line):
+            msg = None
+            try:
+                msg = json.loads(line)
+                reply = self.handle(msg)
+            except Exception as e:
+                reply = {"ok": False, "error": f"bad request: {type(e).__name__}"}
+            reply["rid"] = msg.get("rid") if isinstance(msg, dict) else None
+            out = json.dumps(reply) + "\n"
+            with self._reply_lock:
+                try:
+                    wfile.write(out)
+                except TypeError:
+                    wfile.write(out.encode())
+                wfile.flush()
+
         for line in rfile:
             if isinstance(line, bytes):
                 line = line.decode("utf-8", "replace")
             line = line.strip()
             if not line:
                 continue
-            msg = None
-            try:
-                msg = json.loads(line)
-                reply = self.handle(msg)
-            except Exception as e:  # malformed input never crashes the gate
-                reply = {"ok": False, "error": f"bad request: {type(e).__name__}"}
-            reply["rid"] = msg.get("rid") if isinstance(msg, dict) else None
-            out = json.dumps(reply) + "\n"
-            try:
-                wfile.write(out)
-            except TypeError:
-                wfile.write(out.encode())
-            wfile.flush()
+            threading.Thread(target=process, args=(line,), daemon=True).start()
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--device", required=True)
     ap.add_argument("--state-dir", default=os.environ.get("WINSTON_STATE_DIR", "/var/lib/winston/jobs"))
+    ap.add_argument("--voice-socket")
+    ap.add_argument("--voice-device")
     a = ap.parse_args()
-    Gate(Path(a.state_dir), a.device).serve(sys.stdin, sys.stdout)
+    if bool(a.voice_socket) != bool(a.voice_device):
+        ap.error("--voice-socket and --voice-device must be provided together")
+    Gate(Path(a.state_dir), a.device, a.voice_socket, a.voice_device).serve(sys.stdin, sys.stdout)
 
 
 if __name__ == "__main__":

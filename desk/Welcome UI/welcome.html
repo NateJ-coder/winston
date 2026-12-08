@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#335366">
+  <title>Welcome to Winston</title>
+  <script>
+    // Tap settings and the longer personalisation pages moved to personalise.html. Old links still work.
+    if (/[?&]shortcuts\b/.test(location.search)) location.replace("personalise.html" + location.search + location.hash);
+  </script>
+  <link rel="stylesheet" href="../assets/winston-theme.css">
+  <link rel="stylesheet" href="welcome.css">
+  <!-- Preview fixtures load only with ?fixture=..., and never over a real Winston session. See NOTES.md. -->
+  <script src="welcome-fixture.js"></script>
+</head>
+<body>
+<main class="screen">
+  <section class="surface" id="surface" aria-label="Welcome to Winston">
+    <div class="light" aria-hidden="true"></div>
+
+    <figure class="arch" id="arch">
+      <img src="../assets/winston-avatar.png" alt="Winston, a small robot butler with a white moustache and bow tie">
+      <div class="feed" id="feed" hidden>
+        <img id="feedImage" alt="Live preview from the camera on Winston" hidden>
+        <p id="feedNote"></p>
+        <span class="tag on" id="cameraOn" hidden>Camera on</span>
+        <span class="tag seen" id="faceSeen" hidden>Face in view</span>
+      </div>
+    </figure>
+
+    <div class="point" id="point">
+      <p class="eyebrow" id="eyebrow"></p>
+      <h1 id="title" tabindex="-1">Welcome to Winston</h1>
+      <div id="body"></div>
+      <p class="note" id="status" role="status"></p>
+      <div class="answers" id="answers"></div>
+    </div>
+
+    <aside class="sheet" id="sheet" aria-label="Details" hidden>
+      <div id="m365Panel" hidden>
+        <h2>Microsoft 365</h2>
+        <!-- The existing Microsoft 365 component. Its hooks and behaviour belong to m365.js; Welcome only listens. -->
+        <div data-m365>
+          <p>Optional. Connect Outlook, Calendar, OneDrive, SharePoint or selected Teams resources. Microsoft opens its own secure sign-in; Winston saves the connection only on this PC.</p>
+          <label>Account or mailbox<select data-m365-account></select></label>
+          <div data-m365-details></div>
+          <ul data-m365-accounts></ul>
+          <button class="button main" type="button" data-m365-connect disabled>Connect Microsoft 365</button>
+          <button class="button" type="button" data-m365-verify>Verify selected access</button>
+          <button class="button" type="button" data-m365-skip>Skip for now</button>
+          <p role="status" data-m365-status>Open the Winston app to connect.</p>
+        </div>
+      </div>
+      <div id="summaryPanel" hidden>
+        <h2>What we chose</h2>
+        <dl id="summary"></dl>
+        <div class="links">
+          <a href="personalise.html">Personalise more: voice, toolbox, taps and desk</a>
+        </div>
+      </div>
+    </aside>
+
+    <p class="caption" id="caption" aria-hidden="true"></p>
+
+    <nav class="controls" aria-label="Welcome">
+      <button type="button" id="back">Back</button>
+      <button type="button" id="mute" aria-pressed="false">Mute</button>
+      <button type="button" id="captions" aria-pressed="true">Captions on</button>
+      <button type="button" id="skipLine" aria-keyshortcuts="Escape">Skip line</button>
+    </nav>
+    <p class="fixture" id="fixtureNote" hidden></p>
+  </section>
+</main>
+
+<script src="tools-list.js"></script>
+<script src="toolbox.js"></script>
+<script src="welcome-flow.js"></script>
+<script src="welcome-runtime.js"></script>
+<script src="microphone.js"></script>
+<script src="m365.js"></script>
+<script src="welcome.js"></script>
+</body>
+</html>

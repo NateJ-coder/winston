@@ -1,0 +1,776 @@
+// Welcome: the first time Craige meets Winston.
+// welcome-flow.js holds what is said; welcome-runtime.js is the only way out to Winston. This file draws and sequences.
+//
+// Promises kept here:
+// - The camera and microphone are off on arrival. The preview opens only from "Open camera preview",
+//   and stops on Skip, on leaving the step or page, or before any exclusive capture.
+// - Opening the preview never saves a face. Only "Learn my face" does, once; Back and Retry never enroll twice.
+// - Microsoft sign-in starts only from the component's own Connect button. Winston is quiet until it ends.
+// - Only Finish marks Welcome complete. Every button works without waiting for narration.
+(() => {
+  const F = WelcomeFlow, R = WelcomeRuntime;
+  const fixtureActive = () => typeof WelcomeFixture !== "undefined" && WelcomeFixture.active;
+  const $ = id => document.getElementById(id);
+  const surface = $("surface"), arch = $("arch"), point = $("point"), titleNode = $("title"), eyebrowNode = $("eyebrow");
+  const bodyNode = $("body"), statusNode = $("status"), answersNode = $("answers"), captionNode = $("caption");
+  const feed = $("feed"), feedImage = $("feedImage"), feedNote = $("feedNote"), cameraOn = $("cameraOn"), faceSeen = $("faceSeen");
+  const backButton = $("back"), muteButton = $("mute"), captionsButton = $("captions"), skipButton = $("skipLine");
+  const m365Root = document.querySelector("[data-m365]");
+
+  const UI_KEY = "winston.welcome.ui";
+  const ui = (() => { try { return { muted: false, captions: true, ...JSON.parse(localStorage.getItem(UI_KEY)) }; } catch { return { muted: false, captions: true }; } })();
+  const keepUi = () => { try { localStorage.setItem(UI_KEY, JSON.stringify(ui)); } catch { /* fine */ } };
+
+  const state = {
+    stage: "hello", sub: null, busy: false,
+    saved: {},            // settings saved earlier (setup, Personalise or an earlier visit)
+    name: "", style: "butler", voice: null, voicePreviewTicket: 0, voiceStop: Promise.resolve(), choices: {},
+    voiceTrouble: false,  // the voice was slow or failed: captions from now on
+    previewAgreed: false, // this visit only. Never saved.
+    preview: null,        // { poll, faces } while the preview is open
+    m365: { signingIn: false, requested: [], mailbox: "", resource: "", result: "" },
+  };
+  const faceSaved = () => ["enrolled", "enrolled_unverified"].includes(state.choices.camera);
+
+  // ------------------------------------------------------------ small helpers
+  function make(tag, props = {}, ...children) {
+    const node = Object.assign(document.createElement(tag), props);
+    node.append(...children.filter(c => c !== null && c !== undefined && c !== false));
+    return node;
+  }
+  function action(text, run, kind = "second") {
+    const b = make("button", { type: "button", className: kind }, text);
+    b.onclick = () => { if (!state.busy || b.dataset.always) run(); };
+    return b;
+  }
+  const primary = (text, run) => action(text, run, "primary");
+  const curly = s => String(s).replaceAll("'", "’");
+  const choice = () => ({ voice: state.voice?.id || null, personality: F.style(state.style).id });
+
+  // ------------------------------------------------------------ narration: voice when wired, captions always available
+  const narrator = (() => {
+    let ticket = 0, wake = null, speaking = false;
+    const nap = (ms, mine) => new Promise(done => {
+      if (mine !== ticket) return done();
+      const timer = setTimeout(done, ms);
+      wake = () => { clearTimeout(timer); done(); };
+    });
+    function caption(text) {
+      captionNode.replaceChildren(...(text ? [make("b", {}, "Winston"), curly(text)] : []));
+    }
+    function showSkip(on) { skipButton.style.visibility = on ? "visible" : "hidden"; }
+    async function line(text, mine) {
+      caption(text);
+      const voiced = R.caps.narration && !ui.muted && !state.voiceTrouble;
+      if (voiced) {
+        speaking = true;
+        try {
+          await state.voiceStop;
+          if (mine !== ticket) return;
+          await Promise.race([R.voice.say(text, choice()), new Promise(done => { wake = done; })]);
+        } catch {
+          if (!ui.muted && mine === ticket) {
+            state.voiceTrouble = true;          // slow or unavailable: fall back to captions for the rest of Welcome
+            ui.captions = true; drawControls();
+            await nap(F.readingTime(text), mine);
+          }
+        } finally { speaking = false; }
+      } else {
+        await nap(F.readingTime(text), mine);
+      }
+    }
+    /** Says parts in order. A new say() or skip() abandons the rest. */
+    async function say(parts) {
+      stop();
+      const mine = ++ticket;
+      showSkip(true);
+      for (const part of parts) {
+        if (mine !== ticket) return;
+        if (part.glance) {
+          caption("(glances aside)");
+          if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            arch.classList.add("glance");
+            setTimeout(() => arch.classList.remove("glance"), 1100);
+          }
+          await nap(950, mine);
+          continue;
+        }
+        await line(part.say, mine);
+        await nap(160, mine);
+      }
+      if (mine !== ticket) return;
+      await nap(900, mine);
+      if (mine === ticket) { caption(""); showSkip(false); }
+    }
+    function stop() {
+      ticket += 1;
+      wake?.();
+      wake = null;
+      if (speaking) R.voice.stop();
+      caption("");
+      showSkip(false);
+    }
+    return { say: (...lines) => say(lines.flat().map(l => typeof l === "string" ? { say: l } : l)), stop };
+  })();
+
+  // ------------------------------------------------------------ drawing one step
+  /**
+   * Draws a step. Only words and answers change between steps: the light, the arch and the controls stay put.
+   * `look` is "arch" (Winston), "feed" (the camera preview in the same frame) or "panel" (paper sheet on the right).
+   */
+  function draw({ eyebrow = "", title, small = false, body = [], status = "", answers = [], look = "arch", panel = null, focus = "title" }) {
+    eyebrowNode.textContent = eyebrow;
+    titleNode.textContent = curly(title);
+    point.classList.toggle("small", small);
+    bodyNode.replaceChildren(...body.filter(Boolean));
+    statusNode.textContent = curly(status);
+    answersNode.replaceChildren(...answers.filter(Boolean));
+    surface.classList.toggle("panel", look === "panel");
+    arch.classList.toggle("hide", look === "panel");
+    feed.hidden = look !== "feed";
+    $("sheet").hidden = look !== "panel";
+    $("m365Panel").hidden = panel !== "m365";
+    $("summaryPanel").hidden = panel !== "summary";
+    drawControls();
+    if (focus === "title") titleNode.focus({ preventScroll: true });
+    else if (focus === "primary") answersNode.querySelector(".primary")?.focus({ preventScroll: true });
+  }
+  const support = text => make("p", { className: "support" }, curly(text));
+  const note = text => make("p", { className: "note" }, curly(text));
+  function stopVoicePreview() {
+    state.voicePreviewTicket += 1;
+    state.voiceStop = R.voice.stop();
+    return state.voiceStop;
+  }
+  function facts(rows) {
+    return make("dl", { className: "facts" }, ...rows.map(([term, text]) => make("div", {}, make("dt", {}, term), make("dd", {}, curly(text)))));
+  }
+  function drawControls() {
+    backButton.style.visibility = ["hello", "preparing"].includes(state.stage) ? "hidden" : "visible";
+    backButton.disabled = state.busy;
+    muteButton.textContent = ui.muted ? "Unmute" : "Mute";
+    muteButton.setAttribute("aria-pressed", String(ui.muted));
+    captionsButton.textContent = ui.captions ? "Captions on" : "Captions off";
+    captionsButton.setAttribute("aria-pressed", String(ui.captions));
+    captionNode.classList.toggle("off", !ui.captions);
+    const replay = $("voiceReplay");
+    if (replay) replay.disabled = ui.muted || !R.caps.voicePreview ||
+      !R.caps.voices.some(voice => voice.id === state.voice?.id);
+  }
+  /** Saves where Welcome is. A failure is shown but never blocks the next step. */
+  async function remember(stage, settings = {}) {
+    try {
+      await R.progress(stage, { choices: state.choices, ...settings });
+    } catch (error) {
+      console.error("welcome-progress", error);
+      statusNode.textContent = "I couldn’t save that step just now. I’ll keep going and try again at the next one.";
+    }
+  }
+
+  // ------------------------------------------------------------ the steps
+  const steps = {
+    hello() {
+      draw({
+        title: "Welcome to Winston",
+        body: [note("The camera and microphone are off.")],
+        answers: [primary("Continue", () => go("style"))],
+        focus: "primary",
+      });
+    },
+
+    style() {
+      const options = make("fieldset", { className: "styles" }, make("legend", {}, "How Winston speaks"),
+        ...F.STYLES.map(s => {
+          const personality = Toolbox.PERSONALITIES.find(p => p.id === s.id);
+          const input = make("input", { type: "radio", name: "style", value: s.id, checked: s.id === state.style });
+          input.onchange = () => { state.style = s.id; };
+          return make("label", {}, input, make("strong", {}, personality?.name || s.name), make("small", {}, s.about));
+        }));
+      const sample = make("p", { className: "example", id: "example" });
+      const selectedAvailable = () => R.caps.voices.some(voice => voice.id === state.voice?.id);
+      const select = make("select", { id: "speakingVoice" });
+      const savedUnavailable = state.voice && !selectedAvailable();
+      if (savedUnavailable) {
+        select.append(make("option", { value: state.voice.id, textContent: "Saved voice (currently unavailable)" }));
+      }
+      for (const voice of R.caps.voices) {
+        select.append(make("option", { value: voice.id, textContent: voice.name }));
+      }
+      if (state.voice) select.value = state.voice.id;
+      const replay = action("Replay voice", () => example(true));
+      replay.id = "voiceReplay";
+      replay.disabled = !R.caps.voicePreview || !selectedAvailable() || ui.muted;
+      select.onchange = () => {
+        state.voice = { id: select.value, library: "" };
+        replay.disabled = !R.caps.voicePreview || !selectedAvailable() || ui.muted;
+        example(true);
+      };
+      const voiceControls = R.caps.voices.length
+        ? make("div", { className: "voice-picker" }, make("label", { htmlFor: "speakingVoice" }, "Speaking voice"), select, replay)
+        : note(savedUnavailable ? "Your saved voice is unavailable now; I’ll keep it. Captions are available."
+          : "No speaking voices are available yet. Captions are available.");
+      const microphone = make("div", {"data-microphone": "", className: "welcome-microphone"});
+      const microphoneDetails = make("details", {className: "welcome-microphone-details"},
+        make("summary", {}, "Microphone input (optional now)"), microphone);
+      async function example(play) {
+        const ticket = ++state.voicePreviewTicket;
+        const line = "“" + curly(F.EXAMPLE) + "”";
+        if (!R.caps.voicePreview || !selectedAvailable() || ui.muted) {
+          sample.replaceChildren(line, make("span", {}, ui.muted ? "Written here, because Welcome is muted." : "Written here, because my voice isn’t connected yet."));
+          return;
+        }
+        sample.replaceChildren(line, make("span", {}, play ? "Playing…" : "Choose one to hear it."));
+        if (!play) return;
+        narrator.stop();
+        state.voiceStop = R.voice.stop();
+        await state.voiceStop;
+        if (ticket !== state.voicePreviewTicket) return;
+        try {
+          await R.voice.preview(choice(), F.EXAMPLE);
+          if (ticket === state.voicePreviewTicket) sample.lastChild.textContent = "That’s how I’d sound.";
+        } catch {
+          if (ticket === state.voicePreviewTicket) sample.lastChild.textContent = "I couldn’t play that just now, so here it is in writing. I’ll remember your choice.";
+        }
+      }
+      example(false);
+      draw({
+        eyebrow: "Voice and personality",
+        title: "How should I speak to you?",
+        small: true,
+        body: [support("This sets my speaking voice and manner. Learning to recognise your voice is a different thing, and a separate choice later."),
+          voiceControls, options, sample, microphoneDetails],
+        answers: [primary("Use these preferences", usePreferences)],
+      });
+      WinstonMicrophone.mount(microphone);
+    },
+
+    preparing() {
+      draw({
+        title: "One moment…",
+        body: [make("p", { className: "support" }, make("span", { className: "working" }, "Saving your choices and getting my voice ready."))],
+      });
+    },
+
+    intro() {
+      const parts = F.greeting(state.style, state.name);
+      const can = R.caps.cameraPreview;
+      draw({
+        title: F.text(parts),
+        body: [support(F.RECOGNISE),
+          !can && note("The camera on Winston isn’t connected to this PC yet, so this can wait. You can set it up later in Setup.")],
+        status: state.voiceTrouble ? "I’ll show my words on screen for now." : "",
+        answers: can
+          ? [primary("Open camera preview", () => go("face", "open")), action("Skip for now", () => skipCamera("skipped"))]
+          : [primary("Continue", () => skipCamera("unavailable"))],
+      });
+      narrator.say(parts, F.RECOGNISE);
+    },
+
+    face(sub = "closed") {
+      state.sub = sub;
+      const learn = [
+        ["What I save", "One face template: a set of numbers, not a photo."],
+        ["Where", "Only on Winston, on your desk. Nothing goes online or to an AI service."],
+        ["Deleting it", "Setup, then Camera and voice privacy, then Delete face profile."],
+        ["What it can do", "Help me greet you. A match never approves sending email or anything sensitive."],
+      ];
+      const faceWords = {
+        eyebrow: "Recognising you",
+        title: "If you’d like, I can learn your face here on Winston.",
+        small: true,
+      };
+      const thenLine = "Then, after you’ve been away, a tap can tell me to check whether it’s you before I speak.";
+      const skip = action("Skip for now", () => skipCamera(faceSaved() ? "enrolled_unverified" : "skipped"));
+      switch (sub) {
+        case "open":
+          if (faceSaved()) return steps.face("saved");
+          if (R.caps.previewTransport === "private_link" && !state.previewAgreed) return steps.face("explain");
+          return openPreview();
+        case "explain":
+          draw({
+            eyebrow: "Camera preview",
+            title: "Before I open the preview",
+            small: true,
+            body: [support("The picture travels from the camera on Winston, on your desk, to this screen over a private, encrypted link between the two. It isn’t recorded or saved, and nothing goes online."),
+              note("The preview closes when you skip, leave this page, or Winston needs the camera. Opening it doesn’t save your face: that’s a separate choice.")],
+            answers: [primary("Open the preview", () => { state.previewAgreed = true; openPreview(); }), action("Not now", () => skipCamera("skipped"))],
+          });
+          return;
+        case "position":
+          draw({
+            ...faceWords, look: "feed",
+            body: [support(thenLine), facts(learn)],
+            status: F.previewHint(state.preview?.faces).hint,
+            answers: [primary("Learn my face", () => capture()), skip],
+          });
+          return;
+        case "saved":
+          draw({
+            eyebrow: "Recognising you",
+            title: "Your face is saved on Winston.",
+            small: true,
+            body: [support("I won’t learn it again. You can delete it any time in Setup, under Camera and voice privacy.")],
+            answers: [primary("Continue", () => go("voiceid")), action("Check again", () => verify())],
+          });
+          return;
+        default:                  // "closed": arrived by Back, or reopened halfway. The camera stays off.
+          draw({
+            ...faceWords,
+            body: [support(thenLine), facts(learn),
+              !R.caps.cameraPreview && note("The camera on Winston isn’t connected to this PC yet. You can set this up later in Setup.")],
+            answers: R.caps.cameraPreview
+              ? [primary("Open camera preview", () => steps.face("open")), skip]
+              : [primary("Continue", () => skipCamera("unavailable"))],
+          });
+      }
+    },
+
+    voiceid() {
+      if (state.choices.voiceId === "enrolled") {
+        draw({ eyebrow: "Recognising your voice", title: "Your voice is saved on Winston.", small: true,
+          body: [support("I won’t learn it again. You can delete it in Setup.")],
+          answers: [primary("Continue", () => go("microsoft365"))] });
+        return;
+      }
+      if (!R.caps.speakerVerification) {
+        state.choices.voiceId = "not_available";
+        draw({
+          eyebrow: "Recognising your voice",
+          title: "Recognising your voice comes later.",
+          small: true,
+          body: [support("This Winston can’t recognise voices yet, so there’s nothing to set up, and nothing was recorded."),
+            note("The voice I speak with is already chosen. What you say to me, and the voice I use, are never used to tell who you are.")],
+          answers: [primary("Continue", () => go("microsoft365"))],
+        });
+        return;
+      }
+      draw({
+        eyebrow: "Recognising your voice",
+        title: "I can also learn to recognise your voice.",
+        small: true,
+        body: [support("This is separate from the voice I speak with. It’s kept only on Winston, and a voice match never approves sending email or anything sensitive."),
+          note("Winston does the listening on the Pi. This page records nothing.")],
+        answers: [primary("Learn my voice", learnVoice), action("Skip for now", () => { state.choices.voiceId = "skipped"; go("microsoft365"); })],
+      });
+    },
+
+    microsoft365() {
+      const keys = selectedCapabilities();
+      draw({
+        eyebrow: "Microsoft 365",
+        title: "Connect your work account",
+        small: true,
+        body: [make("p", { className: "support", id: "m365Intro" }, curly(F.m365Intro(keys))),
+          !R.connected && note("Microsoft 365 can be connected when Welcome is opened from the Winston app. You can also do it later in Setup.")],
+        status: state.m365.signingIn ? "Waiting for Microsoft sign-in. I’ll stay quiet until it’s done." : state.m365.result,
+        answers: [primary("Continue", () => go("feedback"))],
+        look: "panel", panel: "m365",
+      });
+      if (!state.m365.signingIn && !state.m365.result) narrator.say(F.m365Intro(keys));
+    },
+
+    feedback() {
+      const line = "If something goes wrong, or you have an idea, tell me “Just let Nate know” and what you’d like him to hear.";
+      draw({
+        eyebrow: "Keeping in touch",
+        title: "Just let Nate know.",
+        body: [support(line), note("Try “Just let Nate know the screen picker covered the total.” You can type it in Ask Winston or message me on WhatsApp. Include only what you want Nate to see.")],
+        answers: [primary("Got it", () => go("finish"))],
+      });
+      narrator.say(line);
+    },
+
+    finish() {
+      drawSummary();
+      const name = state.name;
+      draw({
+        eyebrow: "All set",
+        title: name ? `That’s everything, ${name}.` : "That’s everything.",
+        small: true,
+        body: [support("Here’s what we chose. You can change any of it later: Setup has your connections and camera, and Personalise has my voice, toolbox, taps and desk.")],
+        // Personalise can be opened before finishing; Welcome reopens here afterwards.
+        answers: [primary("Finish", finish), action("Personalise more", () => { location.href = "personalise.html"; })],
+        look: "panel", panel: "summary",
+      });
+      narrator.say("That's everything. Choose Finish whenever you're ready, and I'll take you to Today.");
+    },
+  };
+
+  /** Moves to a step. Leaving a step stops its narration and anything it had open. */
+  function go(stage, sub) {
+    narrator.stop();
+    if (state.stage === "style") stopVoicePreview();
+    if (state.stage === "face" || stage !== "face") stopPreview();
+    state.stage = stage;
+    if (F.STAGES.includes(stage)) remember(stage);
+    steps[stage](sub);
+  }
+
+  async function usePreferences() {
+    const s = F.style(state.style);
+    const personality = Toolbox.PERSONALITIES.find(p => p.id === s.id) || Toolbox.PERSONALITIES[0];
+    state.stage = "preparing";
+    steps.preparing();
+    await stopVoicePreview();
+    if (state.stage !== "preparing") return;
+    const settings = { personality: { id: personality.id, prompt: personality.prompt },
+      ...(state.voice ? { voice: state.voice } : {}) };
+    const saving = remember("intro", settings);
+    let voiceReady = false;
+    const ready = R.voice.prepare(choice()).then(ok => { voiceReady = ok; });
+    // Moves on as soon as both are done; never waits more than a few seconds.
+    await Promise.race([Promise.all([saving, ready]), new Promise(done => setTimeout(done, 4500))]);
+    if (R.caps.narration && !voiceReady) state.voiceTrouble = true;       // slow or unavailable: captions
+    if (state.stage !== "preparing") return;          // he went somewhere else meanwhile
+    state.stage = "intro";
+    steps.intro();
+  }
+
+  function skipCamera(why) {
+    stopPreview();
+    state.choices.camera = why;
+    go("voiceid");
+  }
+
+  // ------------------------------------------------------------ camera preview, capture and the fresh check
+  async function openPreview() {
+    stopPreview();
+    state.preview = { poll: null, faces: undefined, live: false };
+    const mine = state.preview;
+    feedImage.hidden = true;
+    feedNote.textContent = "Opening the preview…";
+    cameraOn.hidden = faceSeen.hidden = true;
+    steps.face("position");
+    try {
+      const started = await R.camera.previewStart();
+      if (state.preview !== mine || state.stage !== "face") { R.camera.previewStop(); return; }
+      mine.live = true;
+      cameraOn.hidden = false;
+      if (started.url) {
+        feedImage.src = started.url;
+        feedImage.hidden = false;
+        feedNote.textContent = "";
+      } else {
+        feedNote.textContent = "The preview is on Winston’s own screen.";
+      }
+      mine.poll = setInterval(() => watchPreview(mine), 500);
+      watchPreview(mine);
+      narrator.say(F.FACE_LINE);
+    } catch (error) {
+      console.error("camera-preview-start", error);
+      if (state.preview !== mine) return;
+      stopPreview("I couldn’t open the preview.");
+      trouble("preview", "I couldn’t open Winston’s camera just now. Check that it’s plugged in, then try again.");
+    }
+  }
+  async function watchPreview(mine) {
+    let now;
+    try { now = await R.camera.previewState(); } catch { return; }
+    if (state.preview !== mine) return;
+    if (now.exclusive || now.active === false) {
+      stopPreview(now.exclusive ? "Winston needed the camera for something else, so I’ve closed the preview." : "The preview has stopped.");
+      if (state.sub === "position") {
+        statusNode.textContent = "The preview closed. You can open it again, or skip this for now.";
+        answersNode.replaceChildren(primary("Open the preview again", () => openPreview()), action("Skip for now", () => skipCamera("skipped")));
+      }
+      return;
+    }
+    const faces = Number.isInteger(now.faces) ? now.faces : undefined;
+    if (faces === mine.faces) return;
+    mine.faces = faces;
+    const { badge, hint } = F.previewHint(faces);
+    faceSeen.hidden = !badge;
+    if (state.sub === "position") statusNode.textContent = curly(hint);
+  }
+  /** Closes the preview, if it is open. Safe to call any number of times. */
+  function stopPreview(message = "") {
+    const open = state.preview;
+    state.preview = null;
+    if (open) {
+      clearInterval(open.poll);
+      if (open.live) R.camera.previewStop();
+    }
+    feedImage.removeAttribute("src");
+    feedImage.hidden = true;
+    cameraOn.hidden = faceSeen.hidden = true;
+    feedNote.textContent = message;
+  }
+
+  /** Saves the face profile once, then checks it once. Retry repeats only the step that failed. */
+  async function capture() {
+    if (state.busy || faceSaved()) return faceSaved() ? verify() : undefined;
+    narrator.stop();
+    stopPreview();                                   // enrollment needs the camera to itself
+    state.busy = true;
+    state.sub = "capturing";
+    draw({ eyebrow: "Recognising you", title: "Hold still for a moment", small: true, look: "feed",
+      body: [make("p", { className: "support" }, make("span", { className: "working" }, "Learning your face. This takes a few seconds."))] });
+    feedNote.textContent = "Capturing…";
+    cameraOn.hidden = false;
+    let result;
+    try { result = await R.camera.enroll(); } catch (error) { result = { status: "camera_unavailable", reason: String(error.message || error) }; }
+    state.busy = false;
+    cameraOn.hidden = true;
+    feedNote.textContent = "";
+    if (state.stage !== "face") return;
+    const outcome = F.faceOutcome("enroll", result);
+    if (!outcome.ok) return trouble("enroll", outcome.instruction);
+    state.choices.camera = "enrolled_unverified";
+    remember("face");
+    verify();
+  }
+  async function verify() {
+    if (state.busy) return;
+    narrator.stop();
+    stopPreview();
+    state.busy = true;
+    state.sub = "verifying";
+    draw({ eyebrow: "Recognising you", title: "Now one fresh check", small: true, look: "feed",
+      body: [make("p", { className: "support" }, make("span", { className: "working" }, "Look towards Winston for a moment."))] });
+    feedNote.textContent = "Checking…";
+    cameraOn.hidden = false;
+    let result;
+    try { result = await R.camera.verify(); } catch (error) { result = { status: "camera_unavailable", reason: String(error.message || error) }; }
+    state.busy = false;
+    cameraOn.hidden = true;
+    feedNote.textContent = "";
+    if (state.stage !== "face") return;
+    const outcome = F.faceOutcome("verify", result);
+    if (!outcome.ok) return trouble("verify", outcome.instruction);
+    state.choices.camera = "enrolled";
+    remember("face");
+    state.sub = "done";
+    draw({
+      eyebrow: "Recognising you",
+      title: "I recognise you.",
+      body: [support("Your face is saved on Winston. You can delete it any time in Setup, under Camera and voice privacy.")],
+      answers: [primary("Continue", () => go("voiceid"))],
+    });
+    narrator.say("I recognise you.");
+  }
+  /** One instruction, Retry and Skip. */
+  function trouble(phase, instruction) {
+    state.sub = "trouble";
+    const retry = phase === "verify" || faceSaved() ? () => verify() : phase === "enroll" ? () => capture() : () => openPreview();
+    draw({
+      eyebrow: "Recognising you",
+      title: "Let’s try that again",
+      small: true,
+      look: "feed",
+      body: [support(instruction)],
+      answers: [primary("Retry", retry), action("Skip for now", () => skipCamera(faceSaved() ? "enrolled_unverified" : "skipped"))],
+    });
+    narrator.say(instruction);
+  }
+
+  async function learnVoice() {
+    if (state.busy || state.choices.voiceId === "enrolled") return;
+    narrator.stop();
+    state.busy = true;
+    draw({ eyebrow: "Recognising your voice", title: "Listening on Winston", small: true,
+      body: [make("p", { className: "support" }, make("span", { className: "working" }, "Follow the prompt on Winston. This page records nothing."))] });
+    let result;
+    try { result = await R.speaker.enroll(); } catch (error) { result = { status: "unavailable", reason: String(error.message || error) }; }
+    state.busy = false;
+    if (state.stage !== "voiceid") return;
+    if (result.status === "enrolled" || result.status === "match") {
+      state.choices.voiceId = "enrolled";
+      remember("voiceid");
+      draw({ eyebrow: "Recognising your voice", title: "Done. I’ll know your voice.", small: true,
+        body: [support("It’s saved only on Winston, and you can delete it in Setup.")],
+        answers: [primary("Continue", () => go("microsoft365"))] });
+      narrator.say("Done. I'll know your voice.");
+      return;
+    }
+    const instruction = "I couldn’t learn your voice just then. Find a quiet moment, then try again.";
+    draw({ eyebrow: "Recognising your voice", title: "Let’s try that again", small: true, body: [support(instruction)],
+      answers: [primary("Retry", learnVoice), action("Skip for now", () => { state.choices.voiceId = "skipped"; go("microsoft365"); })] });
+    narrator.say(instruction);
+  }
+
+  // ------------------------------------------------------------ Microsoft 365: the existing component, followed from outside
+  function selectedCapabilities() {
+    const boxes = m365Root ? [...m365Root.querySelectorAll("[data-m365-details] input[type=checkbox]")] : [];
+    return boxes.length ? boxes.filter(b => b.checked).map(b => b.value) : ["outlook_index", "calendar_read"];
+  }
+  if (m365Root) {
+    m365Root.addEventListener("change", () => {
+      const intro = $("m365Intro");
+      if (intro && !state.m365.signingIn) intro.textContent = curly(F.m365Intro(selectedCapabilities()));
+    });
+    // Capture phase: noted before m365.js starts the sign-in. Welcome never starts one itself.
+    m365Root.querySelector("[data-m365-connect]")?.addEventListener("click", () => {
+      state.m365.requested = selectedCapabilities();
+      state.m365.mailbox = m365Root.querySelector("[data-m365-account]")?.value || "";
+      state.m365.resource = m365Root.querySelector("[data-m365-resource]")?.value || "";
+      state.m365.signingIn = true;
+      state.m365.result = "";
+      narrator.stop();
+      if (state.stage === "microsoft365") statusNode.textContent = "Waiting for Microsoft sign-in. I’ll stay quiet until it’s done.";
+    }, true);
+    m365Root.querySelector("[data-m365-skip]")?.addEventListener("click", () => {
+      if (state.stage !== "microsoft365") return;
+      state.choices.microsoft365 = state.choices.microsoft365 === "connected" ? "connected" : "skipped";
+      go("feedback");
+    });
+    m365Root.addEventListener("m365:status", event => {
+      const status = event.detail || {};
+      state.m365.last = status;
+      if (status.working) { state.m365.signingIn = true; return; }
+      if (state.m365.signingIn) { state.m365.signingIn = false; signInFinished(status); }
+    });
+  }
+  async function signInFinished(status) {
+    const accounts = status.accounts || [];
+    const account = accounts.find(a => a.mailbox === state.m365.mailbox) || accounts.find(a => a.mailbox === status.mailbox) || accounts[0];
+    const checks = {};
+    if (account?.state === "signed_in") {
+      const keys = state.m365.requested.length ? state.m365.requested : Object.keys(account.capabilities || {}).filter(k => account.capabilities[k].requested);
+      for (const key of keys) {                      // read-only checks, one at a time, with the saved sign-in
+        if (account.capabilities?.[key]?.state === "verified") { checks[key] = "verified"; continue; }
+        try {
+          await R.m365.verify(account.mailbox, key, state.m365.resource);
+          checks[key] = "verified";
+        } catch (error) {
+          checks[key] = String(error.message || error);
+        }
+      }
+      state.choices.microsoft365 = "connected";
+    } else {
+      state.choices.microsoft365 = state.choices.microsoft365 === "connected" ? "connected" : "not_connected";
+    }
+    const line = F.m365Result(account, checks);
+    state.m365.result = line;
+    remember("microsoft365");
+    if (state.stage === "microsoft365") {
+      statusNode.textContent = curly(line);
+      narrator.say(line);
+    }
+  }
+
+  // ------------------------------------------------------------ the summary, and Finish
+  const DESK_DEFAULTS = { idleMinutes: 15, briefingMorning: "09:00", briefingEvening: "17:30", display: "ask" };
+  const DISPLAY = { ask: "Ask each time", main: "Main screen", second: "Second screen", extend: "Extend when I ask" };
+  function settingsToSave() {
+    const s = F.style(state.style);
+    const personality = Toolbox.PERSONALITIES.find(p => p.id === s.id) || Toolbox.PERSONALITIES[0];
+    const before = state.saved.privacy || {};
+    return {
+      version: 1,
+      ...(state.name ? { name: state.name } : {}),
+      ...(state.voice ? { voice: state.voice } : {}),
+      personality: { id: personality.id, prompt: personality.prompt },
+      privacy: {
+        ...before,
+        cameraChecks: faceSaved() ? true : before.cameraChecks === true || R.status?.camera?.requested === true,
+        voiceprintRequested: before.voiceprintRequested === true,
+        photoCanMatch: true,
+      },
+      wake: { ...DESK_DEFAULTS, ...(state.saved.wake || {}) },
+      choices: state.choices,
+    };
+  }
+  function drawSummary() {
+    const settings = settingsToSave();
+    const taps = state.saved.taps || {};
+    const tapText = Toolbox.GESTURES.map(g => {
+      const id = typeof taps[g.id] === "string" ? taps[g.id] : taps[g.id]?.action || g.start;
+      return `${g.name}: ${Toolbox.action(id).name}`;
+    }).join("; ");
+    const camera = {
+      enrolled: "Your face is saved on Winston and checked.",
+      enrolled_unverified: "Your face is saved on Winston; the check can be repeated in Setup.",
+      skipped: "Not now. You can set it up in Setup.",
+      unavailable: "Winston’s camera isn’t connected to this PC yet.",
+    }[state.choices.camera] || "Not set up.";
+    const voiceId = { enrolled: "Saved on Winston.", skipped: "Not now.", not_available: "Not available on this Winston yet." }[state.choices.voiceId] || "Not set up.";
+    const signedIn = (state.m365.last?.accounts || R.status?.microsoft365?.accounts || []).filter(a => a.state === "signed_in").map(a => a.mailbox);
+    const microsoft = signedIn.length ? "Connected: " + signedIn.join(", ") : { skipped: "Skipped. Connect any time in Setup." }[state.choices.microsoft365] || "Not connected. Connect any time in Setup.";
+    const w = settings.wake;
+    const rows = [
+      ["How I speak", (Toolbox.PERSONALITIES.find(p => p.id === settings.personality.id)?.name || "") +
+        (R.caps.voices.find(v => v.id === state.voice?.id)?.name ? ", " + R.caps.voices.find(v => v.id === state.voice.id).name : "") +
+        (R.caps.narration && !state.voiceTrouble ? "" : ", with captions")],
+      ["Recognising you", camera],
+      ["Your voice", voiceId],
+      ["Microsoft 365", microsoft],
+      ["Taps", tapText],
+      ["Privacy", (settings.privacy.cameraChecks ? "Camera checks on after a tap. " : "Camera checks off. ") + "A face or voice match never approves anything sensitive."],
+      ["Desk", `Rest after ${w.idleMinutes} minutes. Briefings at ${w.briefingMorning} and ${w.briefingEvening}. Presentation screen: ${DISPLAY[w.display] || w.display}.`],
+    ];
+    $("summary").replaceChildren(...rows.map(([term, text]) => make("div", {}, make("dt", {}, term), make("dd", {}, curly(text)))));
+  }
+  async function finish() {
+    if (state.busy) return;
+    narrator.stop();
+    state.busy = true;
+    drawControls();
+    statusNode.textContent = "Saving…";
+    try {
+      await R.finish(settingsToSave());
+    } catch (error) {
+      console.error("welcome-finish", error);
+      state.busy = false;
+      drawControls();
+      statusNode.textContent = "I couldn’t save your choices just now. Please choose Finish again.";
+      return;
+    }
+    // Today: the worker serves it at /Desk/. Opened any other way, it's the desk page beside this folder.
+    location.href = R.connected && !fixtureActive() ? "/Desk/index.html" : "../index.html";
+  }
+
+  // ------------------------------------------------------------ controls, keys, leaving
+  backButton.onclick = () => {
+    if (state.busy) return;
+    const from = state.stage;
+    const to = from === "voiceid" && ["unavailable"].includes(state.choices.camera) ? "intro" : F.previous(from);
+    go(to, to === "face" ? (faceSaved() ? "saved" : "closed") : undefined);
+  };
+  muteButton.onclick = () => {
+    ui.muted = !ui.muted;
+    keepUi();
+    if (ui.muted) stopVoicePreview();
+    drawControls();
+  };
+  captionsButton.onclick = () => { ui.captions = !ui.captions; keepUi(); drawControls(); };
+  skipButton.onclick = () => narrator.stop();
+  addEventListener("keydown", event => {
+    if (event.key === "Escape") { narrator.stop(); return; }
+    if (event.key === "Enter" && (event.target === document.body || event.target === titleNode)) {
+      const main = answersNode.querySelector(".primary");
+      if (main && !main.disabled) { event.preventDefault(); main.click(); }
+    }
+  });
+  addEventListener("pagehide", () => { stopPreview(); narrator.stop(); stopVoicePreview(); });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden" && state.preview) {
+      stopPreview("The preview closed while this page was hidden.");
+      if (state.sub === "position") answersNode.replaceChildren(primary("Open the preview again", () => openPreview()), action("Skip for now", () => skipCamera("skipped")));
+    }
+  });
+
+  // ------------------------------------------------------------ start, or carry on where Craige left off
+  (async () => {
+    if (location.search === "?restart") {
+      try { localStorage.removeItem("winston.welcome"); } catch { /* nothing saved */ }
+      history.replaceState(null, "", location.pathname);
+    }
+    if (fixtureActive()) {
+      $("fixtureNote").hidden = false;
+      $("fixtureNote").textContent = "Preview fixture: " + WelcomeFixture.label;
+    }
+    skipButton.style.visibility = "hidden";
+    drawControls();
+    const [saved] = await Promise.all([R.load(), R.refresh()]);
+    state.saved = saved.settings || {};
+    state.name = String(state.saved.name || "").trim();
+    const personality = state.saved.personality;
+    state.style = F.style(typeof personality === "string" ? personality : personality?.id).id;
+    state.voice = F.voiceChoice(state.saved.voice, R.caps.voices);
+    state.choices = { ...(state.saved.choices || {}) };
+    const stage = F.resumeAt(saved);
+    state.stage = stage;
+    if (stage === "face") steps.face(faceSaved() ? "saved" : "closed");
+    else steps[stage]();
+  })();
+})();

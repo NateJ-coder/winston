@@ -1,0 +1,307 @@
+"""Per-user desktop action helper.
+
+Remote services may only enqueue durable, typed requests. This helper owns
+visible UI operations and reports success or a retryable failure locally.
+"""
+from __future__ import annotations
+
+import threading
+import hashlib
+import os
+import sqlite3
+import subprocess
+import time
+import uuid
+from pathlib import Path
+from .localvoice import DeskVoice
+
+
+class UnsupportedDesktopAction(RuntimeError):
+    pass
+
+
+class DesktopUnavailable(RuntimeError):
+    pass
+
+
+class DesktopHelper:
+    def __init__(self, app):
+        self.app = app
+        self.worker = app.worker
+        self._stop = threading.Event()
+        self.thread = threading.Thread(target=self._run, name="winston-desktop-helper", daemon=True)
+        self.started = False
+        self.last_error = None
+        self.voice = DeskVoice(app)
+
+    def start(self):
+        if self.started:
+            return
+        self.worker.store.recover_desktop_requests()
+        self.started = True
+        self.thread.start()
+
+    def stop(self):
+        self._stop.set()
+        if self.thread.is_alive():
+            self.thread.join(timeout=5)
+        if self.voice.active():
+            self.voice.stop()
+
+    def status(self):
+        requests = self.worker.store.desktop_requests(20)
+        return {
+            "ready": self.started and self.thread.is_alive() and not self._stop.is_set(),
+            "pending": sum(r["status"] in ("pending", "running", "retry") for r in requests),
+            "failed": sum(r["status"] == "failed" for r in requests),
+            "last_error": self.last_error,
+        }
+
+    def notify_listening(self, active: bool):
+        self._queue_listening_notice({"active": active})
+
+    def notify_listening_unavailable(self):
+        self._queue_listening_notice({"unavailable": True})
+
+    def _queue_listening_notice(self, payload):
+        if not self.app.cfg.get("welcome_complete", False):
+            return
+        try:
+            self.worker.store.enqueue_desktop_request(
+                f"listening-notice:{uuid.uuid4().hex}",
+                "listening_notification",
+                payload,
+            )
+        except (OSError, sqlite3.Error) as exc:
+            self.worker.event(f"Could not queue microphone status notification: {exc}", "warn")
+
+    def _run(self):
+        while not self._stop.is_set():
+            request = self.worker.store.next_desktop_request()
+            if not request:
+                self._stop.wait(0.25)
+                continue
+            self.worker.store.mark_desktop_request(request["id"], "running")
+            try:
+                self._execute(request)
+            except DesktopUnavailable as exc:
+                self.last_error = str(exc)
+                self.worker.store.mark_desktop_request(request["id"], "retry", str(exc))
+                self.worker.event(f"Desktop request {request['id']} waiting: {exc}", "warn")
+                self._stop.wait(1)
+            except UnsupportedDesktopAction as exc:
+                self.last_error = str(exc)
+                self.worker.store.mark_desktop_request(request["id"], "failed", str(exc))
+                self.worker.event(f"Desktop request {request['id']} rejected: {exc}", "warn")
+            except Exception as exc:
+                message = f"{type(exc).__name__}: {exc}"
+                self.last_error = message
+                retryable = request["kind"] not in ("open_file", "select_screen") and request["attempts"] < 5
+                status = "retry" if retryable else "failed"
+                self.worker.store.mark_desktop_request(request["id"], status, message)
+                self.worker.event(f"Desktop request {request['id']} failed: {message}", "warn")
+                self._stop.wait(1)
+            else:
+                self.last_error = None
+                self.worker.store.mark_desktop_request(request["id"], "done")
+                self.worker.event(f"Desktop request {request['id']} completed ({request['kind']})")
+
+    def _execute(self, request: dict):
+        kind = request["kind"]
+        payload = request["payload"]
+        if kind in ("touch_noop", "touch_practice"):
+            return
+        if kind == "touch_unavailable":
+            raise UnsupportedDesktopAction(
+                f"Touch shortcut '{payload.get('action', '')}' is unavailable in this build; "
+                "the gesture tutorial shows the supported actions"
+            )
+        if kind == "touch_interrupt":
+            self.voice.interrupt()
+            self.worker.event("First contact requested speech interruption; it does not toggle listening")
+            return
+        if kind in ("touch_listen_toggle", "touch_listen_wake"):
+            with self.app.microphone_lock:
+                if self.voice.active() and kind == "touch_listen_toggle":
+                    self.voice.stop()
+                    self.notify_listening(False)
+                elif not self.voice.active():
+                    if (self.app.cfg.get("meeting_recording", False)
+                            or self.app.cfg.get("meeting_prompt_pending", False)):
+                        self.notify_listening_unavailable()
+                        raise UnsupportedDesktopAction(
+                            "Finish the meeting confirmation or recording before starting local desk commands."
+                        )
+                    if self.app.audio.busy():
+                        self.notify_listening_unavailable()
+                        raise UnsupportedDesktopAction(
+                            "Stop the current microphone test before starting local desk commands."
+                        )
+                    self.voice.start()
+            return
+        if kind == "listening_notification":
+            unavailable = payload.get("unavailable") is True
+            active = False if unavailable else payload["active"]
+            if bool(self.app.cfg.get("listening_available", False)) != active:
+                return
+            tray = self.app.tray
+            icon = getattr(tray, "icon", None)
+            if tray is None or icon is None or not icon.visible:
+                raise DesktopUnavailable("signed-in desktop notification UI is not ready")
+            message = (
+                "Microphone unavailable. Check your input and meeting settings."
+                if unavailable else "Active" if active else "Inactive"
+            )
+            tray.notify(message, "Winston")
+            return
+        if kind == "desktop_notification":
+            cfg = getattr(self.app, "cfg", None)
+            if cfg is not None and not cfg.get("desktop_notifications", True):
+                self.worker.event("Desktop notification suppressed by user preference")
+                return
+            tray = self.app.tray
+            icon = getattr(tray, "icon", None)
+            if tray is None or icon is None or not icon.visible:
+                raise DesktopUnavailable("signed-in desktop notification UI is not ready")
+            tray.notify(
+                str(payload.get("message", "Winston received a touch event.")),
+                str(payload.get("title", "Winston")),
+            )
+            return
+        if kind == "show_winston":
+            self.app.show_window()
+            return
+        if kind == "open_today":
+            self.app.show_today()
+            return
+        if kind == "meeting_prompt":
+            if self.voice.active():
+                self.voice.stop()
+            if bool(self.app.cfg.get("meeting_recording", False)):
+                return
+            self.app.cfg.set("meeting_prompt_pending", True)
+            self.app.cfg.set("meeting_recording", False)
+            self.worker.event("Meeting recording asked for confirmation; recording did not start")
+            return
+        if kind in ("select_screen", "watch_screen"):
+            from . import screenbundle
+            indexer = getattr(self.app, "indexer", None)
+            if indexer:
+                indexer.pause_scan()
+            try:
+                if kind == "select_screen":
+                    cfg = getattr(self.app, "cfg", None)
+                    if cfg is not None and not cfg.get("screen_analysis_enabled", False):
+                        raise UnsupportedDesktopAction(
+                            "Screen selection is disabled in Setup. Turn on explicit screen analysis "
+                            "and tap again."
+                        )
+                    from . import screenoverlay
+                    stop_status = screenoverlay.selecting()
+                    try:
+                        selected = screenbundle.select_rectangle()
+                    finally:
+                        screen_clear = stop_status()
+                    if selected.get("cancelled"):
+                        raise UnsupportedDesktopAction("Screen selection timed out or was cancelled")
+                    if not screen_clear:
+                        # Not retried: that would put the crosshair up again unasked.
+                        screenoverlay.observation(
+                            "I couldn’t clear my own status from the screen in time, so I didn’t "
+                            "capture anything. Please select the area again.",
+                            phase="not_captured",
+                        )
+                        raise UnsupportedDesktopAction(
+                            "Nothing was captured: Winston's status overlay was not confirmed off "
+                            "the screen")
+                    metadata = screenbundle.create_selection_bundle(selected["bounds"])
+                    metadata = screenbundle.preload_selection(metadata)
+                    screenoverlay.present_selection(metadata)
+                else:
+                    duration = max(1, min(float(payload.get("duration", 10)), 30))
+                    interval = max(0.5, min(float(payload.get("interval", 1)), 5))
+                    from . import screenoverlay
+                    stop_eyes = screenoverlay.watching(duration)
+                    try:
+                        metadata = screenbundle.watch_frames(duration=duration, interval=interval)
+                        metadata = screenbundle.preload_watch(metadata)
+                        screenoverlay.observation(
+                            f"Watched {len(metadata.get('frames', []))} distinct frame(s). "
+                            "The interaction context is ready for analysis.",
+                            metadata,
+                        )
+                    finally:
+                        stop_eyes()
+            finally:
+                if indexer:
+                    indexer.resume_scan()
+            return
+        if kind == "open_file":
+            path = Path(str(payload.get("path", "")))
+            if not path.is_file():
+                raise RuntimeError(f"File is not available: {path}")
+            expected = str(payload.get("sha256", "")).lower()
+            if len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected):
+                raise UnsupportedDesktopAction("Open-file request is missing a verified SHA-256")
+            digest = hashlib.sha256()
+            with path.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            if digest.hexdigest() != expected:
+                raise RuntimeError("File changed after verification; open refused")
+            app = str(payload.get("application", "")).casefold()
+            if app == "notepad":
+                proc = subprocess.Popen(["notepad.exe", str(path)])
+            elif app:
+                raise UnsupportedDesktopAction(f"Desktop application is not registered: {app}")
+            else:
+                os.startfile(str(path))
+                proc = None
+            screen = payload.get("screen")
+            if screen is not None:
+                self._move_to_screen(proc, int(screen))
+            return
+        raise UnsupportedDesktopAction(f"Desktop action is not registered: {kind}")
+
+    @staticmethod
+    def _move_to_screen(proc, display: int):
+        import win32con
+        import win32gui
+        import win32process
+
+        monitors = [item[2] for item in win32gui.EnumDisplayMonitors(None, None)]
+        if display < 1 or display > len(monitors):
+            raise UnsupportedDesktopAction(
+                f"Display {display} does not exist; {len(monitors)} display(s) available"
+            )
+        before = win32gui.GetForegroundWindow()
+        hwnd = 0
+        deadline = time.time() + 4
+        while time.time() < deadline:
+            if proc and proc.pid:
+                windows = []
+                win32gui.EnumWindows(
+                    lambda handle, found: found.append(handle)
+                    if win32process.GetWindowThreadProcessId(handle)[1] == proc.pid
+                    and win32gui.IsWindowVisible(handle)
+                    else None,
+                    windows,
+                )
+                hwnd = windows[0] if windows else 0
+            if not hwnd:
+                current = win32gui.GetForegroundWindow()
+                if current and current != before:
+                    hwnd = current
+            if hwnd:
+                break
+            time.sleep(0.1)
+        if not hwnd:
+            raise RuntimeError("The file opened, but Winston could not identify its window")
+        left, top, right, bottom = monitors[display - 1]
+        width, height = right - left, bottom - top
+        win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+        win32gui.SetWindowPos(
+            hwnd, win32con.HWND_TOP, left + 12, top + 12,
+            max(640, width - 24), max(480, height - 24),
+            win32con.SWP_SHOWWINDOW,
+        )

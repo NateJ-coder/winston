@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Winston: morning briefing prototype</title>
+  <link rel="stylesheet" href="briefing.css">
+</head>
+<body class="demo-page">
+  <main id="stage">
+    <div class="work" id="work">
+      <header><strong>Levy increase letter</strong><span>Sample work</span></header>
+      <textarea aria-label="Levy increase letter" spellcheck="false">Dear owner,
+
+The trustees have approved next year's budget. From 1 March, the monthly levy for your unit will increase.
+
+The increase covers the new security contract, the lift inspection and repairs to the paving at block B.
+
+Your new amount is on the attached schedule. Please update your payment before the first of the month.
+
+Kind regards,
+Craige</textarea>
+      <div class="corner">
+        <section class="invitation" id="invitation" aria-label="Winston" hidden>
+          <img src="../assets/winston-avatar.png" alt="">
+          <p role="status" id="invite"></p>
+          <div><button type="button" id="begin" data-act="begin">Begin</button><button type="button" id="decline" data-act="decline">Not today</button></div>
+        </section>
+        <button type="button" id="recall" data-act="catchUp">Catch me up</button>
+      </div>
+    </div>
+    <div class="screen" id="screen" hidden></div>
+  </main>
+
+  <aside class="demo" id="demo" aria-label="Demo controls">
+    <div>
+      <strong>Demo</strong>
+      <button type="button" data-act="arrive">Craige sits down</button>
+      <button type="button" id="finish">Finish this line</button>
+      <form id="say" autocomplete="off"><input id="phrase" aria-label="What Craige says" placeholder="Craige says…" list="phrases"><button>Say</button></form>
+      <datalist id="phrases"><option>Catch me up<option>Yes please<option>Not now<option>Repeat that<option>Next point<option>Hold on<option>Carry on<option>That's enough<option>Not today</datalist>
+      <button type="button" data-say="Repeat that">“Repeat that”</button>
+      <button type="button" data-say="Next point">“Next point”</button>
+      <button type="button" data-say="That's enough">“That's enough”</button>
+    </div>
+    <div>
+      <label>Voice <select id="voice"><option value="aloud">Browser voice</option><option value="silent">Silent, finish by hand</option></select></label>
+      <label>Show on <select id="display"><option value="main">This screen</option><option value="second">Second screen (own window)</option></select></label>
+      <button type="button" id="full">Full screen</button>
+      <button type="button" id="forget" hidden>Forget today's answer</button>
+      <span id="status" role="log"></span>
+    </div>
+  </aside>
+
+  <script src="../Today%20UI/sample-days.js"></script>
+  <script src="points.js"></script>
+  <script src="engine.js"></script>
+  <script src="voice.js"></script>
+  <script src="surface.js"></script>
+  <script src="demo.js"></script>
+</body>
+</html>

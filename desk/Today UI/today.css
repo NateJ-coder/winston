@@ -1,0 +1,186 @@
+/* One thing at a time, in Welcome's look (../Welcome UI/welcome.css), with shared values from ../assets/winston-theme.css.
+   The day's main thing stands on slate blue beside Winston's arch and its amber light. Everything to read or tick off
+   sits on warm paper. Saddle is the action colour; the urgent red is used for nothing else.
+   No text under 18px. The light only breathes while Winston is greeting; the rest of the time the page keeps still. */
+:root { --side: 32px; --arch: 280px; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { background: var(--blue-deep); overflow-x: clip; }
+body { margin: 0; min-height: 100vh; min-height: 100svh; display: flex; flex-direction: column; overflow-x: clip;
+  color: var(--ivory); background: linear-gradient(180deg, var(--blue) 0, var(--blue) 55%, var(--blue-deep) 100%); font: 20px/1.5 var(--sans);
+  --focus: var(--ivory); }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+h1:focus { outline: none; }
+h1, h2, p, ul { margin: 0; padding: 0; }
+ul { list-style: none; }
+header, main, .ask div { width: 100%; max-width: 1120px; margin: 0 auto; padding-left: var(--side); padding-right: var(--side); }
+
+.skip { position: absolute; left: var(--side); top: -80px; z-index: 3; padding: 12px 20px; border-radius: 12px; color: var(--ivory); background: var(--saddle); }
+.skip:focus { top: 8px; }
+
+/* Developer preview, only at index.html?preview */
+.preview { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 20px; padding: 4px var(--side); border-bottom: 1px dashed rgb(245 236 220 / .5); font-size: 18px; background: var(--blue-night); }
+.preview div { display: flex; }
+.preview button { min-height: 40px; padding: 0 10px; border: 0; background: none; color: rgb(245 236 220 / .75); }
+.preview button[aria-pressed=true] { color: var(--ivory); font-weight: 600; text-decoration: underline; text-underline-offset: 6px; }
+
+/* The menu: always in the same place on every page. The filled one is where he is. */
+header { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; padding-top: 16px; }
+nav { display: flex; gap: 6px; }
+nav button { min-height: 50px; padding: 0 20px; border: 1px solid transparent; border-radius: 12px; background: none; font: 400 21px var(--narrow); letter-spacing: .01em; }
+nav button:hover { background: rgb(245 236 220 / .1); }
+nav button[aria-current] { color: var(--blue-night); background: var(--ivory); font-weight: 600; }
+.status { display: flex; align-items: center; gap: 16px; color: rgb(245 236 220 / .82); font: 300 19px var(--narrow); white-space: nowrap; }
+.example { padding: 2px 12px; border: 1px dashed rgb(245 236 220 / .6); border-radius: 8px; color: var(--ivory); }
+
+main { position: relative; z-index: 1; flex: 1; padding-top: 22px; padding-bottom: 28px; display: grid; grid-template-columns: minmax(0, 1fr) var(--arch); gap: clamp(32px, 6vw, 84px); align-items: start; }
+
+/* Winston, in the arch from Welcome, with the warm light behind him. The picture stays until the 3D model is ready, or offline. */
+#view { position: relative; z-index: 1; min-width: 0; }   /* above the light, which spreads past the arch */
+aside { position: sticky; top: 20px; z-index: 0; }
+aside .w-light { left: 50%; top: 26%; width: 900px; height: 900px; transform: translate(-50%, -50%); z-index: -1; }
+.wide aside .w-light { opacity: .55; }
+.winston { position: relative; height: min(52vh, 400px); overflow: hidden; border-radius: 140px 140px 20px 20px; background: var(--sand);
+  box-shadow: 0 10px 30px rgb(20 30 38 / .32); }
+.wide .winston { height: min(38vh, 300px); }
+.winston img, .winston canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.winston img { object-fit: cover; object-position: top; }
+.winston canvas { opacity: 0; transition: opacity .6s; }
+.winston.ready canvas { opacity: 1; }
+.winston.ready img { display: none; }
+.says:not(:empty) { display: flex; flex-wrap: wrap; gap: 0 24px; margin-top: 14px; padding: 14px 20px 8px; border-radius: 16px; color: var(--ink); background: var(--paper);
+  line-height: 1.4; box-shadow: 0 8px 22px rgb(20 30 38 / .22); --focus: var(--bronze); }
+.says p { flex: 1 1 100%; }
+.says .link { text-decoration-color: var(--saddle); }
+
+/* The main thing stands on the blue itself, like a line in Welcome. */
+.first { padding: 6px 0 4px; }
+.lead { margin-bottom: 8px; color: rgb(245 236 220 / .86); font: 300 22px/1.35 var(--narrow); letter-spacing: .01em; }
+h1 { font: 400 clamp(36px, 4.3vw, 56px)/1.12 var(--serif); color: var(--ivory); font-variant-numeric: lining-nums; text-wrap: balance; overflow-wrap: anywhere; letter-spacing: -.005em; }
+.why { margin-top: 12px; max-width: 30em; font: 300 25px/1.32 var(--narrow); }
+ul.why { display: grid; gap: 4px; }
+ul.why li::before { content: "✓  "; color: rgb(var(--amber)); }
+.detail { margin-top: 18px; color: rgb(245 236 220 / .86); font: 300 21px/1.4 var(--narrow); }
+.time { font: 400 clamp(72px, 11vw, 124px)/1 var(--serif); font-variant-numeric: lining-nums; color: var(--ivory); margin-bottom: 14px; }
+
+/* Buttons: saddle does the main thing; the others are outlined in the colour of the ground they sit on. */
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 14px; margin-top: 24px; }
+.actions button, .ask button { min-height: 56px; padding: 2px 32px 0; border: 1px solid rgb(245 236 220 / .8); border-radius: 12px; background: transparent; font: 600 21px var(--narrow); letter-spacing: .01em; }
+.actions button:hover { background: rgb(245 236 220 / .12); }
+.actions .main, .ask button { border-color: var(--saddle); color: var(--ivory); background: var(--saddle); box-shadow: 0 2px 6px rgb(20 30 38 / .3); }
+.actions .main:hover, .ask button:hover { border-color: var(--saddle-hover); background: var(--saddle-hover); }
+.actions .plain { padding: 0 12px; border-color: transparent; font-weight: 400; text-decoration: underline; text-underline-offset: 6px; }
+.actions .plain:hover { background: none; text-decoration-thickness: 2px; }
+.link { padding: 8px 0; border: 0; background: none; text-align: left; text-decoration: underline; text-decoration-color: var(--bronze); text-underline-offset: 5px; justify-self: start; }
+.link:hover { text-decoration-thickness: 2px; }
+/* Back always sits top left, above what it leaves. */
+.back { display: flex; align-items: center; gap: 12px; min-height: 50px; margin: 0 0 14px -20px; padding: 0 20px; border: 0; border-radius: 12px; background: none; font: 600 21px var(--narrow); }
+.back:hover { background: rgb(245 236 220 / .1); }
+
+/* Everything else: warm paper, easy to read, still. */
+.block:not(.first) { padding: 18px 24px; border-radius: 18px; color: var(--ink); background: var(--paper); box-shadow: 0 8px 24px rgb(20 30 38 / .2); --focus: var(--bronze); }
+.block:not(.first) .lead { color: var(--muted); font: 20px/1.5 var(--sans); }
+.block:not(.first) .actions button { border-color: var(--saddle); }
+.block:not(.first) .actions button:hover { background: var(--hover); }
+.block:not(.first) .actions .main:hover { background: var(--saddle-hover); }
+.block + .block { margin-top: 12px; }
+.first + .block, h1 + .block, .why + .block { margin-top: 26px; }
+.bar { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 20px; align-items: center; padding-top: 4px !important; padding-bottom: 4px !important; }
+.bar .open:only-child, .list .open:only-child { grid-column: 1 / -1; }
+.wide #view > h1 { margin-bottom: 4px; }
+.wide #view > .why { color: rgb(245 236 220 / .9); font-size: 21px; }
+.wide #view > .actions { margin-top: 18px; }
+h2 { font: 600 20px/1.35 var(--sans); color: var(--ink); }
+
+/* Something urgent: the one filled block on any screen, and it always says "Urgent". */
+.urgent { padding: 34px 40px 38px; border-radius: 20px; color: #fff; background: var(--urgent); box-shadow: 0 10px 30px rgb(20 30 38 / .35); }
+.urgent h1, .urgent .lead { color: #fff; }
+.urgent .lead { font-weight: 600; }
+.urgent .actions button { border-color: #fff; }
+.urgent .actions button:hover { background: rgb(255 255 255 / .14); }
+.urgent .actions .main, .urgent .actions .main:hover { border-color: #fff; color: var(--urgent); background: #fff; }
+.urgent { --focus: #fff; }
+/* An urgent task in a list or at the top: the word, in the urgent colour. */
+.flag { display: inline-block; margin-right: .2em; padding: 1px 9px 0; border: 1.5px solid var(--urgent); border-radius: 7px; color: var(--urgent);
+  font: 600 18px/1.35 var(--narrow); letter-spacing: .04em; text-transform: uppercase; vertical-align: 2px; }
+.first .flag { border-color: var(--ivory); color: var(--urgent); background: var(--ivory); }
+.alert { display: flex; align-items: center; justify-content: space-between; gap: 20px; width: 100%; min-height: 58px; margin-bottom: 22px; padding: 10px 22px; border: 0; border-radius: 12px; color: #fff; background: var(--urgent); text-align: left; box-shadow: 0 6px 18px rgb(20 30 38 / .3); }
+.alert span { text-decoration: underline; text-underline-offset: 5px; }
+
+/* Lists */
+.list { margin-top: 8px; border-top: 1px solid var(--line); }
+.list > li:last-child { border: 0; }
+.list > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 20px; align-items: center; border-bottom: 1px solid var(--line); }
+.list > li > div { padding: 12px 0; }
+small { display: block; font-size: 18px; color: var(--muted); }
+.list .at { display: grid; grid-template-columns: 84px 1fr; }
+.list .at > span:first-child { font-variant-numeric: lining-nums tabular-nums; font-weight: 600; color: var(--blue); }
+.list .past, .list .past .at > span:first-child { color: var(--muted); font-weight: 400; }
+.open { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 16px; align-items: center; width: 100%; min-height: 50px; padding: 8px 4px 8px 0; border: 0; background: none; text-align: left; }
+.open:hover span { text-decoration: underline; text-decoration-color: var(--bronze); text-underline-offset: 5px; }
+.open::after, .back::before { content: ""; width: 9px; height: 9px; border: solid var(--bronze); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+.back::before { border-color: rgb(var(--amber)); transform: rotate(135deg); }
+summary { min-height: 54px; display: flex; align-items: center; gap: 12px; cursor: pointer; font-weight: 600; }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: ""; width: 9px; height: 9px; margin: 0 4px; border: solid var(--bronze); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+[open] > summary::before { transform: rotate(45deg); }
+summary span { color: var(--muted); font-weight: 400; }
+details.block { padding-top: 4px !important; padding-bottom: 4px !important; }
+details .list { margin: 0; }
+
+/* Done and Later can be undone here for 8 seconds. Night blue, so it stands out on paper and on blue alike. */
+.note { position: fixed; left: 50%; bottom: 100px; z-index: 4; transform: translateX(-50%); display: flex; align-items: center; gap: 18px; max-width: calc(100vw - 32px); padding: 8px 12px 8px 24px;
+  border: 1px solid rgb(245 236 220 / .3); border-radius: 12px; background: var(--blue-night); color: var(--ivory); box-shadow: 0 10px 30px rgb(20 30 38 / .45); visibility: hidden; opacity: 0; transition: opacity .2s; }
+.note.show { visibility: visible; opacity: 1; }
+.note button { min-height: 44px; padding: 0 14px; border: 0; background: none; color: rgb(var(--amber)); font-weight: 600; text-decoration: underline; text-underline-offset: 5px; }
+
+/* Ask Winston stays in the same place on every page, where Continue was in Welcome. */
+.ask { position: sticky; bottom: 0; z-index: 2; background: var(--blue-night); border-top: 1px solid rgb(245 236 220 / .14); }
+.ask div { display: flex; align-items: center; gap: 16px; padding-top: 14px; padding-bottom: 14px; }
+.ask label { font: 600 21px var(--narrow); white-space: nowrap; }
+.ask input { flex: 1; min-width: 0; min-height: 54px; padding: 0 18px; border: 1px solid transparent; border-radius: 12px; color: var(--ink); background: var(--paper); }
+.ask input:focus-visible { outline-color: rgb(var(--amber)); }
+.ask input::placeholder { color: var(--muted); opacity: 1; }
+
+@media (max-height: 800px) {
+  main { padding-top: 12px; padding-bottom: 14px; }
+  h1 { font-size: clamp(32px, 3.7vw, 46px); }
+  .lead { margin-bottom: 4px; }
+  .why { margin-top: 8px; font-size: 22px; }
+  .actions { margin-top: 16px; }
+  .block:not(.first) { padding: 10px 20px 4px; }
+  .block + .block { margin-top: 10px; }
+  .first + .block, h1 + .block, .why + .block { margin-top: 20px; }
+  .bar { padding: 2px 20px !important; }
+  .block .list { margin-top: 4px; }
+  .winston { height: 46vh; }
+  .wide .winston { height: 36vh; }
+  .ask div { padding-top: 10px; padding-bottom: 10px; }
+  header { padding-top: 10px; }
+}
+@media (max-width: 940px) {
+  :root { --arch: 220px; }
+  #clock { display: none; }
+}
+@media (max-width: 680px) {
+  :root { --side: 24px; }
+  header { flex-wrap: wrap; }
+  nav { flex: 1 1 100%; justify-content: space-between; margin: 0 -12px; }
+  nav button { padding: 0 11px; }
+  main { grid-template-columns: 1fr; gap: 28px; }
+  aside { position: static; grid-row: 1; }
+  .winston { width: 180px; height: 220px; margin: 0 auto; }
+  .wide aside, .ask label { display: none; }
+  .actions button { flex: 1 1 auto; }
+  .open { grid-template-columns: minmax(0, 1fr) auto; }
+  .open small { grid-row: 2; }
+  .open::after { grid-area: 1 / 2 / 3; }
+  .block:not(.first) { padding-left: 18px; padding-right: 18px; }
+  .bar { grid-template-columns: 1fr; padding-top: 10px !important; }
+  .bar .open:only-child { margin-top: -6px; }
+  .urgent { padding: 26px 24px; }
+}
+@media (forced-colors: active) {
+  .block:not(.first), .says, .note { border: 1px solid CanvasText; }
+}

@@ -20,6 +20,8 @@ from pathlib import Path
 
 from pypdf import PdfReader, PdfWriter
 
+from ..outlook import ConnectionProblem
+
 KIND = "azores_financials_draft"
 
 
@@ -143,7 +145,7 @@ def run(job_id: str, params: dict, ctx) -> dict:
         if data.get("job_id") == job_id:
             ctx.log(f"Output for {job_id} already exists - reusing it, no new draft created")
             data["reused_existing_output"] = True
-            return data
+            return _save_outlook_draft(data, ctx, existing)
 
     ctx.step("Locate folder")
     root = ctx.root_path(params["root_id"])
@@ -212,6 +214,11 @@ def run(job_id: str, params: dict, ctx) -> dict:
 
     ctx.step("Prepare email draft")
     sender = ctx.sender
+    connector = getattr(getattr(ctx, "w", None), "m365", None)
+    if not ctx.simulated and connector and sender["address"] == "demo.sender@example.invalid":
+        mailbox = connector.selected_draft_mailbox()
+        if mailbox:
+            sender = {"name": "Winston", "address": mailbox}
     msg = EmailMessage()
     msg["From"] = f'{sender["name"]} <{sender["address"]}>'
     msg["To"] = f'{owner["name"]} <{owner["email"]}>'
@@ -257,8 +264,19 @@ def run(job_id: str, params: dict, ctx) -> dict:
         "sending_mailbox": sender["address"],
         "recipient": owner["email"],
         "subject": str(parsed["Subject"]),
+        "body": parsed.get_body(preferencelist=("plain",)).get_content(),
         "attachment": {"name": attach_name, "pages": len(att_reader.pages), "page_years": att_years,
                        "sha256": att_hash, "matches_combined_pdf": True},
+        "approval_preview": {
+            "to": [str(parsed["To"])],
+            "cc": [],
+            "bcc": [],
+            "subject": str(parsed["Subject"]),
+            "body": parsed.get_body(preferencelist=("plain",)).get_content(),
+            "attachments": [{
+                "name": attach_name, "sha256": att_hash, "bytes": len(att_bytes),
+            }],
+        },
         "draft_file": str(final_dir / draft_name),
         "combined_pdf": str(final_dir / attach_name),
         "sent": False,
@@ -272,4 +290,30 @@ def run(job_id: str, params: dict, ctx) -> dict:
     if final_dir.exists():  # leftover without a valid verification file
         shutil.rmtree(final_dir)
     partial.rename(final_dir)
+    return _save_outlook_draft(result, ctx, final_dir / "verification.json")
+
+
+def _save_outlook_draft(result, ctx, verification):
+    connector = getattr(getattr(ctx, "w", None), "m365", None)
+    if not connector or ctx.simulated:
+        result["outlook_draft"] = {"state": "local_only", "message": "Only the local unsent .eml was prepared."}
+        return result
+    try:
+        draft = Path(result["draft_file"])
+        message = email.message_from_bytes(draft.read_bytes(), policy=email.policy.default)
+        if connector._message_preview(message) != result["approval_preview"]:
+            raise ConnectionProblem("The local draft changed after verification. Rebuild and review it.")
+        senders = [address.casefold() for _, address in email.utils.getaddresses(message.get_all("From", []))]
+        if senders != [result["sending_mailbox"].casefold()]:
+            raise ConnectionProblem("The local draft sender changed after verification.")
+        outcome = connector.prepare_unsent_draft(
+            job_id=result["job_id"], mailbox=result["sending_mailbox"],
+            eml_path=draft, input_sha256=sha256(draft),
+        )
+    except (ConnectionProblem, OSError, ValueError) as error:
+        outcome = {"state": "not_verified", "message": str(error)}
+    result["outlook_draft"] = outcome
+    temporary = verification.with_suffix(".tmp")
+    temporary.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    temporary.replace(verification)
     return result

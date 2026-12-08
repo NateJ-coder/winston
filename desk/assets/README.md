@@ -2,7 +2,7 @@
 
 | File | In Git | Purpose |
 | --- | --- | --- |
-| `Winston_animated_v2.glb` | yes | Runtime model. `winston-3d.js` loads it; the UI needs nothing else from Blender. |
+| `Winston_animated_v2.glb` | yes | Runtime model. `Today UI/winston.js` loads it; the UI needs nothing else from Blender. |
 | `Winston_animated_v2.blend` | yes | Editable v2 scene (rig, IK-baked animations, props). Open it to tweak by hand and re-export. |
 | `Winston_animated_clean.blend` | yes | Input to `rework_winston_v2.py`. The script never modifies it. |
 | `rework_winston_v2.py` | yes | Rebuilds v2 from the clean file: writes `Winston_animated_v2.blend` and `Winston_animated_v2.glb`. |

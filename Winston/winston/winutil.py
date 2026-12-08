@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import os
 import subprocess
 import threading
@@ -26,7 +27,8 @@ def acquire_single_instance() -> bool:
     global _mutex
     name = "Local\\WinstonCompanionWorker"
     if os.environ.get("WINSTON_HOME"):  # isolated test copy
-        name += "-" + str(abs(hash(os.environ["WINSTON_HOME"])))
+        profile = os.path.normcase(str(paths.data_dir().resolve()))
+        name += "-" + hashlib.sha256(profile.encode()).hexdigest()[:20]
     _mutex = kernel32.CreateMutexW(None, False, name)
     return ctypes.get_last_error() != 183  # ERROR_ALREADY_EXISTS
 
@@ -41,8 +43,8 @@ def message_box(text, title="Winston", yes_no=False) -> bool:
 def set_start_at_sign_in(enabled: bool):
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
         if enabled:
-            cmd = subprocess.list2cmdline(paths.launcher_command() + ["--background"])
-            winreg.SetValueEx(k, RUN_VALUE, 0, winreg.REG_SZ, cmd)
+            command = subprocess.list2cmdline(paths.launcher_command() + ["--watchdog", "--background"])
+            winreg.SetValueEx(k, RUN_VALUE, 0, winreg.REG_SZ, command)
         else:
             try:
                 winreg.DeleteValue(k, RUN_VALUE)
@@ -55,11 +57,38 @@ def get_start_at_sign_in():
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
             return winreg.QueryValueEx(k, RUN_VALUE)[0]
     except FileNotFoundError:
-        return None
+        query = subprocess.run(
+            ["schtasks.exe", "/Query", "/TN", "WinstonCompanion", "/FO", "LIST", "/V"],
+            capture_output=True, text=True, creationflags=0x08000000,
+        )
+        if query.returncode != 0:
+            return None
+        for line in query.stdout.splitlines():
+            if line.strip().lower().startswith("task to run:"):
+                return line.split(":", 1)[1].strip()
+        return query.stdout.strip() or "WinstonCompanion scheduled task"
+
+
+def task_command_expected():
+    return subprocess.list2cmdline(paths.launcher_command() + ["--watchdog", "--background"])
+
+
+def start_at_sign_in_healthy():
+    configured = get_start_at_sign_in()
+    launcher = paths.launcher_command()
+    if not configured:
+        return False
+    exact = configured.casefold() == task_command_expected().casefold() and Path(launcher[0]).exists()
+    scheduled = (
+        "--watchdog" in configured.casefold()
+        and "--background" in configured.casefold()
+        and "winston" in configured.casefold()
+    )
+    return bool(exact or scheduled)
 
 
 # ---------------------------------------------------------------- the window
-def edge_path():
+def chromium_path():
     for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
         try:
             with winreg.OpenKey(hive, r"Software\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe") as k:
@@ -67,7 +96,15 @@ def edge_path():
                 if Path(p).exists():
                     return p
         except FileNotFoundError:
-            continue
+            pass
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            with winreg.OpenKey(hive, r"Software\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe") as k:
+                p = winreg.QueryValueEx(k, None)[0]
+                if Path(p).exists():
+                    return p
+        except FileNotFoundError:
+            pass
     return None
 
 
@@ -110,15 +147,15 @@ def close_windows(title=WINDOW_TITLE):
         user32.PostMessageW(h, WM_CLOSE, 0, 0)
 
 
-def launch_window(url: str):
-    edge = edge_path()
-    if edge:
-        args = [edge, f"--app={url}", f"--user-data-dir={paths.ui_profile_dir()}", "--window-size=460,800",
+def launch_window(url: str, profile=None):
+    browser = chromium_path()
+    if browser:
+        args = [browser, f"--app={url}", f"--user-data-dir={profile or paths.ui_profile_dir()}", "--window-size=1120,760",
                 "--no-first-run", "--no-default-browser-check", "--disable-extensions",
                 "--disable-sync", "--disable-features=Translate,msEdgeSidebarV2"]
         subprocess.Popen(args, creationflags=0x08000000, close_fds=True)
     else:
-        os.startfile(url)
+        raise RuntimeError("Chromium browser not found; refusing to use the user's normal browser profile")
 
 
 # --------------------------------------------------------------- folder picker

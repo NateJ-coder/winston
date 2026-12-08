@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Winston Practice</title>
+  <link rel="stylesheet" href="../assets/winston-theme.css">
+  <link rel="stylesheet" href="practice.css">
+</head>
+<body>
+  <header>
+    <div class="brand"><span>W</span><strong>WINSTON PRACTICE</strong></div>
+    <p>Private synthetic profile · Nathan's development laptop · no live mail</p>
+  </header>
+  <main>
+    <section id="welcome" class="hero">
+      <p class="eyebrow">Guided dexterity workspace</p>
+      <h1>Try Winston as Craige would.</h1>
+      <p>One scenario at a time. Winston uses synthetic people and documents, and shows whether a result came from the real dispatcher, a packaged UI, or a fixture.</p>
+      <div class="actions">
+        <button class="primary" id="start">Start walkthrough</button>
+        <button id="resume">Resume</button>
+        <button id="choose">Choose a test</button>
+      </div>
+    </section>
+
+    <section id="scenario" hidden>
+      <div class="progress"><span id="scenarioCount"></span><span id="evidenceLabel"></span></div>
+      <p class="eyebrow" id="scenarioTitle"></p>
+      <h1 id="scenarioHeading"></h1>
+      <div class="prompt">
+        <h2>What to say or do</h2>
+        <p id="scenarioSay"></p>
+      </div>
+      <div class="grid">
+        <article><h2>What Winston should do</h2><p id="scenarioExpect"></p></article>
+        <article><h2>What actually happened</h2><p id="actual">Not run yet.</p><pre id="result" hidden></pre></article>
+      </div>
+      <label class="typed">Type the request (voice is optional)
+        <textarea id="typed" rows="3"></textarea>
+      </label>
+      <p class="muted" id="routerStatus"></p>
+      <div class="actions">
+        <button class="primary" id="run">Run deterministic test</button>
+        <button id="openEntry">Open normal entry point</button>
+        <button id="detailsToggle">Show details</button>
+      </div>
+      <details id="details" hidden>
+        <summary>Calls, job and diagnostics</summary>
+        <pre id="diagnostics"></pre>
+      </details>
+      <div class="observation">
+        <h2>Record this check</h2>
+        <label>Outcome<select id="outcome"><option value="">Choose</option><option>physical_pass</option><option>packaged_pass</option><option>fixture_pass</option><option>blocked</option><option>problem</option><option>skipped</option></select></label>
+        <label>What did you observe?<textarea id="observation" rows="3" placeholder="Short private note"></textarea></label>
+        <div class="actions">
+          <button id="saveObservation">Save observation</button>
+          <button id="retry">Retry</button>
+          <button id="skip">Skip / next</button>
+          <button class="danger" id="problem">Report problem</button>
+        </div>
+      </div>
+      <div class="actions next-row">
+        <button id="previous">Back</button>
+        <button class="primary" id="next">Next scenario</button>
+      </div>
+    </section>
+
+    <section id="chooser" hidden>
+      <div class="section-head"><h1>Choose a test</h1><button id="closeChooser">Close</button></div>
+      <div id="scenarioList" class="scenario-list"></div>
+      <div class="section-head"><h2>Coverage</h2><button id="coverageToggle">Show all 53 tools</button></div>
+      <div id="coverage" hidden></div>
+    </section>
+  </main>
+  <div id="toast" role="status"></div>
+  <script src="practice.js"></script>
+</body>
+</html>

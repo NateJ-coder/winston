@@ -1,0 +1,46 @@
+/* Winston's shared look, taken from the approved Welcome (../Welcome UI/welcome.css) and the Briefing.
+   Slate blue and amber light frame things; warm paper is where reading happens; saddle is the one action colour.
+   Pages link this first and keep their own layout. Welcome and Briefing keep their own copies of these values.
+   Served at /assets/ (companion, Lookup, Welcome) and /Desk/assets/ (Today), in the source tree and in the packaged app. */
+:root {
+  /* Frame */
+  --blue: #335366; --blue-deep: #2b4656; --blue-night: #1f3441; --ivory: #f5ecdc; --amber: 248 196 135;
+  /* Reading surface */
+  --paper: #f8f5f0; --surface: #fffdf9; --sand: #ead8c4; --line: #ddd1c4; --hover: #efe6da; --ink: #2e2420; --muted: #6b605a; --bronze: #8d6230;
+  /* Action, and the only alarming colour */
+  --saddle: #784b30; --saddle-hover: #875638; --urgent: #9a3a22;
+  /* Status: each also has its own shape and its own words */
+  --ok: #3d6b33; --attention: #a4461f; --waiting: #4f6f82;
+  --serif: "Sitka Heading", "Sitka Text", Georgia, serif;
+  --narrow: "Bahnschrift SemiCondensed", "Bahnschrift", "Arial Narrow", "Segoe UI", sans-serif;
+  --sans: "DM Sans", "Segoe UI", system-ui, sans-serif;
+  --focus: var(--bronze);
+}
+
+/* Focus is always a ring you can see: bronze on paper, ivory on blue. */
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+.on-blue { --focus: var(--ivory); }
+
+/* Connected, needs attention, waiting: shape, colour and words together, never colour alone. */
+.w-state { display: inline-flex; align-items: center; gap: .5em; padding: .2em .75em .2em .55em; border-radius: 999px; font: 600 .82em/1.3 var(--sans);
+  letter-spacing: .02em; white-space: nowrap; color: var(--waiting); background: #e6edf1; }
+.w-state::before { content: ""; flex: none; width: .72em; height: .72em; border-radius: 50%; box-sizing: border-box; border: 2px dashed currentColor; }
+.w-state.ok, [data-state=ok].w-state { color: var(--ok); background: #e4eee0; }
+.w-state.ok::before, [data-state=ok].w-state::before { border: 0; background: currentColor; }
+.w-state.attention, [data-state=attention].w-state { color: var(--attention); background: #f6e3d6; }
+.w-state.attention::before, [data-state=attention].w-state::before { width: 0; height: 0; border-radius: 0; border: solid transparent; border-width: 0 .42em .72em; border-bottom-color: currentColor; }
+
+/* The amber light. It stays still unless the page is greeting someone. */
+.w-light { position: absolute; pointer-events: none; border-radius: 50%;
+  background: radial-gradient(circle, rgb(var(--amber) / .9), rgb(var(--amber) / .62) 14%, rgb(var(--amber) / .36) 30%,
+    rgb(var(--amber) / .16) 46%, rgb(var(--amber) / .05) 62%, rgb(var(--amber) / 0) 74%); }
+.greeting .w-light { animation: w-breathe 14s ease-in-out infinite; }
+@keyframes w-breathe { 0%, 100% { opacity: .8; } 50% { opacity: 1; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+@media (forced-colors: active) {
+  .w-state { border: 1px solid CanvasText; }
+  .w-light { display: none; }
+}

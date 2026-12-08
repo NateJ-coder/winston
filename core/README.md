@@ -10,6 +10,7 @@ Shared logic with no outside packages. Each store is its own SQLite file in a pr
 | `tasks.py` | Everyday tasks that do not belong to a case. |
 | `priorities.py` | Ranks tasks and case obligations with visible rules, and writes the daily briefing. |
 | `mail.py` | Reads saved `.eml` messages and prepares drafts. It has no send function. |
+| `toollibrary.py` | The list of every tool: inputs, permissions and status. Makes [docs/TOOLS.md](../docs/TOOLS.md). |
 | `words.py` | Text helpers for the two matching modules. |
 
 Creating and editing files is in `Winston/winston/filetools.py`, because it needs the worker's document libraries and approved folders.

@@ -1,0 +1,95 @@
+/* The briefing after he says yes. Sizes are measured from the approved 1376 x 768 picture: --u is one of its pixels. */
+:root {
+  --blue: #335366; --ivory: #f5ecdc; --saddle: #784b30; --saddle-hover: #875638; --amber: 248 196 135;
+  --ink: #2e2420; --muted: #6b605a; --paper: #f8f5f0; --line: #ddd1c4; --bronze: #8d6230;      /* from ../Today UI/today.css */
+  --serif: "Sitka Heading", Georgia, serif;                                   /* both come with Windows 11 */
+  --narrow: "Bahnschrift SemiCondensed", "Arial Narrow", "Segoe UI", sans-serif;
+  --sans: "DM Sans", "Segoe UI", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body { margin: 0; color: var(--ink); background: var(--blue); font: 18px/1.5 var(--sans); }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+h1, p, dl, dd { margin: 0; }
+
+/* ---------------------------------------------------------------- the briefing */
+.screen { position: absolute; inset: 0; container-type: size; }
+.surface { --u: min(100cqw / 1376, 100cqh / 768); position: absolute; inset: 0; overflow: hidden; color: var(--ivory); background: var(--blue); font-family: var(--narrow); font-weight: 300; font-variant-numeric: lining-nums; }
+.surface :focus-visible { outline: max(2px, 3 * var(--u)) solid var(--ivory); outline-offset: calc(5 * var(--u)); }
+.surface h1:focus { outline: none; }
+
+/* Only this moves. It is larger than the screen so its edge never shows. */
+.light { position: absolute; inset: -5%; pointer-events: none; will-change: opacity, transform; animation: breathe 14s ease-in-out infinite;
+  background: radial-gradient(circle at 95.5% 4.5%, rgb(var(--amber)), rgb(var(--amber) / .93) calc(36 * var(--u)), rgb(var(--amber) / .81) calc(76 * var(--u)), rgb(var(--amber) / .68) calc(126 * var(--u)),
+    rgb(var(--amber) / .56) calc(176 * var(--u)), rgb(var(--amber) / .46) calc(226 * var(--u)), rgb(var(--amber) / .37) calc(276 * var(--u)), rgb(var(--amber) / .285) calc(326 * var(--u)), rgb(var(--amber) / .215) calc(376 * var(--u)),
+    rgb(var(--amber) / .155) calc(426 * var(--u)), rgb(var(--amber) / .11) calc(476 * var(--u)), rgb(var(--amber) / .07) calc(530 * var(--u)), rgb(var(--amber) / .035) calc(605 * var(--u)), rgb(var(--amber) / .012) calc(690 * var(--u)), rgb(var(--amber) / 0) calc(790 * var(--u))); }
+@keyframes breathe {
+  0%, 100% { opacity: .86; transform: translate(4px, -3px); }
+  50% { opacity: 1; transform: translate(-4px, 3px); }
+}
+@media (prefers-reduced-motion: reduce) { .light { animation: none; } }
+
+.point { position: absolute; left: calc(61 * var(--u)); top: calc(96 * var(--u)); width: calc(800 * var(--u)); max-width: calc(100% - 122 * var(--u)); }
+.eyebrow { font-size: max(17px, 27 * var(--u)); line-height: calc(34 * var(--u)); }
+.point h1 { margin-top: calc(14 * var(--u)); font: 400 calc(73 * var(--u)) / calc(80 * var(--u)) var(--serif); letter-spacing: -.005em; font-variant-numeric: lining-nums; text-wrap: balance; }
+.support { margin-top: calc(22 * var(--u)); font-size: max(18px, 37 * var(--u)); line-height: 1.2; }
+.answers { display: flex; flex-wrap: wrap; align-items: center; gap: calc(16 * var(--u)) calc(40 * var(--u)); margin-top: calc(35 * var(--u)); }
+.surface button { padding: 0; border: 0; background: none; font-weight: inherit; font-size: max(18px, 37 * var(--u)); line-height: 1.2; white-space: nowrap; }
+.surface .primary { min-height: calc(78 * var(--u)); padding: calc(5 * var(--u)) calc(38 * var(--u)) 0; border-radius: calc(10 * var(--u)); background: var(--saddle); box-shadow: 0 calc(2 * var(--u)) calc(5 * var(--u)) rgb(20 30 38 / .28); }
+.surface .primary:hover { background: var(--saddle-hover); }
+.second:hover, .controls button:hover { text-decoration: underline; text-decoration-thickness: max(1px, 2 * var(--u)); text-underline-offset: .28em; }
+
+/* Fixed columns, so "Resume" doesn't push the others along. */
+.controls { position: absolute; left: calc(60 * var(--u)); bottom: calc(33 * var(--u)); display: grid; grid-template-columns: calc(140 * var(--u)) calc(153 * var(--u)) calc(133 * var(--u)) auto; justify-items: start; }
+.surface .controls button { min-height: calc(78 * var(--u)); }
+
+.closing .point { width: calc(860 * var(--u)); }
+.closing h1 { font-size: calc(50 * var(--u)); line-height: 1.3; text-wrap: pretty; }
+
+/* Reading. The button stays where "Review draft" was, and the page lies over the light. */
+.reading .point { width: calc(420 * var(--u)); }
+.reading h1 { font-size: calc(52 * var(--u)); line-height: calc(80 * var(--u)); }
+.reading .support { font-size: max(18px, 30 * var(--u)); }
+.sheet { position: absolute; left: calc(610 * var(--u)); right: calc(61 * var(--u)); top: calc(60 * var(--u)); bottom: calc(60 * var(--u)); overflow: auto; padding: calc(40 * var(--u)) calc(48 * var(--u)); border-radius: calc(10 * var(--u)); color: var(--ink); background: var(--paper); font: max(17px, 21 * var(--u)) / 1.55 var(--sans); }
+.sheet .sample { display: inline-block; padding: 2px 12px; border: 1px dashed var(--bronze); border-radius: 8px; color: #6f4b22; }
+.sheet dl { margin: calc(24 * var(--u)) 0 calc(30 * var(--u)); border-bottom: 1px solid var(--line); }
+.sheet dl div { display: grid; grid-template-columns: 5.2em 1fr; padding: calc(10 * var(--u)) 0; border-top: 1px solid var(--line); }
+.sheet dt { color: var(--muted); }
+.sheet dd { overflow-wrap: anywhere; }
+.sheet p + p, .sheet dl ~ p + p { margin-top: 1em; }
+.sheet p { white-space: pre-line; }
+
+/* ---------------------------------------------------------------- his desk: work, and Winston in the corner */
+.demo-page { display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+#stage { position: relative; overflow: hidden; background: #d9d6d0; }
+.work { position: absolute; inset: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.work header { display: flex; justify-content: space-between; gap: 20px; padding: 10px 24px; background: #fff; border-bottom: 1px solid #cbc7c0; }
+.work header span { color: var(--muted); }
+.work textarea { width: min(820px, calc(100% - 48px)); margin: 24px auto 0; padding: 48px 64px; border: 0; resize: none; background: #fff; font: 20px/1.65 Georgia, serif; }
+.work textarea:focus { outline: none; }
+.corner { position: absolute; right: 24px; bottom: 24px; }
+.corner button { min-height: 48px; padding: 0 22px; border: 0; border-radius: 8px; color: var(--ivory); background: none; font: 21px/1.2 var(--narrow); }
+.corner :focus-visible, .demo :focus-visible { outline: 3px solid var(--bronze); outline-offset: 3px; }
+.invitation { width: 410px; max-width: calc(100vw - 48px); display: grid; grid-template-columns: 64px 1fr; gap: 14px 18px; padding: 20px; border-radius: 12px; color: var(--ivory); background: var(--blue); box-shadow: 0 8px 28px rgb(30 35 40 / .28); }
+.invitation img { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; object-position: top; background: #ead8c4; }
+.invitation p { align-self: center; font: 25px/1.25 var(--serif); }
+.invitation div { grid-column: 2; display: flex; gap: 8px; }
+.invitation :focus-visible { outline-color: var(--ivory); }
+.invitation #begin { background: var(--saddle); }
+.invitation #begin:hover { background: var(--saddle-hover); }
+.invitation #decline:hover { text-decoration: underline; text-underline-offset: .28em; }
+.corner > #recall { background: var(--blue); }
+
+/* ---------------------------------------------------------------- demo controls, never part of the briefing */
+.demo { padding: 8px 20px 10px; border-top: 1px dashed var(--bronze); background: var(--paper); font-size: 15px; }
+.demo > div, .demo form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.demo > div + div { margin-top: 6px; }
+.demo button, .demo select, .demo input { min-height: 34px; padding: 0 12px; border: 1px solid #b9aa99; border-radius: 6px; background: #fffdf9; }
+.demo button:hover:enabled { background: #efe6da; }
+.demo :disabled { opacity: .5; cursor: default; }
+.demo label { display: flex; align-items: center; gap: 6px; }
+.demo input { width: 190px; }
+#status { flex: 1 1 300px; min-width: 0; height: 2.7em; overflow: auto; line-height: 1.3; align-content: center; }      /* never resizes the screen above */
+@media (max-width: 700px) { .work textarea { padding: 28px 24px; } }

@@ -74,6 +74,9 @@ class SshTransport:
         self.host, self.port, self.user, self.device_id = host, int(port), user, device_id
         self.proc = None
         self._lines = queue.Queue()
+        self._responses = {}
+        self._response_lock = threading.Lock()
+        self._write_lock = threading.Lock()
         self._stderr = []
 
     def connect(self):
@@ -86,6 +89,7 @@ class SshTransport:
         except OSError as e:
             raise TransientError(f"Could not start ssh: {e}")
         self._lines = queue.Queue()
+        self._responses = {}
         self._stderr = []
         threading.Thread(target=self._pump, args=(self.proc.stdout, self._lines), daemon=True).start()
         threading.Thread(target=self._pump_err, args=(self.proc.stderr,), daemon=True).start()
@@ -94,9 +98,24 @@ class SshTransport:
     def _pump(self, stream, q):
         try:
             for line in stream:
+                try:
+                    reply = json.loads(line)
+                    rid = reply.get("rid")
+                except (AttributeError, ValueError):
+                    rid = None
+                if rid:
+                    with self._response_lock:
+                        waiting = self._responses.get(rid)
+                    if waiting:
+                        waiting.put(reply)
+                        continue
                 q.put(line)
         finally:
             q.put(None)
+            with self._response_lock:
+                waiting = list(self._responses.values())
+            for pending in waiting:
+                pending.put(None)
 
     def _pump_err(self, stream):
         for line in stream:
@@ -106,22 +125,29 @@ class SshTransport:
         if not self.proc or self.proc.poll() is not None:
             raise self._failure()
         msg = dict(msg, rid=uuid.uuid4().hex[:8])
+        rid = msg["rid"]
+        waiting = queue.Queue(maxsize=1)
+        with self._response_lock:
+            self._responses[rid] = waiting
         try:
-            self.proc.stdin.write(json.dumps(msg) + "\n")
-            self.proc.stdin.flush()
-        except OSError:
-            raise self._failure()
-        try:
-            line = self._lines.get(timeout=timeout)
-        except queue.Empty:
-            self.close()
-            raise TransientError("Pi did not answer in time")
-        if line is None:
-            raise self._failure()
-        try:
-            reply = json.loads(line)
-        except ValueError:
-            raise TransientError("Unreadable reply from Pi job interface")
+            try:
+                with self._write_lock:
+                    self.proc.stdin.write(json.dumps(msg) + "\n")
+                    self.proc.stdin.flush()
+            except OSError:
+                raise self._failure()
+            try:
+                reply = waiting.get(timeout=timeout)
+            except queue.Empty:
+                self.close()
+                raise TransientError("Pi did not answer in time")
+            if reply is None:
+                raise self._failure()
+            if not isinstance(reply, dict):
+                raise TransientError("Unreadable reply from Pi job interface")
+        finally:
+            with self._response_lock:
+                self._responses.pop(rid, None)
         if not reply.get("ok", False):
             raise TransportError(reply.get("error", "Pi rejected the request"))
         return reply
@@ -214,6 +240,14 @@ class SimulatedPi:
             op = msg.get("op")
             if op == "hello":
                 return {"ok": True, "server": "simulated-pi"}
+            if op == "camera_sync":
+                return {
+                    "ok": True,
+                    "applied": True,
+                    "revision": msg.get("revision"),
+                    "enabled": bool(msg.get("enabled")),
+                    "deleted": bool(msg.get("delete_profile")),
+                }
             if op == "poll":
                 for j in self.jobs.values():
                     if j["state"] == "queued":

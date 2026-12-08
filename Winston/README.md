@@ -22,7 +22,15 @@ Drafts are saved in `Documents\Winston Drafts\<job-id>\`: the `.eml` draft, the 
 | Double-click again | The single-instance check finds the running worker and reopens or focuses its window. A second worker is never started. |
 | Pause | Stops polling and holds any running job at its next safe step. The pause persists across restarts. |
 | Quit Winston… | Asks for confirmation, then stops the worker and closes the window. |
-| Start at sign-in | Offered in Setup. Adds an `HKCU\…\Run` entry with `--background` (tray only, no window). No administrator rights are needed. |
+| Start at sign-in | Offered in Setup. Adds a per-user watchdog at `HKCU\…\Run` that launches the tray worker and restarts it after a crash. A clean Quit stops both. No administrator rights are needed. |
+
+Pi physical events are durable desktop requests in the same local SQLite store as
+worker jobs. Tap recognition happens on the Pi; the Windows worker resolves the
+saved `touch_shortcuts` mapping and the per-user tray helper processes a typed
+action such as `show_winston` or `select_screen`. The remote protocol cannot
+request a shell command. Winston acknowledges a Pi event only after that resolved
+action has been written, so reconnects, duplicate polls and later preference
+changes cannot create a second action.
 
 ## Connection states shown
 
@@ -45,6 +53,8 @@ In demo mode each state is prefixed “Simulated ·”.
 - **Restricted interface:** on the Pi the key is installed with `restrict,command="…winston-job-gate --device <id>"`, so it can only speak the JSON job protocol (`hello`, `poll`, `progress`, `result`). See `../pi/winston_job_gate.py`.
 - **Typed jobs only:** the worker never executes commands from the Pi. Unknown job kinds are rejected.
 - **Local window API:** bound to 127.0.0.1, with a per-run random token and Host-header check.
+- **Desktop helper:** runs in Craig's signed-in user session and owns notifications and visible UI. A worker request can wait durably while the desktop is unavailable.
+- **Dedicated browser profile:** Winston's internal window uses its own profile; future Winston-controlled browser sessions use `%LOCALAPPDATA%\Winston\Companion\browser-profile`, not Craig's normal browser.
 - **No machine details in code:** the Pi address, account, fingerprint, folders and sender mailbox live in `%LOCALAPPDATA%\Winston\Companion\config.json`. The Windows OpenSSH client is located via `%SystemRoot%`.
 
 ## Durable jobs (no second output)
@@ -95,6 +105,71 @@ Not in this build: Outlook/Graph, sending, external HDD changes, automatic updat
 
 The tool searches approved folders by description and returns ranked files with page, paragraph or sheet/cell evidence. A separate retrieval step re-verifies the chosen version. It is a callable API (`winston.docsearch.search`, `retrieve`, `register_root`) with a terminal entry point. It never modifies source files.
 
+## Whole-PC index, OCR and screen observation
+
+- Whole-PC mode discovers every fixed drive. It records hidden and user-file paths
+  while treating Windows, application, cache and credential-adjacent areas as
+  metadata-only. Content, OCR and source bytes are never copied into the catalog.
+- `file_ocr` hashes a selected file, stages a disposable copy under the per-user
+  Winston analysis directory, runs an explicitly configured loopback AI-vision
+  provider when available, and falls back to local Tesseract/Poppler OCR. The
+  stage is deleted by default.
+- `screen_observe` is a one-capture, opt-in action in the signed-in Windows
+  session. It uses a loopback vision provider when configured, local OCR as a
+  fallback, and never retains or uploads an image by default.
+- Sensitive path inference is a hint, not proof. Opening a candidate classified
+  as sensitive requires the user to name a display (`screen 1` / `screen 2`).
+  That phrase is treated as explicit confirmation and is not a blanket login.
+- Progress is a neutral durable job state: current step, elapsed time, scan
+  count and failure reason. The Winston UI, voice, WhatsApp, or another adapter
+  can present the same state; no tool is coupled to a conversational sandbox.
+- Webcam face recognition is deliberately not implemented as authentication.
+  When added, it should act as a local confidence signal with a non-biometric
+  fallback, not replace a secure identity decision.
+
+## Interactive troubleshooting
+
+`troubleshoot` is a durable, typed job. It keeps the symptom, original task,
+affected device/app, reported facts, observed facts, attempted checks and the
+single next question. A Pi `troubleshoot-answer` reply resumes the same job;
+reply IDs are acknowledged, so reconnects do not repeat a completed check and
+duplicate answers cannot restart screen capture.
+
+The Windows worker exposes named read-only checks only: Wi-Fi state, default
+gateway, DNS, service reachability, an optional bounded throughput test,
+process/service state, disk pressure and recent event-log errors. Shell text,
+process termination, restarts and system changes are not model inputs. A
+`ping` or TCP connection establishes reachability, not bandwidth.
+
+## Touch selection and bounded watching
+
+- Physical sensor gestures are not mapped to this tool yet. The selection tool
+  is invoked independently, so Craig can later define gesture-to-tool bindings.
+- The signed-in helper shows a 30-second crosshair overlay. It captures the
+  underlying whole screen and the chosen rectangle after the overlay closes,
+  hashes both PNGs, OCR-preloads both, and writes one expiring bundle. Screens
+  are not captured continuously.
+- `screen_watch` is a separate explicit request. It is capped at 30 seconds and
+  12 changed frames, pauses only Winston's indexer, and resumes it in `finally`.
+  A small click-through status pill with cursor-following eyes shows at the top
+  left while the watch is active.
+- `screen_describe_latest` sends both the whole-screen and selected-area
+  evidence, plus OCR, to an explicitly configured loopback vision endpoint.
+  The bundle can be complete before the AI process/model starts; the vision
+  provider is only needed for final interpretation.
+- One typed overlay controller owns `selecting`, `watching`, `analyzing`,
+  `speaking`, `ready` and `idle` state. A borderless top-left card carries the
+  eyes in its header, keeps dialogue primary and shows full-screen/selection
+  evidence in one collapsible strip. It uses another corner only when it would
+  cover the selected area. On Windows 11 with transparency effects on, the card
+  has real backdrop blur through an undocumented Windows call; otherwise it is
+  plain transparency, not blur. The
+  translucent selector has already closed, so the desktop veil is never left
+  behind.
+- Winston never terminates unrelated high-CPU applications. It can defer its own
+  index and OCR work, while OS/application process management remains outside
+  the trusted tool set.
+
 ```powershell
 # from the repository's Winston folder; tests\docsearch_demo.py generates "Test fixtures\work-documents"
 .\.venv\Scripts\python.exe -m winston.docsearch roots add work-documents "$PWD\Test fixtures\work-documents"
@@ -132,3 +207,27 @@ The background worker runs these typed jobs from the Pi job queue, including wit
 - **Full report:** the local job store keeps the full report with all evidence.
 - **One result per job:** the Pi (simulated and `../pi/winston_job_gate.py`) records the first result for a job ID and counts later duplicate reports without overwriting.
 - **Tests:** `tests\worker_docsearch_demo.py` drives the packaged exe in an isolated profile.
+
+### Approved file catalog
+
+The signed-in worker can maintain a derived, local catalog for approved roots.
+It records every visible file's relative path and metadata, hashes and extracts
+content from supported work documents, and skips hidden/system, application,
+cache, credential, mail-profile and backup trees. Originals are never moved or
+renamed by indexing.
+
+The Pi receives only job summaries and evidence excerpts. A file name or a year
+match is a lead, not proof of a business fact. Every search reports coverage so
+metadata-only and unreadable/image-only documents remain visible. Search and
+retrieval use stable root-relative references; the Pi never receives file bytes.
+
+Live typed jobs:
+
+| Kind | Purpose |
+| --- | --- |
+| `filepath_search` | Search approved paths and extracted content, returning located evidence |
+| `file_index_status` | Report roots, scan time, file count and coverage |
+
+The background index thread refreshes at startup and every six hours in the
+signed-in user session. Craig's initial roots are `craig-documents` and
+`craig-desktop`; notifications are controlled separately from event routing.

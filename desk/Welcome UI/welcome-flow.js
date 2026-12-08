@@ -1,0 +1,135 @@
+// What Welcome says and where it goes. No page, sound or network in here, so `node --test` can check it.
+// welcome.js draws it; welcome-runtime.js talks to Winston.
+const WelcomeFlow = (() => {
+  /** Saved stages, in order. "preparing" sits between style and intro but is never saved. */
+  const STAGES = ["hello", "style", "intro", "face", "voiceid", "microsoft365", "feedback", "finish"];
+
+  /** The same three manners as toolbox.js; voice is selected separately. */
+  const STYLES = [
+    { id: "butler", name: "Discreet and formal", about: "Courteous and discreet." },
+    { id: "friendly", name: "Warm and dry", about: "Warm, with a restrained sense of humour." },
+    { id: "brief", name: "Concise and direct", about: "Clear and to the point." },
+  ];
+  /** Every option says the same line, so the difference is only how it sounds. */
+  const EXAMPLE = "Good morning, Craige. Shall we look at your day?";
+
+  const style = id => STYLES.find(s => s.id === id) || STYLES[0];
+  const voiceChoice = (saved, voices) => {
+    const choice = typeof saved === "string" ? { id: saved, library: "" } : saved;
+    if (choice && typeof choice.id === "string" && choice.id) return { ...choice };
+    return voices.length ? { id: voices[0].id, library: "" } : null;
+  };
+  const cleanName = name => String(name || "").trim().slice(0, 40);
+
+  /**
+   * The introduction, as narration parts. `glance` is the butler's look aside before he says the name.
+   * Without a name from setup, Winston never guesses one.
+   */
+  function greeting(styleId, name) {
+    const who = cleanName(name);
+    const parts = {
+      butler: who
+        ? [{ say: "Hello. You must be …" }, { glance: true }, { say: `${who}? A pleasure, sir. I'm Winston.` }]
+        : [{ say: "Hello. I'm Winston. A pleasure." }],
+      friendly: who
+        ? [{ say: `Hi there. You must be … ${who}? I'm Winston. Good to meet you.` }]
+        : [{ say: "Hi there. I'm Winston. Good to meet you." }],
+      brief: who
+        ? [{ say: `${who}? I'm Winston. Let's get you set up.` }]
+        : [{ say: "I'm Winston. Let's get you set up." }],
+    }[style(styleId).id];
+    return parts;
+  }
+  const text = parts => parts.filter(p => p.say).map(p => p.say).join(" ");
+
+  const RECOGNISE = "Would you like me to recognise you when you're at your desk?";
+  const FACE_LINE = "If you'd like, I can learn your face here on Winston. Then, after you've been away, a tap can tell me to check whether it's you before I speak.";
+
+  // ------------------------------------------------------------ face outcomes, from the Pi verifier's statuses
+  /** One instruction for each outcome that isn't a success. Every one offers Retry or Skip. */
+  const FACE_TROUBLE = {
+    multiple_faces: "I can see more than one face. Make sure only you are in view, then try again.",
+    no_face: "I couldn't see your face. Sit facing Winston, about an arm's length away, then try again.",
+    inconclusive: "The picture wasn't clear enough. Keep still, with light on your face, then try again.",
+    no_match: "That check didn't match. Sit facing Winston in good light, then try again.",
+    not_enrolled: "I don't have your face saved yet. Try learning it again.",
+    camera_unavailable: "I can't reach Winston's camera just now. Check that it's plugged in, then try again.",
+  };
+  /** `phase` is "enroll" or "verify". The Pi's enroll reports "match" when the profile was saved. */
+  function faceOutcome(phase, result) {
+    const status = result?.status || "inconclusive";
+    if (status === "match") return { ok: true, status };
+    return { ok: false, status, phase, instruction: FACE_TROUBLE[status] || FACE_TROUBLE.inconclusive };
+  }
+  /** What the preview may say. "Face in view" only when the detector says exactly one face. */
+  function previewHint(faces) {
+    if (faces === 1) return { badge: "Face in view", hint: "That's good. Keep still when you're ready." };
+    if (faces > 1) return { badge: "", hint: "I can see more than one face. Make sure only you are in view." };
+    if (faces === 0) return { badge: "", hint: "Sit facing Winston, about an arm's length away." };
+    return { badge: "", hint: "Waiting for the picture…" };
+  }
+
+  // ------------------------------------------------------------ Microsoft 365
+  const PHRASES = [
+    [["outlook_index", "outlook_read", "outlook_draft", "outlook_send"], "email"],
+    [["calendar_read", "calendar_write"], "appointments"],
+    [["onedrive", "sharepoint"], "files"],
+    [["teams_chat", "teams_channel"], "Teams"],
+  ];
+  const SERVICE = { email: "Outlook", appointments: "your calendar", files: "your files", Teams: "Teams" };
+  const list = words => words.length < 2 ? words.join("") : words.slice(0, -1).join(", ") + " and " + words.at(-1);
+  const topics = keys => PHRASES.filter(([group]) => group.some(k => keys.includes(k))).map(([, word]) => word);
+
+  function m365Intro(keys) {
+    const asked = topics(keys);
+    const first = asked.length ? `You've asked me to help with ${list(asked)}. ` : "Choose what I may help with. ";
+    return first + "When you're ready, choose Connect Microsoft 365. Microsoft will open a window for you to sign in. I'll wait here.";
+  }
+
+  /**
+   * One line after sign-in, from what actually happened.
+   * `account` is the Microsoft 365 registry entry; `checks` maps capability -> "verified" or an error message.
+   */
+  function m365Result(account, checks = {}) {
+    if (!account || account.state !== "signed_in") {
+      const message = String(account?.message || "");
+      if (/did not finish|cancel/i.test(message)) return "Sign-in didn't finish. That's fine. You can try again now, or later from Setup.";
+      return "I couldn't connect Microsoft 365 just then. You can try again now, or later from Setup.";
+    }
+    const good = [], admin = [], other = [];
+    for (const [group, word] of PHRASES) {
+      const mine = group.filter(k => k in checks);
+      if (!mine.length) continue;
+      const failed = mine.map(k => checks[k]).find(v => v !== "verified");
+      if (!failed) good.push(SERVICE[word]);
+      else if (/administrator|admin|consent/i.test(failed)) admin.push(SERVICE[word]);
+      else other.push(SERVICE[word]);
+    }
+    const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+    const parts = [];
+    if (good.length) parts.push(`${cap(list(good))} ${good.length > 1 ? "are" : "is"} connected.`);
+    if (admin.length) parts.push(`${cap(list(admin))} ${admin.length > 1 ? "need" : "needs"} your administrator's approval.`);
+    if (other.length) parts.push(`I couldn't check ${list(other)} yet. You'll find ${other.length > 1 ? "them" : "it"} in Setup.`);
+    return parts.length ? parts.join(" ") : "You're signed in to Microsoft 365. I'll check each service in Setup.";
+  }
+
+  // ------------------------------------------------------------ resuming
+  /**
+   * Where to reopen. Nothing that uses the camera or Microsoft sign-in restarts by itself:
+   * the page reopens on that step with the camera off and no sign-in started.
+   */
+  function resumeAt(saved) {
+    if (saved?.complete) return "finish";
+    const at = saved?.stage;
+    return STAGES.includes(at) ? at : "hello";
+  }
+  const next = stage => STAGES[Math.min(STAGES.indexOf(stage) + 1, STAGES.length - 1)];
+  const previous = stage => STAGES[Math.max(STAGES.indexOf(stage) - 1, 0)];
+
+  /** A caption needs this long on screen when there is no voice to time it. */
+  const readingTime = line => Math.max(1800, Math.min(9000, 62 * String(line).length));
+
+  return { STAGES, STYLES, EXAMPLE, RECOGNISE, FACE_LINE, style, voiceChoice, greeting, text, faceOutcome, previewHint,
+    topics, m365Intro, m365Result, resumeAt, next, previous, readingTime };
+})();
+if (typeof module === "object") module.exports = WelcomeFlow;

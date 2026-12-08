@@ -1,0 +1,32 @@
+[Unit]
+Description=Winston signature-checked Twilio WhatsApp gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=winstonadmin
+Group=winston-jobs
+WorkingDirectory=/opt/winston/whatsapp/current
+Environment=PYTHONPATH=/opt/winston/whatsapp/current/packages
+EnvironmentFile=/etc/winston/whatsapp.env
+LoadCredential=contacts.json:/etc/winston/notification-contacts.json
+LoadCredentialEncrypted=TWILIO_AUTH_TOKEN:/etc/winston/credentials.encrypted/TWILIO_AUTH_TOKEN
+LoadCredentialEncrypted=TWILIO_API_KEY_SECRET:/etc/winston/credentials.encrypted/TWILIO_API_KEY_SECRET
+Environment=TWILIO_AUTH_TOKEN_FILE=%d/TWILIO_AUTH_TOKEN
+Environment=TWILIO_API_KEY_SECRET_FILE=%d/TWILIO_API_KEY_SECRET
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 /opt/winston/whatsapp/current/winston_whatsapp.py --state-dir /var/lib/winston/jobs --private-dir /var/lib/winston/whatsapp --contacts %d/contacts.json --host 127.0.0.1 --port 8787 --device ${WINSTON_WINDOWS_DEVICE}
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+StateDirectory=winston/whatsapp
+StateDirectoryMode=0700
+UMask=0007
+ReadWritePaths=/var/lib/winston/jobs/queue /var/lib/winston/jobs/requests /var/lib/winston/jobs/audit /var/lib/winston/jobs/maintenance-feedback
+
+[Install]
+WantedBy=multi-user.target

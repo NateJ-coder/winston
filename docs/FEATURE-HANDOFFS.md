@@ -1,0 +1,15 @@
+# Winston feature chat handoffs
+
+Working snapshot, 7 December 2026. Nathan carries prompts and results between apps. The director chat coordinates decisions and release readiness. Feature chats own their next checkpoint. Inspect the current working tree before resuming from these notes.
+
+| Feature | Starting point | Next checkpoint |
+| --- | --- | --- |
+| Lookup | Nathan reports the live, cited vervet-monkey flow passed in an isolated packaged Winston build. From Home, Open Lookup led to claim evidence and back to its marker. “Where do they live today?” opened cited follow-up evidence, and Back worked. The package served its scripts and media. The packaging check preserved the existing running package and changed no source files. | The fresh profile bypassed Welcome. Still to verify: normal first-run navigation from Welcome through Home into Lookup, and use on Craige’s actual displays. |
+| Touch and screen selection | The packaged preview on the development laptop reportedly captured the synthetic figure at 125% scaling. See Winston/winston/screenoverlay.py, desktop.py, worker.py and pi/winston_touch.py. | Verify the current state of the configurable gesture assignment. Save a choice in Welcome, trigger it, remap it, restart and check that replaying an old event cannot launch the new action. Own shared event delivery changes here. |
+| Troubleshooting | Winston/winston/jobs/troubleshoot.py and the troubleshooting tests. Typed operator flow built. Physical run and natural-language routing pending at the last handoff. | Check whether the consent and outcome fixes landed. Test “Okay, don’t watch yet” and “It hasn’t been sent” before a physical session. Coordinate any shared worker or gate edits with Touch. |
+| Briefings | **Parked, 7 December.** Nathan listened through the morning prototype and accepted its UI, pacing and delivery. Claude reports repeat arrivals stay quiet after acceptance, “Not today” persists across browser restart for the whole local date, and manual “Catch me up” still works. The prototype uses sample data. Arrival, voice input and physical display placement remain simulated. See desk/Briefing UI/NOTES.md. | On resumption, Winston builds each point from verified facts and sends only that point’s narration to the AI voice API. Winston owns actions, timing and the closing summary. Pi camera arrival, voice input, Windows display placement and reversible Extend settings are future integration work. The evening scene remains in desk/Today UI/today.js. |
+| Today UI | desk/index.html and desk/Today UI/NOTES.md. Nathan accepted the prototype direction. | Park until live tasks and briefing data are ready. Then verify Done, Later and Undo survive restart and agree with voice. |
+
+## Returning a checkpoint
+
+Record the feature, files or artifacts, observed result and test command, simulated or pending pieces, and next action. Include the exact failure for a blocker. Flag shared files before two sessions edit them. Screenshots or result files can travel by path between local tools; attach them for a chat without workspace access.

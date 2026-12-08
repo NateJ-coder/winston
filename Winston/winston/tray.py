@@ -76,3 +76,6 @@ class Tray:
 
     def stop(self):
         self.icon.stop()
+
+    def notify(self, message: str, title="Winston"):
+        self.icon.notify(message, title)

@@ -10,10 +10,12 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import unquote
 
-from . import APP_VERSION, paths, sshtools, winutil
+from . import APP_VERSION, audio, fileindex, lookup_answers as lookup, navindex, ocr, paths, practice, sshtools, touch, winutil
 from .fixtures import create_sample_folder
 from .jobs import azores
+from .outlook import Outlook, ConnectionProblem, MAILBOX
 
 log = logging.getLogger("winston")
 
@@ -32,21 +34,35 @@ class App:
         self.tray = None
         self.server = None
         self._scan = {}
+        self.microphone_lock = threading.RLock()
+        self.audio = audio.Audio(cfg, worker.event)
+        self.practice = practice.Practice(cfg, worker)
+        self.practice_mode = False
+        self.outlook = Outlook(paths.data_dir() / "outlook")
 
     # ---------------------------------------------------------------- window
     def url(self):
-        return f"http://127.0.0.1:{self.server.server_address[1]}/#t={self.token}"
+        page = "Desk/index.html" if self.cfg.get("welcome_complete", False) else "Welcome%20UI/welcome.html"
+        return f"http://127.0.0.1:{self.server.server_address[1]}/{page}#t={self.token}"
 
     def show_window(self):
+        winutil.launch_window(self.url())
+        self.worker.event("Window opened")
+        return "opened"
+
+    def show_practice(self):
         if time.time() - self.window_seen < 4:
             hwnds = winutil.find_windows()
             if hwnds:
                 winutil.focus_window(hwnds[0])
-                self.worker.event("Window already open — brought it to the front")
                 return "focused"
-        winutil.launch_window(self.url())
-        self.worker.event("Window opened")
+        url = f"http://127.0.0.1:{self.server.server_address[1]}/Practice/practice.html#t={self.token}"
+        winutil.launch_window(url)
+        self.worker.event("Winston Practice opened")
         return "opened"
+
+    def show_today(self):
+        return self.show_window()
 
     # ---------------------------------------------------------------- status
     def status(self):
@@ -65,30 +81,296 @@ class App:
             "pid": os.getpid(),
             "mode": cfg["mode"],
             "setup_complete": cfg["setup_complete"],
-            "start_at_sign_in": bool(winutil.get_start_at_sign_in()),
+            "welcome": {
+                "complete": bool(cfg.get("welcome_complete", False)),
+                "settings": self.welcome_settings(),
+                "touch_practice": w.touch_practice_active(),
+            },
+            "welcome_runtime": {
+                "voice": w.voice_status(),
+            },
+            "camera": {
+                "requested": bool(cfg.get("camera_checks_enabled", False)),
+                "pi_status": cfg.get("camera_pi_status", "off"),
+                "revision": int(cfg.get("camera_choice_revision", 0)),
+                "voiceprint": "not_installed",
+            },
+            "microphone": self.audio.status(),
+            "touch": {
+                "mapping": touch.DEFAULT_SHORTCUTS,
+                "listening_available": bool(cfg.get("listening_available", False)),
+                "meeting_prompt_pending": bool(cfg.get("meeting_prompt_pending", False)),
+                "meeting_recording": bool(cfg.get("meeting_recording", False)),
+                "meeting_backend": "not_wired",
+            },
+            "start_at_sign_in": winutil.start_at_sign_in_healthy(),
             "roots": roots,
             "drafts_dir": cfg["drafts_dir"],
             "sender": cfg["sender"],
             "pi": {k: pi[k] for k in ("host", "port", "user", "host_key_fingerprint", "enrolled", "identity_changed")},
             "jobs": [_job_view(j) for j in jobs],
+            "approvals": w.store.approval_requests(12),
+            "microsoft365": self.outlook.status(),
+            "desktop": {
+                "notifications_enabled": bool(cfg.get("desktop_notifications", True)),
+                "available": bool(self.tray and self.tray.icon.visible),
+                "helper": getattr(self, "desktop", None).status() if getattr(self, "desktop", None) else
+                    {"ready": False, "pending": 0, "failed": 0, "last_error": "desktop helper not started"},
+                "requests": w.store.desktop_requests(8),
+            },
+            "index": getattr(self, "indexer", None).status() if getattr(self, "indexer", None) else
+                {"state": "not_started", "message": "File index worker is not running."},
+            "navigation_index": self.navigation_index_status(),
+            "capabilities": {
+                "index_scope": cfg.get("index_scope", "approved_roots"),
+                "whole_pc_roots": fileindex.fixed_drive_roots(),
+                "ocr": ocr.capability(),
+                "screen_analysis_enabled": bool(cfg.get("screen_analysis_enabled", False)),
+                "vision_provider_configured": bool(cfg.get("vision_provider_url", "")),
+                "interaction_channels": ["winston_ui", "whatsapp"],
+            },
             "events": list(w.events)[-40:],
             "demo": {"link_up": w.sim.link_up, "identity_changed": w.sim.identity_changed,
                      "jobs": list(w.sim.jobs.values())} if cfg["mode"] == "demo" else None,
         }
 
     # --------------------------------------------------------------- actions
+    @staticmethod
+    def navigation_index_status():
+        path = navindex.index_path()
+        if not path.is_file():
+            return {
+                "available": False,
+                "path": str(path),
+                "message": "The approved company navigation index is unavailable.",
+            }
+        try:
+            coverage = navindex.coverage()["summary"]
+            return {
+                "available": True,
+                "path": str(path),
+                "files": coverage.get("files", 0),
+                "cloud_only": coverage.get("cloud_only", 0),
+                "roots": coverage.get("roots", 0),
+                "message": "Approved company navigation index is available.",
+            }
+        except Exception as exc:
+            return {
+                "available": False,
+                "path": str(path),
+                "message": f"Company navigation index could not be read: {type(exc).__name__}",
+            }
+
     def action(self, name, body):
         w, cfg = self.worker, self.cfg
+        if name in ("voice-prepare", "voice-preview", "voice-stop"):
+            return w.voice_request(name.removeprefix("voice-"), body.get("voice"))
+        if name == "voice-say":
+            raise RuntimeError("Pi voice narration is not available; captions remain available")
+        if name == "capability-help":
+            from .capabilityguide import capability_index, explain, help_request
+            from .worker import JOB_KINDS
+            if body.get("catalog") is True:
+                return {"capabilities": list(capability_index(JOB_KINDS).values())}
+            query = body.get("question")
+            if not isinstance(query, str) or len(query) > 500 or not help_request(query):
+                return {"handled": False}
+            return {"handled": True, **explain(query, JOB_KINDS, connected=w.state.get("code") == "connected",
+                                               practice=cfg.get("mode") == "demo" or self.practice_mode)}
+        if name == "maintenance-feedback":
+            text = body.get("message")
+            if not isinstance(text, str) or not text.strip() or len(text) > 480:
+                return {"error": "Write a short note for Nate, up to 480 characters."}
+            if cfg.get("mode") == "demo" or getattr(self, "practice_mode", False):
+                return {"message": "Practice only. Your note stays here."}
+            transport = w.transport
+            if transport is None:
+                return {"error": "Winston’s Pi is offline. Your note is still in the box."}
+            result = transport.request({"op": "maintenance_feedback", "id": body.get("id"), "message": text.strip()}, timeout=10)
+            if not result.get("ok"):
+                return {"error": "The Pi couldn’t accept the note. You can retry."}
+            return {"message": "Your note is with Winston, ready for WhatsApp delivery to Nate."}
+        if name == "practice-status":
+            return self.practice.status()
+        if name == "practice-select":
+            return self.practice.select(str(body.get("scenario", "")))
+        if name == "practice-observe":
+            return self.practice.observe(
+                str(body.get("scenario", "")), body.get("observation", ""), body.get("outcome", ""),
+            )
+        if name == "practice-run":
+            return self.practice.run(str(body.get("scenario", "")), body.get("request_id", ""))
+        if name == "microphone-status":
+            return self.audio.status()
+        if name == "microphone-configure":
+            return self.audio.configure(body.get("mode"), body.get("device_id", ""))
+        if name == "microphone-test-start":
+            with self.microphone_lock:
+                desktop = getattr(self, "desktop", None)
+                if cfg.get("meeting_recording", False) or cfg.get("meeting_prompt_pending", False):
+                    return {"error": "The microphone test is unavailable during a meeting or meeting confirmation."}
+                if desktop and desktop.voice.active():
+                    return {"error": "Stop the local desk voice before starting the microphone test."}
+                return self.audio.start("mic_test")
+        if name == "microphone-test-stop":
+            return self.audio.stop()
+        if name == "meeting-confirm-start":
+            if not cfg.get("meeting_prompt_pending", False):
+                return {"error": "There is no pending meeting-start question."}
+            cfg.set("meeting_prompt_pending", False)
+            return {
+                "ok": False,
+                "state": "unavailable",
+                "error": "Meeting recording is not wired in this candidate. No audio was captured.",
+            }
+        if name == "meeting-decline":
+            cfg.set("meeting_prompt_pending", False)
+            return {"ok": True, "state": "declined"}
+        if name == "outlook-status":
+            return self.outlook.status()
+        if name == "outlook-connect":
+            return self.outlook.start(
+                body.get("mailbox") or MAILBOX,
+                body.get("capabilities") or ["outlook_index"],
+                body.get("resource", ""),
+            )
+        if name == "microsoft365-status":
+            return self.outlook.status()
+        if name == "microsoft365-connect":
+            return self.outlook.start(
+                body.get("mailbox") or MAILBOX,
+                body.get("capabilities") or [],
+                body.get("resource", ""),
+            )
+        if name == "microsoft365-disconnect":
+            return self.outlook.disconnect(body.get("mailbox") or MAILBOX)
+        if name == "microsoft365-verify":
+            try:
+                return self.outlook.verify(
+                    body.get("mailbox") or MAILBOX,
+                    body.get("capability") or "outlook_index",
+                    body.get("resource", ""),
+                )
+            except ConnectionProblem as exc:
+                return {"error": str(exc), "state": "unverified"}
+        if name == "outlook-check-one":
+            try:
+                return self.outlook.check_one(body.get("mailbox") or MAILBOX)
+            except ConnectionProblem as exc:
+                return {"error": str(exc)}
         if name == "pause":
             w.pause()
         elif name == "resume":
             w.resume()
         elif name == "retry":
             w.retry_now()
+        elif name == "index-scope":
+            scope = body.get("scope")
+            if scope not in ("approved_roots", "whole_pc"):
+                return {"error": "Index scope must be approved_roots or whole_pc"}
+            cfg.set("index_scope", scope)
+            w.event(f"Index scope changed to {scope}")
+            if getattr(self, "indexer", None):
+                self.indexer.refresh_now()
+        elif name == "screen-analysis":
+            enabled = bool(body.get("enabled"))
+            cfg.set("screen_analysis_enabled", enabled)
+            w.event("Screen analysis " + ("enabled" if enabled else "disabled"))
+        elif name == "welcome-settings":
+            if "settings" in body:
+                settings = body.get("settings")
+                if not isinstance(settings, dict):
+                    return {"error": "Welcome settings must be an object"}
+                cfg.save_welcome(settings, complete=bool(body.get("complete")))
+                w.event("Welcome settings and touch shortcuts saved")
+            return self.welcome_settings()
+        elif name == "welcome-progress":
+            return self.welcome_progress(body)
+        elif name == "welcome-restart":
+            if body.get("confirm") is not True:
+                return {"error": "Confirm before restarting Welcome."}
+            cfg.restart_welcome()
+            w.event("Welcome restarted; saved preferences and connections were kept")
+            return self.welcome_state()
+        elif name == "welcome-finish":
+            return self.welcome_finish(body)
+        elif name == "touch-practice":
+            w.set_touch_practice(bool(body.get("on")))
+            return {"ok": True, "active": w.touch_practice_active(), "until": time.time() + 300
+                    if w.touch_practice_active() else 0}
+        elif name == "touch-practice-events":
+            events = w.store.touch_practice_events(body.get("after", 0), 30)
+            return {"events": events}
+        elif name == "approval-confirm":
+            approval_id = str(body.get("approval_id", ""))
+            if not w.store.approve_request(approval_id):
+                return {"error": "That exact approval is no longer pending"}
+            try:
+                reply = w.approve_pending(approval_id)
+            except Exception as exc:
+                w.store.finish_approval_request(approval_id, "unresolved", str(exc))
+                return {
+                    "ok": False, "approval_id": approval_id,
+                    "state": "unresolved",
+                    "error": str(exc) + " Winston will reconcile this with the Pi; it is not approved.",
+                }
+            w.store.finish_approval_request(approval_id, "released")
+            w.event(f"Trusted local approval released {approval_id}")
+            return reply
+        elif name == "approval-decline":
+            approval_id = str(body.get("approval_id", ""))
+            try:
+                reply = w.decline_pending(approval_id)
+            except Exception as exc:
+                w.store.finish_approval_request(approval_id, "unresolved_decline", str(exc))
+                return {
+                    "ok": False, "approval_id": approval_id,
+                    "state": "unresolved_decline", "error": str(exc),
+                }
+            w.store.finish_approval_request(approval_id, "declined")
+            return reply
+        elif name == "camera-settings":
+            enabled = bool(body.get("enabled"))
+            cfg.set("camera_checks_enabled", enabled)
+            cfg.set("camera_choice_revision", int(cfg.get("camera_choice_revision", 0)) + 1)
+            cfg.set(
+                "camera_pi_status",
+                "pending_enable" if enabled else "pending_disable",
+            )
+            w.event(
+                "Camera checks "
+                + ("requested; waiting for Pi acknowledgement"
+                   if enabled else "disabled locally; waiting for Pi to release the device")
+            )
+            return {
+                "enabled": enabled,
+                "pi_status": cfg.get("camera_pi_status"),
+                "complete": False,
+            }
+        elif name == "camera-delete":
+            cfg.set("camera_checks_enabled", False)
+            cfg.set("camera_choice_revision", int(cfg.get("camera_choice_revision", 0)) + 1)
+            cfg.set("camera_pi_status", "pending_delete")
+            w.event("Face profile deletion requested; waiting for Pi acknowledgement")
+            return {
+                "enabled": False,
+                "pi_status": "pending_delete",
+                "complete": False,
+            }
+        elif name == "lookup-ask":
+            question = body.get("question")
+            previous = body.get("previous")
+            if not isinstance(question, str) or len(question) > 300:
+                return {"message": "Please ask a question of 300 characters or fewer."}
+            previous_is_id = isinstance(previous, str) and 0 < len(previous) <= 64
+            previous_is_result = isinstance(previous, dict) and len(previous) <= 100
+            if previous is not None and not (previous_is_id or previous_is_result):
+                return {"message": "The previous Lookup answer is not available. Ask the opening question again."}
+            return lookup.ask(question, previous)
         elif name == "quit":
             self.quit_requested.set()
         elif name == "show":
-            return {"result": self.show_window()}
+            return {"result": self.show_practice() if self.practice_mode else self.show_window()}
         elif name == "choose-folder":
             current = cfg.get("roots").get("sample")
             initial = str(Path(current["path"]).parent) if current else None
@@ -212,6 +494,68 @@ class App:
             return {"error": "unknown action"}
         return {"ok": True}
 
+    def welcome_settings(self):
+        cfg = self.cfg.snapshot()
+        settings = dict(cfg.get("welcome_settings") or {})
+        shortcuts = touch.normalize_shortcuts(cfg.get("touch_shortcuts"))
+        settings["taps"] = {
+            gesture: {
+                "action": action,
+                "tool": {
+                    "listen_toggle": "voice",
+                    "open_today": "daily_brief",
+                    "screen_select": "screen_select",
+                    "meeting_prompt": "meeting_record",
+                }.get(action),
+            }
+            for gesture, action in shortcuts.items()
+        }
+        return settings
+
+    # First-run Welcome. Progress is saved as Craige goes; only welcome-finish marks it complete.
+    WELCOME_STAGES = ("hello", "style", "intro", "face", "voiceid", "microsoft365", "feedback", "finish")
+    WELCOME_PROGRESS_KEYS = ("name", "voice", "personality", "choices")
+
+    def welcome_state(self):
+        cfg = self.cfg.snapshot()
+        progress = cfg.get("welcome_progress") or {}
+        stage = progress.get("stage")
+        return {
+            "complete": bool(cfg.get("welcome_complete", False)),
+            "stage": stage if stage in self.WELCOME_STAGES else "hello",
+            "settings": self.welcome_settings(),
+        }
+
+    def welcome_progress(self, body):
+        """Remember where Welcome is and the choices so far. Never touches taps, camera state or completion."""
+        if "stage" not in body:
+            return self.welcome_state()
+        stage, patch = body.get("stage"), body.get("settings") or {}
+        if stage not in self.WELCOME_STAGES:
+            return {"error": "Unknown Welcome stage"}
+        if not isinstance(patch, dict):
+            return {"error": "Welcome settings must be an object"}
+        current = self.cfg.get("welcome_settings") or {}
+        current.update({key: value for key, value in patch.items() if key in self.WELCOME_PROGRESS_KEYS})
+        self.cfg.set("welcome_settings", current)
+        self.cfg.set("welcome_progress", {"stage": stage, "at": time.time()})
+        return self.welcome_state()
+
+    def welcome_finish(self, body):
+        """The final Finish: save what was chosen, keep the current taps and camera choice, and mark complete."""
+        patch = body.get("settings") or {}
+        if not isinstance(patch, dict):
+            return {"error": "Welcome settings must be an object"}
+        settings = {**self.welcome_settings(), **patch}
+        privacy = dict(settings.get("privacy") or {})
+        privacy.setdefault("cameraChecks", bool(self.cfg.get("camera_checks_enabled", False)))
+        settings["privacy"] = privacy
+        self.cfg.save_welcome(settings, complete=True)
+        self.cfg.set("welcome_progress", {"stage": "finish", "at": time.time(), "done": True})
+        self.worker.event("Welcome finished")
+        self.outlook.warm_connections()
+        return self.welcome_state()
+
     # ------------------------------------------------------------------ http
     def serve(self, port=0):
         app = self
@@ -232,7 +576,9 @@ class App:
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("Content-Security-Policy",
-                                 "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'")
+                                 "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+                                 "img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
+                                 "connect-src 'self' blob:")
                 self.end_headers()
                 self.wfile.write(data)
 
@@ -246,9 +592,20 @@ class App:
                     if not self._authed():
                         return self._send(401, {"error": "unauthorised"})
                     return self._send(200, app.status())
-                name = self.path.split("?")[0].lstrip("/") or "index.html"
-                f = (paths.ui_dir() / name).resolve()
-                if paths.ui_dir().resolve() not in f.parents or not f.is_file():
+                name = unquote(self.path.split("?")[0]).lstrip("/") or "index.html"
+                if name == "Desk" or name.startswith("Desk/"):
+                    desk_name = name[5:] or "index.html"
+                    root = paths.desk_home_dir().resolve()
+                    f = (root / desk_name).resolve()
+                    if root not in f.parents or not f.is_file():
+                        return self._send(404, {"error": "not found"})
+                    ctype = mimetypes.guess_type(str(f))[0] or "application/octet-stream"
+                    return self._send(200, f.read_bytes(), ctype)
+                roots = (paths.ui_dir().resolve(), paths.desk_dir().resolve())
+                f = next(((root / name).resolve() for root in roots
+                          if (root / name).resolve().is_relative_to(root)
+                          and (root / name).resolve().is_file()), None)
+                if not f:
                     return self._send(404, {"error": "not found"})
                 ctype = mimetypes.guess_type(str(f))[0] or "application/octet-stream"
                 return self._send(200, f.read_bytes(), ctype)
@@ -279,4 +636,4 @@ def _job_view(j):
             "deliveries": j["deliveries"], "reported": bool(j["reported"]), "updated": j["updated"],
             "result": {k: r.get(k) for k in ("draft_file", "combined_pdf", "recipient", "sending_mailbox", "owner",
                                              "sources_in_order", "documents_considered", "attachment", "subject",
-                                             "reused_existing_output", "summary", "headline")} if r else None}
+                                             "reused_existing_output", "outlook_draft", "summary", "headline")} if r else None}

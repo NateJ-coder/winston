@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Winston</title>
   <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="assets/winston-theme.css">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -26,6 +27,7 @@
         <h1 id="heroTitle">Winston is getting ready</h1>
         <p id="stateDetail" class="detail"></p>
         <div class="hero-actions">
+          <button class="button secondary" id="openLookup">Open Lookup</button>
           <button class="button primary" id="pauseBtn">Pause</button>
           <button class="button secondary" id="retryBtn" hidden>Retry now</button>
         </div>
@@ -44,6 +46,47 @@
         <h3>Finish setup</h3>
         <p>Choose the documents folder Winston may read. You can create a synthetic sample folder to try it.</p>
         <button class="button primary" data-goto="setup">Open Setup</button>
+      </div>
+
+      <div class="card" id="desktopCard">
+        <div class="card-heading"><h3>Desktop access</h3><span class="tag" id="desktopTag"></span></div>
+        <p id="desktopStatus" class="muted"></p>
+      </div>
+
+      <div class="card" id="tapCard">
+        <div class="card-heading"><h3>Touch controls</h3><button class="text-button" id="tapSettings">Try the four gestures…</button></div>
+        <p id="tapSummary" class="muted"></p>
+      </div>
+
+      <div class="card" id="indexCard">
+        <div class="card-heading"><h3>PC search and local analysis</h3><span class="tag" id="indexTag"></span></div>
+        <p id="indexStatus" class="muted"></p>
+        <p id="analysisStatus" class="muted small"></p>
+      </div>
+
+      <div class="card">
+        <div class="card-heading"><h3>Waiting for your confirmation</h3></div>
+        <div id="approvals" class="jobs"><p class="muted">No exact action is waiting.</p></div>
+      </div>
+
+      <div class="card">
+        <div class="card-heading"><h3>Camera and voice privacy</h3><span class="tag" id="cameraTag"></span></div>
+        <p id="cameraStatus" class="muted"></p>
+        <label class="toggle"><input type="checkbox" id="cameraChecks"> Enable camera checks after Pi confirmation and face enrollment</label>
+        <div class="row">
+          <button class="button secondary" id="deleteFace">Delete face profile</button>
+        </div>
+
+        <p class="muted small">A photo can fool the camera. Winston still requires trusted confirmation for sensitive actions. Voice verification is separate and is pending in this build.</p>
+      </div>
+
+      <div class="card" id="meetingCard">
+        <div class="card-heading"><h3>Meeting recording</h3><span class="tag" id="meetingTag">NOT RECORDING</span></div>
+        <p class="muted" id="meetingStatus"></p>
+        <div class="row" id="meetingActions" hidden>
+          <button class="button primary" id="meetingConfirm">Begin recording</button>
+          <button class="button secondary" id="meetingDecline">Not now</button>
+        </div>
       </div>
 
       <div class="card demo-card" id="demoCard" hidden>
@@ -66,6 +109,30 @@
 
     <!-- SETUP -->
     <section class="view" data-view="setup">
+      <div class="card">
+        <div class="card-heading"><h3>Welcome</h3></div>
+        <p class="muted small">Start Welcome again without removing saved preferences, camera choices or Microsoft connections.</p>
+        <button class="button secondary" id="restartWelcome" type="button">Restart Welcome…</button>
+      </div>
+      <div class="card">
+        <div class="card-heading"><h3>Microphone</h3></div>
+        <div data-microphone></div>
+      </div>
+      <div class="card">
+        <div class="card-heading"><h3>Microsoft 365</h3></div>
+        <div data-m365>
+          <p>Optional. Connect the selected Outlook mailbox, Calendar, OneDrive, SharePoint or Teams resources. Tokens remain protected on this PC.</p>
+          <label>Account or mailbox<select data-m365-account></select></label>
+          <div data-m365-details></div>
+          <ul data-m365-accounts></ul>
+          <div class="row">
+            <button class="button primary" type="button" data-m365-connect disabled>Connect Microsoft 365</button>
+            <button class="button secondary" type="button" data-m365-verify>Verify selected access</button>
+            <button class="button secondary" type="button" data-m365-skip>Skip for now</button>
+          </div>
+          <p class="muted" data-m365-status role="status"></p>
+        </div>
+      </div>
       <div class="card">
         <div class="card-heading"><h3><span class="num">1</span> Documents folder</h3></div>
         <div id="folderInfo" class="kv"></div>
@@ -103,7 +170,15 @@
       <div class="card">
         <div class="card-heading"><h3><span class="num">3</span> Start with Windows</h3></div>
         <label class="switch"><input type="checkbox" id="startAtSignIn"><span></span>Start Winston when I sign in</label>
-        <p class="muted small">Runs as you, in the tray. No administrator rights needed.</p>
+        <p class="muted small">Runs as you in the tray. A lightweight per-user watchdog restarts crashed workers, without administrator rights.</p>
+      </div>
+
+      <div class="card">
+        <div class="card-heading"><h3>PC coverage</h3></div>
+        <label class="switch"><input type="checkbox" id="wholePc"><span></span>Index paths on every fixed drive</label>
+        <p class="muted small">System and application areas are metadata-only. Document areas may be extracted or OCRed privately. Source files are never moved.</p>
+        <label class="switch"><input type="checkbox" id="screenAnalysis"><span></span>Allow explicit, one-capture screen analysis</label>
+        <p class="muted small">Required for “Select part of my screen”. Captures exist only in the signed-in session and are never sent to a non-local provider.</p>
       </div>
 
       <div class="card">
@@ -130,5 +205,8 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <div class="gone" id="gone" hidden><div><h2>Winston has stopped</h2><p>Open Winston again from the Start menu or the app shortcut.</p></div></div>
   <script src="app.js"></script>
+  <script src="/Welcome%20UI/microphone.js"></script>
+  <script src="/Welcome%20UI/m365.js"></script>
+  <script src="/Welcome%20UI/outlook.js"></script>
 </body>
 </html>

@@ -41,11 +41,13 @@ Updated 6 December 2026. "Sample data" means invented files and messages, with n
 | 3 | Document search with coverage reporting | Done on sample data |
 | 4 | Real Pi and enrolled worker: search and version check end to end | Done 5 December (v0.1.0) on sample data. The file itself is not transferred yet. |
 | 5 | Offline core: case memory, case finder, job records, tasks, priorities, briefing, file tools, email drafts | Done on sample data. Not connected to the worker, Pi or desk screen. |
-| 6 | Typed conversation that chooses between the tested tools | **Next.** Needs a model account and key. |
+| 6 | Typed conversation that chooses between the tested tools | **Next.** Online AI agreed 7 December 2026. Needs an account and key. |
 | 7 | First real sources on the principal's PC: one approved folder, then read email and create drafts | Pending. Needs the Outlook type, sign-in and agreed folders. |
 | 8 | Messaging channel and away mode, using the same jobs and priorities | Pending. Needs a messaging account and test handset. |
 | 9 | Voice: microphone, touch and speaker on top of the typed conversation | Pending. Needs working audio hardware. |
 | 10 | Handover: restart behaviour, updates and rollback | Pending |
+
+Every tool and its status is in [TOOLS.md](TOOLS.md). Drafts for the next ones, and the build order, are in [tool-proposals](tool-proposals/VSCODE-PROMPT.md).
 
 Later ideas are in [PROSPECTIVE-PROJECTS.md](PROSPECTIVE-PROJECTS.md). The design behind case memory is in [context-building](context-building/README.md).
 

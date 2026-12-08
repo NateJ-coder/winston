@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f1e9df">
+  <title>Winston — Your working companion</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <a class="brand" href="#" aria-label="Winston home" data-page="overview">
+        <span class="brand-mark">W</span>
+        <span class="brand-name">WINSTON</span>
+      </a>
+
+      <nav class="primary-nav" aria-label="Primary navigation">
+        <p class="nav-label">Workspace</p>
+        <button class="nav-item active" data-page="overview"><span class="icon" data-icon="home"></span><span>Overview</span></button>
+        <button class="nav-item" data-page="tasks"><span class="icon" data-icon="check"></span><span>Tasks</span><b>6</b></button>
+        <button class="nav-item" data-page="messages"><span class="icon" data-icon="message"></span><span>Messages</span><b class="notice-dot">3</b></button>
+        <button class="nav-item" data-page="mail"><span class="icon" data-icon="mail"></span><span>Email</span><b>8</b></button>
+        <button class="nav-item" data-page="calendar"><span class="icon" data-icon="calendar"></span><span>Calendar</span></button>
+
+        <p class="nav-label">Work &amp; knowledge</p>
+        <button class="nav-item" data-page="memory"><span class="icon" data-icon="sparkle"></span><span>Memory</span></button>
+        <button class="nav-item" data-page="jobs"><span class="icon" data-icon="briefcase"></span><span>Jobs</span></button>
+        <button class="nav-item" data-page="research"><span class="icon" data-icon="search"></span><span>Research</span></button>
+        <button class="nav-item" data-page="create"><span class="icon" data-icon="wand"></span><span>Create</span></button>
+      </nav>
+
+      <div class="side-bottom">
+        <div class="storage-card">
+          <div class="storage-top"><span>Winston memory</span><strong>62%</strong></div>
+          <div class="progress"><i></i></div>
+          <p>Your knowledge, connected.</p>
+        </div>
+        <button class="profile">
+          <span class="profile-avatar">C</span>
+          <span><strong>Craige</strong><small>Personal workspace</small></span>
+          <span class="icon" data-icon="more"></span>
+        </button>
+      </div>
+    </aside>
+
+    <div class="content-shell">
+      <header class="topbar">
+        <div class="topbar-start">
+          <button class="icon-button mobile-menu" id="menuButton" aria-label="Open navigation"><span class="icon" data-icon="menu"></span></button>
+          <span class="crumb">Personal workspace</span>
+          <span class="crumb-separator">/</span>
+          <strong id="currentCrumb">Overview</strong>
+        </div>
+        <div class="topbar-actions">
+          <label class="search-box">
+            <span class="icon" data-icon="search"></span>
+            <input id="globalSearch" type="search" placeholder="Search anything..." autocomplete="off">
+            <kbd>⌘ K</kbd>
+          </label>
+          <button class="icon-button" aria-label="Notifications" id="notificationButton">
+            <span class="icon" data-icon="bell"></span><i></i>
+          </button>
+          <button class="top-avatar" aria-label="Open profile">C</button>
+        </div>
+      </header>
+
+      <main id="pageContent">
+        <section class="dashboard page-view active" data-view="overview">
+          <div class="welcome-row">
+            <div>
+              <p class="eyebrow" id="dateHeading"></p>
+              <h1 id="greetingHeading">Good morning, Craige.</h1>
+              <p class="subheading">Here’s what needs your attention today.</p>
+            </div>
+            <div class="welcome-actions">
+              <button class="button secondary" id="briefButton"><span class="icon" data-icon="sun"></span><span id="briefLabel">Daily brief</span></button>
+              <button class="button primary" id="newButton"><span class="icon" data-icon="plus"></span> New task</button>
+            </div>
+          </div>
+
+          <section class="assistant-panel">
+            <div class="assistant-copy">
+              <div class="availability"><i></i> WINSTON IS READY</div>
+              <h2>What shall we take care of?</h2>
+              <p>Your highest-priority orders for today.</p>
+              <div class="priority-orders" aria-label="Highest-priority orders">
+                <button class="priority-order" data-page="tasks">
+                  <span class="order-number">01</span>
+                  <span class="order-copy"><strong>Send the revised brand proposal</strong><small>Client work · Due today</small></span>
+                  <span class="order-status urgent">Action needed</span>
+                  <span class="order-arrow">→</span>
+                </button>
+                <button class="priority-order" data-page="calendar">
+                  <span class="order-number">02</span>
+                  <span class="order-copy"><strong>Prepare for the product design sync</strong><small>Starts at 10:00 · 4 attendees</small></span>
+                  <span class="order-status">In 25 min</span>
+                  <span class="order-arrow">→</span>
+                </button>
+                <button class="priority-order" data-page="mail">
+                  <span class="order-number">03</span>
+                  <span class="order-copy"><strong>Reply to Alex about the proposal</strong><small>Inbox · Waiting since 9:42</small></span>
+                  <span class="order-status">Reply</span>
+                  <span class="order-arrow">→</span>
+                </button>
+                </div>
+            </div>
+            <div class="assistant-visual" aria-hidden="true">
+              <div class="ambient-ring ring-one"></div>
+              <div class="ambient-ring ring-two"></div>
+              <div class="status-bubble"><span class="icon" data-icon="listening"></span><span>Listening</span><i></i><i></i><i></i></div>
+              <img class="avatar-fallback" src="../assets/winston-avatar.png" alt="">
+              <canvas id="winstonCanvas"></canvas>
+              <div class="floor-shadow"></div>
+            </div>
+          </section>
+
+          <div class="overview-grid summary-grid" aria-label="Workspace summaries">
+            <section class="card summary-card today-card">
+              <div class="card-heading">
+                <div><span class="section-icon gold"><span class="icon" data-icon="calendar"></span></span><div><h3>Calendar</h3><p>3 events today</p></div></div>
+                <button class="text-button" data-page="calendar">Open <span>→</span></button>
+              </div>
+              <div class="timeline">
+                <article class="timeline-event active-event">
+                  <time>10:00</time><span class="timeline-node"></span>
+                  <div class="event-content"><span class="tag teal">IN 25 MIN</span><h4>Product design sync</h4><p>Design room · 4 guests</p></div>
+                </article>
+                <article class="timeline-event">
+                  <time>11:30</time><span class="timeline-node"></span>
+                  <div class="event-content"><h4>Focus time</h4><p>Project proposal · 90 minutes</p></div>
+                </article>
+                <article class="timeline-event">
+                  <time>14:00</time><span class="timeline-node"></span>
+                  <div class="event-content"><h4>Lunch with Maya</h4><p>The Greenhouse</p></div>
+                </article>
+              </div>
+            </section>
+
+            <section class="card summary-card tasks-card">
+              <div class="card-heading">
+                <div><span class="section-icon terracotta"><span class="icon" data-icon="check"></span></span><div><h3>Tasks</h3><p>2 due today</p></div></div>
+                <button class="text-button" data-page="tasks">View all <span>→</span></button>
+              </div>
+              <div class="task-list">
+                <label class="task-row"><input type="checkbox"><span class="custom-check"></span><span class="task-copy"><strong>Send revised brand proposal</strong><small>Client work</small></span><em class="due urgent">Today</em></label>
+                <label class="task-row"><input type="checkbox"><span class="custom-check"></span><span class="task-copy"><strong>Review Q4 team goals</strong><small>Leadership</small></span><em class="due">Today</em></label>
+                <label class="task-row"><input type="checkbox"><span class="custom-check"></span><span class="task-copy"><strong>Prepare interview questions</strong><small>Hiring</small></span><em class="due">Tomorrow</em></label>
+              </div>
+            </section>
+
+            <section class="card summary-card inbox-card">
+              <div class="card-heading compact">
+                <div><span class="section-icon olive"><span class="icon" data-icon="mail"></span></span><div><h3>Email</h3><p>4 need a response</p></div></div>
+                <button class="bare-icon" data-page="mail" aria-label="Open inbox"><span>↗</span></button>
+              </div>
+              <div class="mail-list">
+                <button class="mail-row unread"><span class="sender-avatar rust">AL</span><span><strong>Alex Lin <time>9:42</time></strong><small>Re: The proposal looks great</small><em>Can we schedule a quick call...</em></span></button>
+                <button class="mail-row unread"><span class="sender-avatar green">HM</span><span><strong>Helena Moore <time>8:16</time></strong><small>Design research notes</small><em>I’ve attached the findings...</em></span></button>
+                <button class="mail-row"><span class="sender-avatar blue">OP</span><span><strong>Oliver Park <time>Tue</time></strong><small>Friday supper club</small><em>Same place, same time?</em></span></button>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <section class="page-view staged-page" data-view="tasks"></section>
+        <section class="page-view staged-page" data-view="messages"></section>
+        <section class="page-view staged-page" data-view="mail"></section>
+        <section class="page-view staged-page" data-view="calendar"></section>
+        <section class="page-view staged-page" data-view="memory"></section>
+        <section class="page-view staged-page" data-view="jobs"></section>
+        <section class="page-view staged-page" data-view="research"></section>
+        <section class="page-view staged-page" data-view="create"></section>
+      </main>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <input id="filePicker" type="file" hidden multiple>
+  <script src="app.js"></script>
+  <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js"}}</script>
+  <script type="module" src="winston-3d.js"></script>
+</body>
+</html>

@@ -53,7 +53,7 @@ def check(name, ok, detail="", label="REAL"):
 
 def cli(*args):
     p = subprocess.run([sys.executable, str(TOOL), "--state-dir", str(STATE), *args],
-                       capture_output=True, text=True, encoding="utf-8")
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
     return p.returncode, p.stdout, p.stderr
 
 
@@ -237,6 +237,16 @@ def main():
     check("gate never offers a half-written request", g._next_job() is None)
     (STATE / "queue" / ".job-half.1234.part").unlink()
 
+    event_id = "touch-test-0001"
+    (STATE / "events").mkdir(exist_ok=True)
+    (STATE / "events" / f"{event_id}.json").write_text(json.dumps({
+        "id": event_id, "kind": "touch_pressed", "at": time.time(), "device": DEVICE,
+        "state": "pending", "acked_by": [], "payload": {"gpio": 17, "gesture": "one"},
+    }))
+    other_gate = winston_job_gate.Gate(STATE, "win-other-touch")
+    check("touch event is visible only to its enrolled worker",
+          not any(e["id"] == event_id for e in other_gate._next_events()))
+
     # ---------------------------------------------------------------- 3 run the worker; search result
     w = wmod.Worker(cfg)
     first = "tariff" if j_tariff < j1 else "genesis"
@@ -245,6 +255,18 @@ def main():
     # Two jobs are queued before the worker starts and it runs one job at a time, in the gate's job-ID order.
     # Wait for each in that order so each job's budget covers only that job, not the one queued ahead of it.
     finished = {jid: done(jid) for jid in sorted([j1, j_tariff])}
+    touch_requests = w.store.desktop_requests()
+    touch_record = json.loads((STATE / "events" / f"{event_id}.json").read_text())
+    check("Pi touch event is durably queued on the PC and acknowledged",
+          len(touch_requests) == 1 and touch_requests[0]["id"] == f"pi-event:{event_id}"
+          and touch_requests[0]["kind"] == "touch_listen_toggle"
+          and DEVICE in touch_record["acked_by"])
+    touch_record["acked_by"] = []
+    (STATE / "events" / f"{event_id}.json").write_text(json.dumps(touch_record))
+    wait(lambda: DEVICE in json.loads((STATE / "events" / f"{event_id}.json").read_text())["acked_by"],
+         why="redelivered touch event to be acknowledged")
+    check("redelivered touch event does not create a second PC action request",
+          len(w.store.desktop_requests()) == 1)
     st = finished[j1]
     local = w.store.get(j1)
     local_summary = json.loads(local["result"])["summary"] if isinstance(local["result"], str) else local["result"]["summary"]

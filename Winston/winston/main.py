@@ -5,9 +5,12 @@ import json
 import logging
 import logging.handlers
 import os
+import subprocess
 import sys
 import threading
+import time
 import urllib.request
+from pathlib import Path
 
 from . import APP_VERSION, paths, winutil
 
@@ -36,6 +39,18 @@ def _ask_running_instance_to_show(log) -> bool:
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    practice = "--practice" in argv
+    if practice and not os.environ.get("WINSTON_HOME"):
+        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+        os.environ["WINSTON_HOME"] = str(base / "Winston" / "Practice")
+        os.environ.setdefault("WINSTON_DRAFTS", str(Path(os.environ["WINSTON_HOME"]) / "Drafts"))
+    if "--watchdog" in argv:
+        child_args = paths.launcher_command() + ["--background"]
+        while True:
+            child = subprocess.run(child_args, creationflags=0x08000000)
+            if child.returncode == 0:
+                return 0
+            time.sleep(1)
     background = "--background" in argv
     log = _setup_logging()
 
@@ -47,6 +62,10 @@ def main(argv=None):
         return 0
 
     from .config import Config
+    from .audio import CaptureError
+    from .desktop import DesktopHelper
+    from .localvoice import DeskVoiceStopError
+    from .indexer import IndexWorker
     from .server import App
     from .tray import Tray
     from .worker import Worker
@@ -54,24 +73,47 @@ def main(argv=None):
     log.info("Winston %s starting for %s (pid %s)%s", APP_VERSION, os.environ.get("USERNAME"), os.getpid(),
              " in background" if background else "")
     cfg = Config()
+    cfg.set("listening_available", False)
     worker = Worker(cfg)
     app = App(cfg, worker)
+    app.practice_mode = practice
+    worker.m365 = app.outlook
     port = app.serve(int(os.environ.get("WINSTON_PORT", "0")))
     inst = paths.instance_file()
     inst.write_text(json.dumps({"pid": os.getpid(), "port": port, "token": app.token}), encoding="utf-8")
     worker.start()
+    if cfg.get("welcome_complete", False) or any(
+        account.get("sample_check") == "pending" for account in app.outlook.status()["accounts"]
+    ):
+        app.outlook.warm_connections()
 
     tray = Tray(app)
     app.tray = tray
+    desktop = DesktopHelper(app)
+    app.desktop = desktop
+    indexer = IndexWorker(cfg, worker.event)
+    app.indexer = indexer
 
     def on_ready():
         worker.event("Tray icon ready")
+        desktop.start()
+        indexer.start()
         if not background:
-            app.show_window()
+            app.show_practice() if practice else app.show_window()
 
     def wait_for_quit():
         app.quit_requested.wait()
+        app.outlook.stop_warmup()
+        try:
+            app.audio.shutdown()
+        except CaptureError as exc:
+            worker.event(f"Microphone did not stop cleanly: {exc}", "warn")
         worker.event("Quit requested by user")
+        try:
+            desktop.stop()
+        except DeskVoiceStopError as exc:
+            worker.event(f"Local desk voice did not stop cleanly: {exc}", "warn")
+        indexer.stop()
         winutil.close_windows()
         worker.stop()
         app.server.shutdown()

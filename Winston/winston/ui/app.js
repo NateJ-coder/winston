@@ -5,8 +5,6 @@
   const token = sessionStorage.getItem("winston-token") || "";
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const AZORES_STEPS = ["Locate folder", "Inspect documents", "Verify unit, years and versions", "Resolve current owner",
-    "Combine PDFs in year order", "Verify combined PDF", "Prepare email draft", "Verify actual attachment", "Save result"];
   let last = null, failures = 0;
 
   async function api(name, body) {
@@ -29,11 +27,33 @@
   // controls
   $("pauseBtn").onclick = () => last && (last.worker.paused ? act("resume", {}, "Resumed") : act("pause", {}, "Paused — Winston will not take new work"));
   $("retryBtn").onclick = () => act("retry", {}, "Retrying now");
+  $("restartWelcome").onclick = async () => {
+    if (!confirm("Restart Welcome? Your saved preferences and Microsoft connections will be kept.")) return;
+    try {
+      await api("welcome-restart", { confirm: true });
+      location.href = "/Welcome%20UI/welcome.html#t=" + encodeURIComponent(token);
+    } catch (error) { toast(error.message); }
+  };
+  $("openLookup").onclick = () => { location.href = "/Lookup%20UI/lookup.html#t=" + encodeURIComponent(token); };
   $("quitBtn").onclick = () => { if (confirm("Quit Winston?\n\nThe worker stops and no jobs will run on this PC until Winston is opened again.")) api("quit").catch(() => {}); };
+  $("tapSettings").onclick = () => { location.href = "/Welcome%20UI/personalise.html?shortcuts#t=" + encodeURIComponent(token); };
+  $("meetingConfirm").onclick = async () => {
+    try {
+      const result = await api("meeting-confirm-start");
+      toast(result.error || "Meeting recording confirmed.");
+    } catch (error) { toast(error.message); }
+  };
+  $("meetingDecline").onclick = () => act("meeting-decline");
   $("openDrafts").onclick = () => act("open-drafts");
   $("chooseFolder").onclick = () => act("choose-folder", {}, "Folder saved");
   $("createSample").onclick = () => act("create-sample", {}, "Synthetic sample folder created and selected");
   $("startAtSignIn").onchange = (e) => act("start-at-sign-in", { enabled: e.target.checked }, e.target.checked ? "Winston will start when you sign in" : "Start at sign-in turned off");
+  $("wholePc").onchange = (e) => act("index-scope", { scope: e.target.checked ? "whole_pc" : "approved_roots" }, "PC indexing scope updated");
+  $("screenAnalysis").onchange = (e) => act("screen-analysis", { enabled: e.target.checked }, e.target.checked ? "Explicit screen analysis enabled" : "Screen analysis disabled");
+  $("cameraChecks").onchange = (e) => act("camera-settings", { enabled: e.target.checked },
+      e.target.checked ? "Camera enablement requested; Pi enrollment is still required"
+        : "Camera disabled locally; waiting for Pi release confirmation");
+  $("deleteFace").onclick = () => act("camera-delete", {}, "Face profile deletion requested; waiting for Pi confirmation");
   $("finishSetup").onclick = async () => { await act("finish-setup"); go("home"); };
   $("demoSubmit").onclick = async () => { const d = await act("demo-submit"); if (d) toast(d.new ? `Simulated Pi queued ${d.job_id}` : `Already requested as ${d.job_id} — no duplicate`); };
   $("demoLink").onclick = () => act("demo-link", { up: !last.demo.link_up }, last.demo.link_up ? "Simulated connection dropped" : "Simulated connection restored");
@@ -114,10 +134,83 @@
     $("currentCard").hidden = !w.current;
     if (w.current) {
       $("currentId").textContent = w.current.id;
-      const done = new Set(w.current.steps);
-      $("steps").innerHTML = AZORES_STEPS.map((n) => `<li class="${done.has(n) ? "done" : n === w.current.step ? "now" : ""}">${esc(n)}</li>`).join("");
+      const steps = [...(w.current.steps || []), ...(w.current.step ? [w.current.step] : [])];
+      $("steps").innerHTML = steps.map((n, index) => `<li class="${index < steps.length - 1 ? "done" : "now"}">${esc(n)}</li>`).join("") +
+        `<li class="small">Running for ${esc(w.current.elapsed_seconds || 0)}s</li>`;
     }
     $("setupNudge").hidden = !!s.roots.sample;
+    const desktop = s.desktop || {};
+    const camera = s.camera || {};
+    const unresolved = (s.approvals || []).filter(a =>
+      ["pending", "confirming", "unresolved", "unresolved_decline"].includes(a.status));
+    $("approvals").innerHTML = unresolved.length
+      ? unresolved.map(a => `<div class="job"><div class="job-head"><strong>${esc(a.tool)}</strong><span class="tag warn">${a.status === "pending" ? "EXACT ACTION" : "UNRESOLVED"}</span></div><pre>${esc(JSON.stringify(a.action, null, 2))}</pre><p>${a.status === "pending" ? "Waiting for your trusted confirmation." : "The outcome is unknown. Winston is reconciling it with the Pi; it is not approved yet."}</p><p>Request ${esc(a.request_id)} · ${esc(a.scope_sha256.slice(0, 16))}…</p><div class="row"><button class="button primary" data-approve="${esc(a.id)}" ${a.status === "confirming" ? "disabled" : ""}>Confirm this action</button><button class="button secondary" data-decline="${esc(a.id)}">Not now</button></div></div>`).join("")
+      : '<p class="muted">No exact action is waiting.</p>';
+    document.querySelectorAll("[data-approve]").forEach(button =>
+      button.onclick = () => act("approval-confirm", { approval_id: button.dataset.approve }, "Exact action confirmed"));
+    document.querySelectorAll("[data-decline]").forEach(button =>
+      button.onclick = () => act("approval-decline", { approval_id: button.dataset.decline }, "Action declined"));
+    $("cameraChecks").checked = !!camera.requested;
+    $("cameraTag").textContent = String(camera.pi_status || "off").replace("_", " ").toUpperCase();
+    $("cameraTag").className = "tag " + (String(camera.pi_status || "").startsWith("pending") ? "warn" : "ok");
+    $("cameraStatus").textContent = camera.pi_status === "off"
+      ? "Camera checks are off. Please unplug the USB webcam if you do not want it attached."
+      : camera.pi_status === "pending_delete"
+        ? "Deletion is pending. The face profile is not reported deleted until the Pi confirms."
+        : camera.pi_status === "pending_disable"
+          ? "Off locally; camera-triggering work is blocked. Waiting for the Pi to release the device."
+          : camera.pi_status === "pending_enable"
+            ? "Enabled choice is saved, but no camera check may start until the Pi confirms consent and a profile is enrolled."
+            : "Pi camera state is " + camera.pi_status + ".";
+    const helper = desktop.helper || {};
+    // Three states, told apart by word and shape: an error needs attention; a helper still starting is waiting for the PC.
+    const desktopState = helper.last_error || helper.failed ? "bad" : !helper.ready ? "warn" : "ok";
+    $("desktopTag").textContent = { bad: "NEEDS ATTENTION", warn: "WAITING FOR THE PC", ok: "READY" }[desktopState];
+    $("desktopTag").className = "tag " + desktopState;
+    $("desktopStatus").textContent = !desktop.notifications_enabled
+      ? "Desktop event routing is active; notifications are disabled by preference."
+      : helper.last_error
+      ? `Desktop action needs attention: ${helper.last_error}`
+      : !helper.ready
+        ? "Desktop helper is starting. Physical actions will remain queued."
+        : helper.pending
+          ? `${helper.pending} desktop action${helper.pending === 1 ? "" : "s"} queued.`
+          : "Notifications and visible UI are available in this signed-in session.";
+    const tapLabels = {
+      listen_toggle: "Quiet/listening",
+      open_today: "Open Today or a briefing",
+      screen_select: "Select part of the screen",
+      meeting_prompt: "Ask before recording",
+    };
+    const mapping = s.touch?.mapping || {};
+    $("tapSummary").textContent = `One: ${tapLabels[mapping.one]} · Two: ${tapLabels[mapping.two]} · ` +
+      `Three: ${tapLabels[mapping.three]} · Hold: ${tapLabels[mapping.hold]}. ` +
+      `Listening is ${s.touch?.listening_available ? "available for a wake word" : "quiet"}.`;
+    const meeting = s.touch || {};
+    $("meetingTag").textContent = meeting.meeting_recording ? "RECORDING" : "NOT RECORDING";
+    $("meetingTag").className = "tag " + (meeting.meeting_recording ? "bad" : "ok");
+    $("meetingActions").hidden = !meeting.meeting_prompt_pending;
+    $("meetingStatus").textContent = meeting.meeting_prompt_pending
+      ? "Begin recording this meeting? Nothing has been captured."
+      : meeting.meeting_backend === "not_wired"
+        ? "Meeting capture is not wired in this candidate. A hold only asks for confirmation."
+        : "No meeting recording is active.";
+    const idx = s.index || {};
+    const nav = s.navigation_index || {};
+    const caps = s.capabilities || {};
+    $("indexTag").textContent = String(idx.state || "idle").toUpperCase();
+    $("indexTag").className = "tag " + (idx.state === "failed" ? "bad" : idx.state === "running" ? "warn" : "ok");
+    $("indexStatus").textContent = idx.message || `${idx.files_indexed || 0} paths indexed.`;
+    if (nav.available) {
+      $("indexStatus").textContent += ` Company navigation: ${nav.files} metadata items across ${nav.roots} approved root(s); ${nav.cloud_only} online-only.`;
+    } else {
+      $("indexStatus").textContent += ` ${nav.message || "Company navigation index unavailable."}`;
+    }
+    const ocrCap = caps.ocr || {};
+    $("analysisStatus").textContent = `${caps.index_scope === "whole_pc" ? "All fixed drives" : "Approved roots"} · ` +
+      `local OCR ${ocrCap.available ? "ready" : "not installed"} · ` +
+      `${caps.vision_provider_configured ? "local AI vision ready · " : ""}` +
+      `screen capture ${caps.screen_analysis_enabled ? "enabled by request" : "disabled"}.`;
     $("demoCard").hidden = !demo;
     if (demo) {
       $("demoLink").textContent = s.demo.link_up ? "Drop connection" : "Restore connection";
@@ -146,6 +239,8 @@
       : `Connected device: ${pi.user}@${pi.host}:${pi.port} · host key ${pi.host_key_fingerprint}`;
     $("useDemo").hidden = demo;
     $("startAtSignIn").checked = s.start_at_sign_in;
+    $("wholePc").checked = s.capabilities.index_scope === "whole_pc";
+    $("screenAnalysis").checked = !!s.capabilities.screen_analysis_enabled;
     $("draftsInfo").innerHTML = `<span class="k">Saved to</span><span class="v">${esc(s.drafts_dir)}</span><span class="k">From mailbox</span><span class="v">${esc(s.sender.address)}${demo ? " (demo)" : ""}</span>`;
 
     // activity
@@ -162,5 +257,16 @@
     } catch { if (++failures > 3) $("gone").hidden = false; }
   }
   refresh(); setInterval(refresh, 1000);
+  const explicitlySetup = new URLSearchParams(location.search).get("view") === "setup";
+  if (explicitlySetup) go("setup");
+  let welcomeChecked = explicitlySetup;
+  setInterval(() => {
+    if (welcomeChecked || !last) return;
+    welcomeChecked = true;
+    if (!last.welcome?.complete && !sessionStorage.getItem("winston-welcome-offered")) {
+      sessionStorage.setItem("winston-welcome-offered", "1");
+      location.href = "/Welcome%20UI/welcome.html#t=" + encodeURIComponent(token);
+    }
+  }, 250);
   if (!sessionStorage.getItem("winston-first")) { sessionStorage.setItem("winston-first", "1"); setTimeout(() => last && !last.roots.sample && go("setup"), 300); }
 })();

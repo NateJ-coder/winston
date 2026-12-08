@@ -1,0 +1,83 @@
+"""The tool library matches the real code, the worker's approved jobs and docs/TOOLS.md."""
+import importlib
+import inspect
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+os.environ["WINSTON_HOME"] = tempfile.mkdtemp(prefix="winston-library-")
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "Winston"), str(ROOT / "core")]
+
+from winston import worker  # noqa: E402
+from winston.jobs import documents  # noqa: E402
+from winston_core import toollibrary as lib  # noqa: E402
+
+RESULTS = []
+
+
+def check(name, ok, detail=""):
+    RESULTS.append(bool(ok))
+    print(f"{'PASS' if ok else 'FAIL'} {name}" + (f" — {detail}" if detail else ""), flush=True)
+
+
+def refused(call):
+    try:
+        call()
+    except lib.ToolError as e:
+        return str(e)
+    return ""
+
+
+def resolve(code):
+    module, _, path = code.partition(":")
+    target = importlib.import_module(module)
+    for part in path.split("."):
+        target = getattr(target, part)
+    return target
+
+
+def wrong_code(tool):
+    """Why a built tool's entry does not match its code, or nothing."""
+    try:
+        target = resolve(tool.code)
+    except (ImportError, AttributeError) as e:
+        return f"{tool.name}: {e}"
+    if tool.status == "offline" and tool.name != "draft_revise":      # revise takes the changes as keywords
+        extra = set(tool.inputs) - set(inspect.signature(target).parameters)
+        if extra:
+            return f"{tool.name}: no such input {sorted(extra)}"
+    return None
+
+
+names = [t.name for t in lib.TOOLS]
+check("every name is used once", len(names) == len(set(names)))
+check("every label is a known one", all(
+    t.status in lib.STATUSES and t.access in lib.ACCESS and t.approval in lib.APPROVAL and t.runs_on in ("PC", "Pi", "either")
+    and all(i.kind in lib.TYPES for i in t.inputs.values()) for t in lib.TOOLS))
+live = {t.name: resolve(t.code) for t in lib.TOOLS if t.status == "live"}
+check("live tools are exactly the worker's approved jobs", live == worker.JOB_KINDS, ", ".join(sorted(live)))
+problems = [p for t in lib.TOOLS if t.status in ("live", "offline") if (p := wrong_code(t))]
+check("every built tool points at real code with those inputs", not problems, "; ".join(problems))
+missing = [t.name for t in lib.TOOLS if t.status == "proposed" and not (ROOT / t.code).is_file()]
+check("every proposed tool has its draft script", not missing, ", ".join(missing))
+check("ideas claim no code", all(not t.code for t in lib.TOOLS if t.status == "idea"))
+check("anything that changes things or contacts people needs approval",
+      all(t.approval != "none" for t in lib.TOOLS if t.access in ("change", "contact")))
+page = ROOT / "docs" / "TOOLS.md"
+check("docs/TOOLS.md is up to date", page.is_file() and page.read_text(encoding="utf-8") == lib.as_markdown())
+
+offered = lib.offer(["doc_search", "task_add"])
+check("the AI is offered only the enabled tools", [o["name"] for o in offered] == ["doc_search", "task_add"]
+      and offered[0]["parameters"]["required"] == ["description"] and lib.offer([]) == [])
+check("a tool that is not built cannot be enabled", refused(lambda: lib.offer(["lookup"])))
+check("the AI can never be given approval", refused(lambda: lib.offer(["draft_approve"])))
+good = {"description": "council bills", "limit": 5}
+check("correct inputs pass, and the worker reads the same names", lib.check_inputs("doc_search", good) == good
+      and all(f'"{k}"' in inspect.getsource(documents.run_search) for k in lib.get("doc_search").inputs))
+check("missing, unknown, empty and wrongly typed inputs are refused", all(refused(lambda v=v: lib.check_inputs("doc_search", v))
+      for v in ({}, good | {"command": "x"}, {"description": " "}, good | {"limit": "5"}, good | {"limit": True}, ["x"])))
+
+print(f"RESULTS: {sum(RESULTS)}/{len(RESULTS)}")
+sys.exit(0 if all(RESULTS) else 1)
