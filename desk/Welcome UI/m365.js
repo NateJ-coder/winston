@@ -108,7 +108,7 @@
       : data.working ? "Checking your saved Microsoft connection."
       : data.accounts.some(saved => saved.state === "signed_in")
         ? "Microsoft 365 connections are saved on this PC. Each account’s checks appear below."
-        : "Optional. Sign in with Microsoft to connect Craige's selected work services. Outlook and Calendar do not open until he connects.";
+        : "Optional. Sign in with Microsoft to connect the work services you choose. Winston can't see your Outlook or Calendar until you connect.";
     connect.disabled = data.working;
   }
 

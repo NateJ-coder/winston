@@ -237,7 +237,7 @@
         eyebrow: "Voice and personality",
         title: "How should I speak to you?",
         small: true,
-        body: [support("This sets my speaking voice and manner. Learning to recognise your voice is a different thing, and a separate choice later."),
+        body: [support("This is only how I speak. Recognising you is a separate choice."),
           voiceControls, options, sample, microphoneDetails],
         answers: [primary("Use these preferences", usePreferences)],
       });

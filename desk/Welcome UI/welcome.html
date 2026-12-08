@@ -46,9 +46,11 @@
           <label>Account or mailbox<select data-m365-account></select></label>
           <div data-m365-details></div>
           <ul data-m365-accounts></ul>
-          <button class="button main" type="button" data-m365-connect disabled>Connect Microsoft 365</button>
-          <button class="button" type="button" data-m365-verify>Verify selected access</button>
-          <button class="button" type="button" data-m365-skip>Skip for now</button>
+          <div class="m365-actions">
+            <button class="button main" type="button" data-m365-connect disabled>Connect Microsoft 365</button>
+            <button class="button" type="button" data-m365-verify>Verify selected access</button>
+            <button class="button" type="button" data-m365-skip>Skip for now</button>
+          </div>
           <p role="status" data-m365-status>Open the Winston app to connect.</p>
         </div>
       </div>

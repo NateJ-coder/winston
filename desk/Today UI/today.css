@@ -28,9 +28,10 @@ header, main, .ask div { width: 100%; max-width: 1120px; margin: 0 auto; padding
 /* The menu: always in the same place on every page. The filled one is where he is. */
 header { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; padding-top: 16px; }
 nav { display: flex; gap: 6px; }
-nav button { min-height: 50px; padding: 0 20px; border: 1px solid transparent; border-radius: 12px; background: none; font: 400 21px var(--narrow); letter-spacing: .01em; }
-nav button:hover { background: rgb(245 236 220 / .1); }
+nav button, nav a { min-height: 50px; padding: 0 20px; border: 1px solid transparent; border-radius: 12px; background: none; font: 400 21px var(--narrow); letter-spacing: .01em; }
+nav button:hover, nav a:hover { background: rgb(245 236 220 / .1); }
 nav button[aria-current] { color: var(--blue-night); background: var(--ivory); font-weight: 600; }
+nav a:not([hidden]) { display: inline-flex; align-items: center; color: inherit; text-decoration: none; }
 .status { display: flex; align-items: center; gap: 16px; color: rgb(245 236 220 / .82); font: 300 19px var(--narrow); white-space: nowrap; }
 .example { padding: 2px 12px; border: 1px dashed rgb(245 236 220 / .6); border-radius: 8px; color: var(--ivory); }
 
@@ -167,7 +168,7 @@ details .list { margin: 0; }
   :root { --side: 24px; }
   header { flex-wrap: wrap; }
   nav { flex: 1 1 100%; justify-content: space-between; margin: 0 -12px; }
-  nav button { padding: 0 11px; }
+  nav button, nav a { padding: 0 11px; }
   main { grid-template-columns: 1fr; gap: 28px; }
   aside { position: static; grid-row: 1; }
   .winston { width: 180px; height: 220px; margin: 0 auto; }

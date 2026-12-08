@@ -78,10 +78,10 @@ h1, p, dl, dd, figure { margin: 0; }
 /* Voice and personality: three answers, one example line */
 .voice-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
 .voice-picker select { min-width: 180px; padding: 8px; color: #39271f; background: #f5ecdc; border-radius: 6px; }
-.styles { display: grid; gap: calc(10 * var(--u)); margin: calc(22 * var(--u)) 0 0; border: 0; padding: 0; }
+.styles { display: grid; gap: calc(8 * var(--u)); margin: calc(14 * var(--u)) 0 0; border: 0; padding: 0; }
 .styles legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.styles label { display: grid; grid-template-columns: auto auto 1fr; align-items: baseline; gap: 0 calc(18 * var(--u)); min-height: calc(58 * var(--u));
-  padding: calc(8 * var(--u)) calc(22 * var(--u)); border: 1px solid rgb(245 236 220 / .38); border-radius: calc(10 * var(--u)); cursor: pointer; }
+.styles label { display: grid; grid-template-columns: auto auto 1fr; align-items: baseline; gap: 0 calc(18 * var(--u)); min-height: calc(48 * var(--u));
+  padding: calc(4 * var(--u)) calc(22 * var(--u)); border: 1px solid rgb(245 236 220 / .38); border-radius: calc(10 * var(--u)); cursor: pointer; }
 .styles label:has(:checked) { border-color: var(--ivory); background: rgb(245 236 220 / .12); box-shadow: inset 0 0 0 1px var(--ivory); }
 .styles label:has(:focus-visible) { outline: max(2px, 3 * var(--u)) solid var(--ivory); outline-offset: calc(4 * var(--u)); }
 .styles input { align-self: center; width: calc(26 * var(--u)); height: calc(26 * var(--u)); min-width: 18px; min-height: 18px; margin: 0; accent-color: var(--saddle); }
@@ -105,6 +105,10 @@ h1, p, dl, dd, figure { margin: 0; }
 .sheet ul { padding-left: 1.2em; }
 .sheet .button { min-height: 48px; margin: .4em .6em .4em 0; padding: 0 22px; border: 1px solid #39271f; border-radius: 10px; background: transparent; color: var(--ink);
   font: 600 1em var(--sans); white-space: normal; }
+/* The sign-in buttons stay in view while the list of services scrolls behind them. */
+@container (min-height: 640px) {
+  .sheet .m365-actions { position: sticky; bottom: calc(-34 * var(--u)); padding: .3em 0; border-top: 1px solid var(--line); background: var(--paper); }
+}
 .sheet .button.main { color: #fff; background: #39271f; }
 .sheet .button:disabled { opacity: .5; cursor: default; }
 .sheet [data-m365-accounts] button { min-height: 36px; margin-left: .5em; padding: 0 12px; border: 1px solid #a89a8d; border-radius: 8px; font: inherit; font-size: .9em; }
@@ -134,7 +138,9 @@ h1, p, dl, dd, figure { margin: 0; }
   .working::before { animation: none; border-right-color: currentColor; opacity: .6; }
 }
 
-.welcome-microphone { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: #fffdf8; }
+/* Opens over the arch, not above the answers: this page never scrolls, so it must not push the button away. */
+.welcome-microphone { position: absolute; left: calc(874 * var(--u)); top: 0; width: calc(400 * var(--u)); max-height: calc(100cqh - 204 * var(--u)); overflow: auto;
+  color: var(--ink); font: 16px/1.4 var(--sans); padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: #fffdf8; }
 .welcome-microphone-details { margin-top: 12px; }
 .welcome-microphone-details > summary { cursor: pointer; color: var(--ivory); font-weight: 600; }
 .welcome-microphone fieldset { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; }
@@ -142,6 +148,9 @@ h1, p, dl, dd, figure { margin: 0; }
 .welcome-microphone .radio-row input { width: 18px; min-height: 0; margin-top: 3px; }
 .welcome-microphone .radio-row span { display: grid; }
 .welcome-microphone small, .welcome-microphone .muted { color: var(--muted); font-size: 14px; }
+.surface .welcome-microphone .button { min-height: 44px; padding: 0 16px; border: 1px solid #39271f; border-radius: 10px; font: 600 16px var(--sans); white-space: normal; }
+.surface .welcome-microphone .button.primary { color: #fff; background: #39271f; box-shadow: none; }
+.welcome-microphone select { display: block; width: 100%; min-height: 44px; margin-top: 4px; }
 .welcome-microphone .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .welcome-microphone .mic-meter { height: 12px; margin-top: 8px; overflow: hidden; border: 1px solid #b9ab9d; border-radius: 999px; background: #e7ddd1; }
 .welcome-microphone .mic-meter span { display: block; width: 0; height: 100%; background: var(--ok, #55795a); transition: width .09s linear; }
