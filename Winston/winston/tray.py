@@ -38,6 +38,8 @@ class Tray:
         menu = pystray.Menu(
             pystray.MenuItem("Open Winston", lambda: app.show_window(), default=True),
             pystray.MenuItem(lambda _: "Resume" if app.cfg.get("paused") else "Pause", self._toggle_pause),
+            pystray.MenuItem("Mute Winston", self._toggle_mute,
+                             checked=lambda _: bool(app.cfg.get("winston_muted", False))),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Quit Winston…", self._quit),
         )
@@ -48,6 +50,9 @@ class Tray:
             self.app.worker.resume()
         else:
             self.app.worker.pause()
+
+    def _toggle_mute(self):
+        self.app.action("mute", {"muted": not self.app.cfg.get("winston_muted", False)})
 
     def _quit(self):
         if winutil.message_box("Quit Winston?\n\nThe worker will stop and no jobs will run on this PC "

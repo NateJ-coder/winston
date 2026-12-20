@@ -22,14 +22,12 @@ sys.path[:0] = [str(ROOT.parent / "pi"), str(ROOT)]
 
 import winston_job_gate as gate  # noqa: E402
 import winston_jobs as operator  # noqa: E402
-from winston import screenoverlay  # noqa: E402
+from winston import hud, screenoverlay  # noqa: E402
 from winston.screencoord import ScreenBounds  # noqa: E402
 from winston.screenoverlay import MAX_LINES, OverlayController  # noqa: E402
-from winston.screenui import (  # noqa: E402
-    ACTIVITY_HINTS, ACTIVITY_LABELS, DoublePress, FADE_AFTER, activity_layout, dodge_corner, drag_area,
-)
+from winston.screenui import DoublePress, FADE_AFTER, corner_position, dodge_corner, drag_area  # noqa: E402
 from winston.store import TERMINAL  # noqa: E402
-from winston.worker import JobCancelled, Worker  # noqa: E402
+from winston.worker import JobCancelled, Worker, task_call  # noqa: E402
 
 RESULTS = []
 
@@ -140,39 +138,143 @@ def controller_checks():
         check("out of sight does nothing when no activity card is showing", len(seen) == before)
 
 
+def task_runner_checks():
+    with patch("winston.screenui.start_overlay", return_value=Thread()):
+        card = OverlayController()
+        card.activity_enabled = True
+        card.activity("working", "Searching your documents…", fresh=True, task={
+            "title": "Searching your documents", "call": 'doc_search(folder="work-documents")',
+            "job": "62b2e4", "expected": 3})
+        s = card.state
+        check("a task opens the task runner with its call, job and the steps its last run took",
+              s.look == "task" and s.title == "Searching your documents" and s.call.startswith("doc_search(")
+              and s.job == "62b2e4" and s.expected == 3 and s.steps == 0 and s.log == () and s.started)
+        card.activity("working", "Finding the folder")
+        card.activity("working", "Finding the folder")
+        card.activity("working", "Reading the file index")
+        s = card.state
+        check("each new step counts once and the step before it is marked done",
+              s.steps == 2 and [m for _, m, _ in s.log] == ["OK", ">>"]
+              and s.log[-1][2] == "Reading the file index", str(s.log))
+        card.notice("Mail", "Antonio replied")
+        s = card.state
+        check("a notice during a task joins its log and leaves the current step on show",
+              s.phase == "working" and s.log[-1][1:] == ("**", "Mail: Antonio replied")
+              and s.dialogue.endswith("Reading the file index") and s.steps == 2)
+        card.activity("working", "Stopping as soon as this step ends…", note="..")
+        check("a note is logged without counting as a step", card.state.steps == 2 and card.state.log[-1][1] == "..")
+        card.activity("done", "Found 3 lease agreements.")
+        s = card.state
+        marks = [m for _, m, _ in s.log]
+        check("the end settles the running step and logs the result, and the clock stops",
+              s.phase == "done" and ">>" not in marks and marks[-1] == "==" and s.ended >= s.started, str(s.log))
+        card.activity("working", "Editing a copy of a file…", fresh=True, task={"title": "Editing a copy"})
+        card.activity("working", "Opening the original")
+        card.activity("stopped", "Stopped at your request.")
+        check("a stopped task marks the step it was on",
+              [m for _, m, _ in card.state.log] == ["XX", "XX"], str(card.state.log))
+
+        card.activity("talking", "Good morning, Craige.")
+        card.activity("talking", "You have two meetings.")
+        card.activity("done", "")
+        s = card.state
+        check("speech gets the notice look, keeps it when it ends, and leaves the step log alone",
+              s.look == "notice" and s.phase == "done" and s.log == () and s.ended
+              and s.dialogue == "Good morning, Craige.\n\nYou have two meetings.")
+        card.notice("Microphone", "Listening.")
+        card.notice("Mail", "Antonio replied about the Azores financials.")
+        s = card.state
+        check("notices open the notice card and stack while it is up",
+              s.phase == "notice" and s.look == "notice" and s.title == "Microphone"
+              and s.dialogue == "Listening.\n\nAntonio replied about the Azores financials.")
+        card.observation("Reading the selected area", phase="analyzing")
+        check("a notice never covers screen analysis, so the caller falls back to a Windows toast",
+              card.notice("Mail", "x") is None and card.state.phase == "analyzing")
+        quiet = OverlayController()
+        check("with the card off, notices fall back too", quiet.notice("Mail", "x") is None)
+
+
+def drawing_checks():
+    now = time.time()
+    running = hud.View("working", ("Searching your documents…", "Reading the file index"),
+                       "Searching your documents", 'doc_search(folder="work-documents")', "62b2e4",
+                       ((0.0, "OK", "Finding the folder"), (1.2, ">>", "Reading the file index")), 2, 4, now - 3, 0.0)
+    finished = hud.View("done", running.lines + ("Found 3.",), running.title, running.call, running.job,
+                        ((0.0, "OK", "Finding the folder"), (1.2, "OK", "Reading the file index"), (2.0, "==", "Found 3.")),
+                        2, 4, now - 3, now - 1)
+    note = hud.View("notice", ("Antonio replied about the Azores financials.",), "Mail", started=now)
+    for scale in (1.0, 1.25, 1.5):
+        painter = hud.Hud(scale)
+        frame = painter.frame(running, now)
+        check(f"the task runner is drawn at the monitor's scale ({scale})",
+              frame.size == (round(hud.TASK_SIZE[0] * scale), round(hud.TASK_SIZE[1] * scale)) and frame.mode == "RGBA")
+        notice = painter.frame(note, now)
+        check(f"the notice card is drawn at the monitor's scale ({scale})",
+              notice.width == round(hud.NOTICE_WIDTH * scale)
+              and round(hud.NOTICE_HEIGHTS[0] * scale) <= notice.height <= round(hud.NOTICE_HEIGHTS[1] * scale))
+
+    painter = hud.Hud(1.0)
+    first, later = painter.frame(running, now), painter.frame(running, now + 1.5)
+    ring_box = (14, 40, 130, 160)
+    check("while Winston works the rings turn", first.crop(ring_box).tobytes() != later.crop(ring_box).tobytes())
+    title_box = (140, 56, 360, 76)
+    check("the words stay still while the rings turn", first.crop(title_box).tobytes() == later.crop(title_box).tobytes())
+    done_a, done_b = painter.frame(finished, now), painter.frame(finished, now + 1.5)
+    check("a finished task holds still", done_a.tobytes() == done_b.tobytes())
+
+    def glass(image, box):   # how see-through the empty glass is: mean alpha in a patch with no drawing
+        patch = image.getchannel("A").crop(box)
+        return sum(patch.getdata()) / (patch.width * patch.height)
+    task_glass = glass(first, (300, 214, 360, 226))
+    notice_glass = glass(painter.frame(note, now), (200, 70, 300, 78))
+    check("the task runner is a faint projection and the notice card is solid enough to read",
+          task_glass < 0.45 * 255 and notice_glass > 0.55 * 255, f"{task_glass:.0f} {notice_glass:.0f}")
+
+    check("progress follows finished steps against the last run, never claims done early",
+          hud.progress(running) == 0.25 and hud.progress(finished) == 1.0
+          and hud.progress(hud.View("working", steps=9, expected=4, started=now)) == 0.96
+          and hud.progress(hud.View("working", steps=2, started=now)) is None)
+    check("the clock reads like a mission timer", hud.clock(63.42) == "T+01:03.4" and hud.clock(0) == "T+00:00.0")
+    fnt = hud.font("body", 14)
+    lines = hud.wrap("one two three four five six seven eight nine ten eleven twelve", fnt, 80, 2)
+    check("long text wraps and is cut with an ellipsis", len(lines) == 2 and lines[-1].endswith("…")
+          and all(fnt.getlength(line) <= 80 for line in lines))
+    check("talking and notices use the notice look, everything else the task runner",
+          hud.View("talking").look == "notice" and hud.View("notice").look == "notice"
+          and hud.View("done").look == "task" and hud.View("done", look="notice").look == "notice")
+
+
 def layout_checks():
+    size = (380, 248)
     for percent in (100, 125, 150):
         scale = percent / 100
         screen = ScreenBounds(0, 0, 1920, 1040, scale, scale)
-        x, y, width, height = activity_layout(screen)
-        check(f"the card opens top-left, small, at {percent} percent",
-              (x, y) == (round(20 * scale),) * 2 and width == round(300 * scale)
-              and height == round(230 * scale), f"{(x, y, width, height)}")
+        check(f"the card opens top-left at {percent} percent",
+              corner_position(screen, size) == (round(20 * scale),) * 2)
     screen = ScreenBounds(0, 0, 1920, 1040)
-    check("it shrinks to short subtitles and stops growing at its limit",
-          activity_layout(screen, 90)[3] == 90 and activity_layout(screen, 900)[3] == 230)
     check("the bottom-left place sits on the bottom inset",
-          activity_layout(screen, 100, "bottom_left")[:2] == (20, 1040 - 20 - 100))
-    for b in (ScreenBounds(0, 0, 1024, 560, 1.5, 1.5), ScreenBounds(0, 0, 480, 320)):
-        x, y, width, height = activity_layout(b)
-        check(f"it fits a small {b.width}x{b.height} display",
-              x >= b.left and y >= b.top and x + width <= b.right and y + height <= b.bottom)
+          corner_position(screen, size, "bottom_left") == (20, 1040 - 20 - 248))
+    check("the right-hand places sit on the right inset",
+          corner_position(screen, size, "top_right") == (1920 - 20 - 380, 20))
+    tiny = ScreenBounds(0, 0, 300, 200)
+    check("on a display smaller than the card it stays on screen from the top-left",
+          corner_position(tiny, size, "bottom_right") == (0, 0))
     second = ScreenBounds(-1920 + 60, 48, 0, 1080, 1.25, 1.25)
     check("it keeps its inset from a left or top taskbar on a second monitor",
-          activity_layout(second)[:2] == (-1860 + 25, 48 + 25))
+          corner_position(second, size) == (-1860 + 25, 48 + 25))
 
     near_top_left = drag_area(None, (60, 60))
     check("the pointer near the card sends it down the left side first",
-          dodge_corner(screen, "top_left", near_top_left, 120) == "bottom_left")
+          dodge_corner(screen, "top_left", near_top_left, size) == "bottom_left")
     near_bottom_left = drag_area(None, (60, 1000))
     check("from the bottom-left it goes back up, still on the left",
-          dodge_corner(screen, "bottom_left", near_bottom_left, 120) == "top_left")
+          dodge_corner(screen, "bottom_left", near_bottom_left, size) == "top_left")
     down_the_left = drag_area((10, 10), (300, 1030))  # a drag down the whole left side
     check("a drag down the left side sends it to the right",
-          dodge_corner(screen, "top_left", down_the_left, 120) == "top_right")
+          dodge_corner(screen, "top_left", down_the_left, size) == "top_right")
     everywhere = (-100, -100, 3000, 3000)
     check("with nowhere free it stays put rather than jump about",
-          dodge_corner(screen, "top_left", everywhere, 120) == "top_left")
+          dodge_corner(screen, "top_left", everywhere, size) == "top_left")
 
     escape = DoublePress(0.8)
     check("one Esc does nothing: other programs use it all day", escape.press(10.0) is False)
@@ -182,8 +284,9 @@ def layout_checks():
     check("two slow presses are not a double press", slow.press(1.0) is False and slow.press(2.0) is False)
 
     check("every phase has a label, the hint names both ways to stop, and finished cards fade",
-          set(ACTIVITY_LABELS) == screenoverlay.ACTIVITY_PHASES
-          and "Esc twice" in ACTIVITY_HINTS["working"] and "tap my head" in ACTIVITY_HINTS["working"]
+          set(hud.LABELS) == screenoverlay.ACTIVITY_PHASES == set(hud.PHASES)
+          and "ESC TWICE" in hud.HINTS["working"] and "TAP MY HEAD" in hud.HINTS["working"]
+          and "MUTED" in hud.HINTS["notice"]
           and FADE_AFTER["done"] == 8.0 and "working" not in FADE_AFTER and "talking" not in FADE_AFTER)
 
 
@@ -302,13 +405,20 @@ def worker_checks():
 
     shown = []
     with patch("winston.worker.screenoverlay.activity", side_effect=lambda *a, **k: shown.append((a, k))):
-        w.store.receive("job-shown", "test_steps", {}, "live")
+        w.store.receive("job-20261220-62b2e4042a", "test_steps",
+                        {"folder": "work-documents", "_permission": {"approved": True}}, "live")
         with patch.dict("winston.worker.JOB_KINDS", {"test_steps": three_steps}):
-            w._execute(Pi(), w.store.get("job-shown"))
+            w._execute(Pi(), w.store.get("job-20261220-62b2e4042a"))
         phases = [a[0] for a, _ in shown]
+        opening = shown[0][1].get("task") or {}
         check("the card opens fresh with the task, follows each step and ends with the result",
-              shown[0] == (("working", "Working on a task…"), {"fresh": True})
+              shown[0][0] == ("working", "Working on a task…") and shown[0][1].get("fresh") is True
               and phases[1:4] == ["working"] * 3 and shown[-1][0] == ("done", "Note written"), str(shown))
+        check("the task runner is told the call (without approval plumbing), the short job id and the "
+              "steps the last run took",
+              opening.get("call") == 'test_steps(folder="work-documents")' and opening.get("job") == "62b2e4"
+              and opening.get("expected") == 3, str(opening))
+        check("the step count is remembered for next time", w.cfg.get("typical_steps", {}).get("test_steps") == 3)
         shown.clear()
 
         def asks(job_id, params, ctx):
@@ -338,7 +448,61 @@ def worker_checks():
               [a for a, _ in shown] == [("talking", "Good morning."), ("talking", "You have two meetings."), ("done", "")]
               and shown[0][1] == {"fresh": True}
               and [m["id"] for m in acks.sent if m["op"] == "event_ack"] == ["said-1", "said-2", "said-3"])
+
+    noticed = []
+    w.cfg.set("winston_muted", True)
+    with patch("winston.worker.screenoverlay.notice", side_effect=lambda *a: noticed.append(a)), \
+            patch("winston.worker.screenoverlay.activity", side_effect=lambda *a, **k: shown.append((a, k))):
+        shown.clear()
+        acks = Pi()
+        w._on_event(acks, {"id": "said-4", "kind": "winston_said", "payload": {"text": "Antonio replied.", "first": True}})
+        w._on_event(acks, {"id": "said-5", "kind": "winston_said", "payload": {"done": True}})
+        check("while muted, what Winston would say shows as a notice instead of a spoken subtitle",
+              noticed == [("", "Antonio replied.")] and shown == []
+              and [m["id"] for m in acks.sent if m["op"] == "event_ack"] == ["said-4", "said-5"])
+    w.cfg.set("winston_muted", False)
     check("JobCancelled is a job error with its own status", JobCancelled("x").status == "cancelled")
+
+    call = task_call("send_mail", {"to": "antonio@sectionalts.co", "body": "x" * 90, "attachments": ["a", "b"],
+                                   "_permission": {}, "reply_id": "r1", "meta": {"a": 1}, "draft": True})
+    check("the call line leaves out plumbing and shortens long values",
+          call.startswith('send_mail(to="antonio@sectionalts.co", body="') and "…" in call
+          and "attachments=[2 items]" in call and "_permission" not in call and "reply_id" not in call
+          and call.endswith(", …)"), call)
+
+
+def mute_checks():
+    from types import SimpleNamespace
+
+    from winston.desktop import DesktopHelper
+    from winston.server import App
+
+    cfg = Cfg()
+    events = []
+    worker = SimpleNamespace(event=lambda text, level="info": events.append(text), store=None)
+    toasts = []
+    tray = SimpleNamespace(icon=SimpleNamespace(visible=True), notify=lambda message, title="Winston": toasts.append((title, message)))
+    app = SimpleNamespace(cfg=cfg, worker=worker, tray=tray)
+    helper = DesktopHelper(app)
+    noticed = []
+    with patch("winston.screenoverlay.notice", side_effect=lambda title, text: noticed.append((title, text)) or "shown"):
+        helper._execute({"kind": "desktop_notification", "payload": {"title": "Mail", "message": "Antonio replied."}})
+        check("unmuted, notifications stay Windows toasts", toasts == [("Mail", "Antonio replied.")] and noticed == [])
+        App.action(SimpleNamespace(worker=worker, cfg=cfg), "mute", {"muted": True})
+        check("Mute Winston is saved and logged", cfg.get("winston_muted") is True and "muted" in events[-1])
+        helper._execute({"kind": "desktop_notification", "payload": {"title": "Mail", "message": "Antonio replied."}})
+        cfg.set("listening_available", True)
+        helper._execute({"kind": "listening_notification", "payload": {"active": True}})
+        check("muted, his notifications show on the card instead",
+              noticed == [("Mail", "Antonio replied."), ("Microphone", "Listening.")] and len(toasts) == 1, str(noticed))
+    with patch("winston.screenoverlay.notice", return_value=None):
+        helper._execute({"kind": "desktop_notification", "payload": {"title": "Mail", "message": "Second."}})
+        check("if the card cannot show it (screen analysis has the overlay), the toast still goes out",
+              toasts[-1] == ("Mail", "Second."))
+    App.action(SimpleNamespace(worker=worker, cfg=cfg), "mute", {"muted": False})
+    check("unmuting is saved too", cfg.get("winston_muted") is False)
+    from winston.config import DEFAULTS
+    check("a new install starts unmuted", DEFAULTS["winston_muted"] is False and DEFAULTS["typical_steps"] == {})
 
 
 def gate_checks():
@@ -407,8 +571,11 @@ def whatsapp_checks():
 
 def main():
     controller_checks()
+    task_runner_checks()
+    drawing_checks()
     layout_checks()
     worker_checks()
+    mute_checks()
     gate_checks()
     whatsapp_checks()
     passed = sum(RESULTS)

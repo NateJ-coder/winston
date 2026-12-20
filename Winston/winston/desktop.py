@@ -75,6 +75,14 @@ class DesktopHelper:
         except (OSError, sqlite3.Error) as exc:
             self.worker.event(f"Could not queue microphone status notification: {exc}", "warn")
 
+    def _on_card(self, title: str, message: str) -> bool:
+        """While Winston is muted his notifications show on the activity card. False: use a Windows toast."""
+        cfg = getattr(self.app, "cfg", None)
+        if cfg is None or not cfg.get("winston_muted", False):
+            return False
+        from . import screenoverlay
+        return screenoverlay.notice(title, message) is not None
+
     def _run(self):
         while not self._stop.is_set():
             request = self.worker.store.next_desktop_request()
@@ -144,6 +152,9 @@ class DesktopHelper:
             active = False if unavailable else payload["active"]
             if bool(self.app.cfg.get("listening_available", False)) != active:
                 return
+            if self._on_card("Microphone", "Microphone unavailable. Check your input and meeting settings."
+                             if unavailable else "Listening." if active else "Not listening."):
+                return
             tray = self.app.tray
             icon = getattr(tray, "icon", None)
             if tray is None or icon is None or not icon.visible:
@@ -158,6 +169,10 @@ class DesktopHelper:
             cfg = getattr(self.app, "cfg", None)
             if cfg is not None and not cfg.get("desktop_notifications", True):
                 self.worker.event("Desktop notification suppressed by user preference")
+                return
+            title = str(payload.get("title", "Winston"))
+            if self._on_card("" if title == "Winston" else title,
+                             str(payload.get("message", "Winston received a touch event."))):
                 return
             tray = self.app.tray
             icon = getattr(tray, "icon", None)

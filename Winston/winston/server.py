@@ -114,6 +114,7 @@ class App:
             "microsoft365": self.outlook.status(),
             "desktop": {
                 "notifications_enabled": bool(cfg.get("desktop_notifications", True)),
+                "muted": bool(cfg.get("winston_muted", False)),
                 "available": bool(self.tray and self.tray.icon.visible),
                 "helper": getattr(self, "desktop", None).status() if getattr(self, "desktop", None) else
                     {"ready": False, "pending": 0, "failed": 0, "last_error": "desktop helper not started"},
@@ -277,6 +278,10 @@ class App:
             enabled = bool(body.get("enabled"))
             cfg.set("screen_analysis_enabled", enabled)
             w.event("Screen analysis " + ("enabled" if enabled else "disabled"))
+        elif name == "mute":
+            muted = bool(body.get("muted"))
+            cfg.set("winston_muted", muted)
+            w.event("Winston muted: what he would say shows on screen instead" if muted else "Winston unmuted")
         elif name == "welcome-settings":
             if "settings" in body:
                 settings = body.get("settings")

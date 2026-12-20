@@ -1,20 +1,23 @@
 """Typed state and single-writer controller for Winston's on-screen card.
 
-Two families share the one card. Screen analysis (selecting, watching, analysing, answering) owns it
-while it runs. Otherwise the small activity card shows what Winston is doing or saying, as subtitles,
-and how to stop him.
+Two families share the overlay. Screen analysis (selecting, watching, analysing, answering) owns it
+while it runs. Otherwise the activity card shows what Winston is doing or saying, and how to stop him:
+the task runner for jobs, and the notice card for what he says (his notifications too, while muted).
 """
 from __future__ import annotations
 
 import queue
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 
 SCREEN_PHASES = {"selecting", "watching", "analyzing", "speaking", "ready"}
-ACTIVITY_PHASES = {"working", "waiting", "talking", "done", "stopped", "problem"}
+ACTIVITY_PHASES = {"working", "waiting", "talking", "notice", "done", "stopped", "problem"}
 STOPPABLE = {"working", "talking"}
 MAX_LINES = 8   # subtitles kept on the activity card; the full record is in Winston's window
+LOG_LINES = 12  # step log entries kept for the task runner
+ENDINGS = {"done": ("OK", "=="), "stopped": ("XX", "XX"), "problem": ("!!", "!!"), "waiting": ("OK", "??")}
 
 
 @dataclass(frozen=True)
@@ -27,6 +30,24 @@ class OverlayState:
     selection_bounds: tuple | None = None  # physical pixels; the card keeps off this area
     hidden: bool = False  # the activity card steps aside while Winston takes a screenshot
     painted: threading.Event | None = field(default=None, compare=False)
+    # The activity card: which look, and for the task runner what it is running and how far it has got.
+    look: str = ""        # "task" or "notice"
+    title: str = ""
+    call: str = ""
+    job: str = ""
+    log: tuple = ()       # (seconds since start, mark, text)
+    steps: int = 0
+    expected: int = 0
+    started: float = 0.0
+    ended: float = 0.0
+
+
+def _settle(log: list, mark: str):
+    """Give the step that was running (marked >>) its outcome."""
+    for index in range(len(log) - 1, -1, -1):
+        if log[index][1] == ">>":
+            log[index] = (log[index][0], mark, log[index][2])
+            return
 
 
 class OverlayController:
@@ -44,11 +65,18 @@ class OverlayController:
 
     def _publish(self, only_over=None, **changes):
         """Publish a change. With `only_over`, only when the current phase is one of those."""
-        changes.setdefault("painted", None)  # a confirmation belongs to one update only
-        changes.setdefault("hidden", False)
+        return self._apply(
+            lambda current: None if only_over is not None and current.phase not in only_over else changes)
+
+    def _apply(self, build):
+        """Publish what `build(current state)` returns, read and written under one lock. None skips it."""
         with self._lock:
-            if only_over is not None and self._state.phase not in only_over:
+            changes = build(self._state)
+            if changes is None:
                 return None
+            changes = dict(changes)
+            changes.setdefault("painted", None)  # a confirmation belongs to one update only
+            changes.setdefault("hidden", False)
             self._state = replace(self._state, **changes)
             snapshot = self._state
         if self._thread is None or not self._thread.is_alive():
@@ -132,25 +160,74 @@ class OverlayController:
 
     activity_enabled = False   # only the running app turns it on, so tests and tools never draw it
 
-    def activity(self, phase: str, text: str = "", *, fresh: bool = False):
-        """Show a step, a result or a spoken line. Never covers screen analysis, which owns the card."""
+    def activity(self, phase: str, text: str = "", *, fresh: bool = False, task: dict | None = None,
+                 note: str | None = None):
+        """Show a step, a result or a spoken line. Never covers screen analysis, which owns the card.
+
+        `fresh` starts a new card; `task` then describes it (title, call, job, expected steps). A
+        working line is a step unless `note` gives it another mark for the step log.
+        """
         if not self.activity_enabled or phase not in ACTIVITY_PHASES:
             return None
         text = " ".join(str(text or "").split())
-        current = self.state
-        fresh = fresh or (phase == "talking" and current.phase != "talking")  # speech starts its own card
-        lines = [] if fresh or current.phase not in ACTIVITY_PHASES else current.dialogue.split("\n\n")
-        lines = [line for line in lines if line]
-        if text and (not lines or lines[-1] != text):
-            lines.append(text)
-        # A new task may replace a finished screen answer (its record is in Winston's window), but
-        # never a capture or analysis that is still going.
-        over = ACTIVITY_PHASES | {"idle"} | ({"ready"} if fresh else set())
-        return self._publish(
-            only_over=over, phase=phase, dialogue="\n\n".join(lines[-MAX_LINES:]),
-            whole_path=None, selection_path=None, watch_seconds=0.0, selection_bounds=None,
-            hidden=current.hidden and current.phase in ACTIVITY_PHASES,  # a capture may be under way
-        )
+
+        def build(current):
+            now = time.time()
+            starts = fresh or (phase in ("talking", "notice") and current.phase != phase)  # speech gets its own card
+            # Something new may replace a finished screen answer (its record is in Winston's window), but
+            # a stray step may not, and nothing covers a capture or analysis that is still going.
+            if current.phase not in ACTIVITY_PHASES | {"idle"} | ({"ready"} if starts else set()):
+                return None
+            new = starts or current.phase not in ACTIVITY_PHASES
+            if new:
+                info = task or {}
+                look = "notice" if phase in ("talking", "notice") else "task"
+                meta = {"look": look, "title": str(info.get("title") or (text if look == "task" else "")),
+                        "call": str(info.get("call") or ""), "job": str(info.get("job") or ""), "log": [],
+                        "steps": 0, "expected": int(info.get("expected") or 0), "started": now, "ended": 0.0}
+                lines = []
+            else:
+                meta = {"look": current.look or "task", "title": current.title, "call": current.call,
+                        "job": current.job, "log": list(current.log), "steps": current.steps,
+                        "expected": current.expected, "started": current.started, "ended": current.ended}
+                lines = [line for line in current.dialogue.split("\n\n") if line]
+            if text and note != "**" and (not lines or lines[-1] != text):
+                lines.append(text)
+            log, seconds = meta["log"], round(now - meta["started"], 1)
+            if phase in ("working", "talking", "notice"):
+                meta["ended"] = 0.0
+            if meta["look"] == "task" and phase == "working" and text and not new:
+                if note:
+                    log.append((seconds, note, text))
+                elif not (log and log[-1][1:] == (">>", text)):
+                    _settle(log, "OK")
+                    log.append((seconds, ">>", text))
+                    meta["steps"] += 1
+            elif phase in ENDINGS:
+                if meta["look"] == "task":
+                    settle, mark = ENDINGS[phase]
+                    _settle(log, settle)
+                    if text:
+                        log.append((seconds, mark, text))
+                meta["ended"] = meta["ended"] or now
+            meta["log"] = tuple(log[-LOG_LINES:])
+            return dict(phase=phase, dialogue="\n\n".join(lines[-MAX_LINES:]), whole_path=None,
+                        selection_path=None, watch_seconds=0.0, selection_bounds=None,
+                        hidden=current.hidden and current.phase in ACTIVITY_PHASES,  # a capture may be under way
+                        **meta)
+
+        return self._apply(build)
+
+    def notice(self, title: str, text: str):
+        """One of Winston's notifications, shown because he is muted. None when it could not be shown.
+
+        While a task runs, the notice joins the task runner's log instead of replacing it.
+        """
+        if not self.activity_enabled:
+            return None
+        if self.state.phase == "working":
+            return self.activity("working", f"{title}: {text}" if title else text, note="**")
+        return self.activity("notice", text, task={"title": title})
 
     @contextmanager
     def out_of_sight(self, timeout: float = 2.0):
@@ -189,8 +266,14 @@ def enable_activity(enabled: bool = True):
     _controller.activity_enabled = enabled
 
 
-def activity(phase: str, text: str = "", *, fresh: bool = False):
-    return _controller.activity(phase, text, fresh=fresh)
+def activity(phase: str, text: str = "", *, fresh: bool = False, task: dict | None = None,
+             note: str | None = None):
+    return _controller.activity(phase, text, fresh=fresh, task=task, note=note)
+
+
+def notice(title: str, text: str):
+    """Show one of Winston's notifications on the card (he is muted). None when it could not be shown."""
+    return _controller.notice(title, text)
 
 
 def subtitle(text: str):

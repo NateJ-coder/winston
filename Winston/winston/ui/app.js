@@ -50,6 +50,7 @@
   $("startAtSignIn").onchange = (e) => act("start-at-sign-in", { enabled: e.target.checked }, e.target.checked ? "Winston will start when you sign in" : "Start at sign-in turned off");
   $("wholePc").onchange = (e) => act("index-scope", { scope: e.target.checked ? "whole_pc" : "approved_roots" }, "PC indexing scope updated");
   $("screenAnalysis").onchange = (e) => act("screen-analysis", { enabled: e.target.checked }, e.target.checked ? "Explicit screen analysis enabled" : "Screen analysis disabled");
+  $("muteWinston").onchange = (e) => act("mute", { muted: e.target.checked }, e.target.checked ? "Winston is muted. What he says shows on screen." : "Winston can speak again");
   $("cameraChecks").onchange = (e) => act("camera-settings", { enabled: e.target.checked },
       e.target.checked ? "Camera enablement requested; Pi enrollment is still required"
         : "Camera disabled locally; waiting for Pi release confirmation");
@@ -294,6 +295,7 @@
     $("startAtSignIn").checked = s.start_at_sign_in;
     $("wholePc").checked = s.capabilities.index_scope === "whole_pc";
     $("screenAnalysis").checked = !!s.capabilities.screen_analysis_enabled;
+    $("muteWinston").checked = !!s.desktop?.muted;
     $("draftsInfo").innerHTML = `<span class="k">Saved to</span><span class="v">${esc(s.drafts_dir)}</span><span class="k">From mailbox</span><span class="v">${esc(s.sender.address)}${demo ? " (demo)" : ""}</span>`;
 
     // activity

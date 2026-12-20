@@ -238,8 +238,29 @@ class Worker:
             current["cancel"] = how
         self.event(f"Stopping job {current['id']}: "
                    + ("you pressed Esc twice" if how == "esc" else "you tapped Winston's head"))
-        screenoverlay.activity("working", "Stopping as soon as this step ends…")
+        screenoverlay.activity("working", "Stopping as soon as this step ends…", note="..")
         return True
+
+    def muted(self) -> bool:
+        return bool(self.cfg.get("winston_muted", False))
+
+    def _typical_steps(self, kind: str) -> int:
+        """How many steps this kind of task took last time, for the task runner's progress ring."""
+        try:
+            return int((self.cfg.get("typical_steps") or {}).get(kind, 0))
+        except (AttributeError, TypeError, ValueError):
+            return 0
+
+    def _remember_steps(self, kind: str, count: int):
+        if count <= 0:
+            return
+        try:
+            typical = dict(self.cfg.get("typical_steps") or {})
+            if typical.get(kind) != count:
+                typical[kind] = count
+                self.cfg.set("typical_steps", typical)
+        except (AttributeError, OSError, TypeError):
+            pass
 
     def stop_speaking(self, how: str):
         """Ask the Pi to stop talking. Runs aside, so the desk never waits on the network."""
@@ -479,10 +500,14 @@ class Worker:
         event_id = str(event.get("id", ""))
         kind = event.get("kind")
         if kind == "winston_said":
-            # A line Winston is speaking on the Pi, shown as a subtitle on the activity card.
+            # A line Winston says on the Pi: a subtitle while he speaks, or, when he is muted, a notice
+            # in place of speaking it.
             payload = event.get("payload") or {}
             text = " ".join(str(payload.get("text") or "").split())[:600]
-            if payload.get("done"):
+            if self.muted():
+                if text:
+                    screenoverlay.notice("", text)
+            elif payload.get("done"):
                 screenoverlay.activity("done", text)
             elif text:
                 screenoverlay.activity("talking", text, fresh=bool(payload.get("first")))
@@ -594,7 +619,10 @@ class Worker:
         self.link_lost_during_job = False
         ctx = JobContext(self, transport, job)
         self.store.update(job["id"], status="running", message="Running")
-        screenoverlay.activity("working", TASK_TITLES.get(job["kind"], "Working on a task") + "…", fresh=True)
+        title = TASK_TITLES.get(job["kind"], "Working on a task")
+        screenoverlay.activity("working", title + "…", fresh=True, task={
+            "title": title, "call": task_call(job["kind"], job["params"]),
+            "job": str(job["id"]).rsplit("-", 1)[-1][:6], "expected": self._typical_steps(job["kind"])})
         try:
             result = runner(job["id"], job["params"], ctx)
             reused = bool(result.get("reused_existing_output"))
@@ -607,6 +635,8 @@ class Worker:
                 message = detail = said = result.get("headline", "Completed")
             self.store.update(job["id"], status=status, result=result, step=None, message=message)
             self.event(f"Job {job['id']} {status}. {detail}")
+            current = self.current or {}
+            self._remember_steps(job["kind"], len(current.get("steps", ())) + bool(current.get("step")))
             screenoverlay.activity("done", said)
         except JobCancelled as e:
             self.store.update(job["id"], status=e.status, step=None, message=str(e))
@@ -642,6 +672,29 @@ class Worker:
         self.store.update(job["id"], reported=1)
         dup = " (Pi already had it — duplicate ignored)" if reply.get("duplicate") else ""
         self.event(f"Reported result of {job['id']} to {'simulated ' if transport.simulated else ''}Pi{dup}")
+
+
+def task_call(kind: str, params: dict) -> str:
+    """The task as one line of code for the task runner, e.g. doc_search(folder="work-documents").
+
+    Internal fields (approval scopes, reply plumbing) are left out and long values are shortened.
+    """
+    import json
+
+    shown = []
+    for key, value in (params or {}).items():
+        if key.startswith("_") or key in ("reply", "reply_id", "action", "request_id"):
+            continue
+        if isinstance(value, str):
+            text = json.dumps(value if len(value) <= 40 else value[:39] + "…", ensure_ascii=False)
+        elif isinstance(value, (bool, int, float)) or value is None:
+            text = json.dumps(value)
+        elif isinstance(value, (list, tuple)):
+            text = f"[{len(value)} item{'s' if len(value) != 1 else ''}]"
+        else:
+            text = "{…}"
+        shown.append(f"{key}={text}")
+    return f"{kind}({', '.join(shown[:4])}{', …' if len(shown) > 4 else ''})"
 
 
 def _summary(result):

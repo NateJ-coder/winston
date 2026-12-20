@@ -17,6 +17,8 @@ DEFAULTS = {
     "mode": "demo",               # "demo" until a Pi is enrolled, then "pi"
     "paused": False,
     "desktop_notifications": True,
+    "winston_muted": False,       # muted: what he would say shows on the activity card instead
+    "typical_steps": {},          # job kind -> steps its last run took (the task runner's progress ring)
     "index_scope": "approved_roots",
     "ocr_enabled": True,
     "screen_analysis_enabled": False,
