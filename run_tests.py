@@ -1,11 +1,17 @@
 """Run every offline test. None of these needs an account, the Pi, or the installed app.
 
+Each test file gets its own empty WINSTON_HOME, so a test can never register a folder or change a setting
+in the Winston that is installed on this PC.
+
 Not included: lifecycle_demo, worker_docsearch_demo and ssh_loopback_test. They drive the app itself,
 and lifecycle_demo needs Winston to be quit first.
 """
 import os
+import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -20,10 +26,18 @@ def main() -> int:
     failed = 0
     for test in TESTS:
         started = time.monotonic()
-        run = subprocess.run([sys.executable, str(test)], capture_output=True, text=True, encoding="utf-8", env=env)
+        home = tempfile.mkdtemp(prefix="winston-test-home-")
+        try:
+            run = subprocess.run([sys.executable, str(test)], capture_output=True, text=True, encoding="utf-8",
+                                 env=env | {"WINSTON_HOME": home})
+        finally:
+            shutil.rmtree(home, ignore_errors=True)
         lines = run.stdout.splitlines()
         # Some suites print their results twice; the names make the count honest.
         passed = len({line for line in lines if line.startswith("PASS ")})
+        if not passed:     # unittest suites report "Ran N tests" instead
+            ran = re.search(r"^Ran (\d+) tests?", run.stderr, re.M)
+            passed = int(ran[1]) if ran and run.returncode == 0 else 0
         print(f"{'ok  ' if run.returncode == 0 else 'FAIL'} {test.name:34} {passed:3} checks "
               f"{time.monotonic() - started:5.1f}s", flush=True)
         if run.returncode:

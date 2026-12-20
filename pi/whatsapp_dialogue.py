@@ -53,24 +53,40 @@ class Dialogue:
         while messages and messages[0]["role"] != "user":
             messages.pop(0)
         messages.append({"role": "user", "content": minimize(message)})
-        payload = {"model": self.model, "max_tokens": 220, "system": system, "messages": messages,
-                   "tools": tools, "tool_choice": {"type": "auto", "disable_parallel_tool_use": True}}
+        # A malformed answer (a tool call with a missing or extra field, or a cut-off reply) gets one more
+        # try with a reminder. Network errors and timeouts are not retried: they surface as "offline".
+        for attempt in range(2):
+            nudge = ("" if attempt == 0 else " Your previous answer could not be used. Either call exactly one "
+                     "listed tool with every one of its fields filled in, or reply in plain text.")
+            answer = self._ask({"model": self.model, "max_tokens": 400, "system": system + nudge,
+                                "messages": messages, "tools": tools,
+                                "tool_choice": {"type": "auto", "disable_parallel_tool_use": True}})
+            plan = self._read(answer, tools)
+            if plan:
+                return plan
+        raise ValueError("Invalid dialogue response")
+
+    def _ask(self, payload):
         request = urllib.request.Request("https://api.anthropic.com/v1/messages",
             data=json.dumps(payload).encode(), headers={"x-api-key": self.key,
             "anthropic-version": "2023-06-01", "content-type": "application/json"})
         with urllib.request.urlopen(request, timeout=12) as response:
-            answer = json.load(response)
-        blocks = answer["content"]
+            return json.load(response)
+
+    @staticmethod
+    def _read(answer, tools):
+        """The plan in a model answer, or None when it is not usable."""
+        blocks = answer.get("content") or []
         calls = [b for b in blocks if b.get("type") == "tool_use"]
-        if answer["stop_reason"] == "tool_use" and len(calls) == 1:
+        if answer.get("stop_reason") == "tool_use" and len(calls) == 1:
             call = calls[0]
             spec = next((t for t in tools if t["name"] == call["name"]), None)
-            args = call["input"]
+            args = call.get("input")
             if spec and isinstance(args, dict) and set(args) == set(spec["input_schema"]["required"]):
                 if all(isinstance(v, str) and 0 < len(v.strip()) <= 350 for v in args.values()):
-                    return call["name"], args
-        if answer["stop_reason"] == "end_turn" and not calls:
+                    return call["name"], {k: v.strip() for k, v in args.items()}
+        if answer.get("stop_reason") == "end_turn" and not calls:
             text = " ".join(b["text"].strip() for b in blocks if b.get("type") == "text").strip()
             if text:
                 return "reply", {"text": text}
-        raise ValueError("Invalid dialogue response")
+        return None

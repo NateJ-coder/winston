@@ -382,8 +382,16 @@ class WhatsappGateway:
             label = "search for “" + args["query"] + "”"
         else:
             year = args["year"]
-            if not (re.fullmatch(r"(19|20)\d{2}", year) and year in item["body"]
-                    and re.search(r"\bdraft\b", item["body"], re.I)):
+            # The year and the word "draft" must come from Craige himself, but they may be split across
+            # his last two messages: "Draft the Azores report" ... "Which year?" ... "2022".
+            recent = [row[0] for row in db.execute(
+                """SELECT body FROM inbound WHERE sender=? AND role=? AND state='done' AND created>?
+                   ORDER BY created DESC LIMIT 1""",
+                (item["sender"], item["role"], time.time() - 600)).fetchall()]
+            said = [item["body"], *recent]
+            if not (re.fullmatch(r"(19|20)\d{2}", year)
+                    and any(re.search(rf"(?<!\d){year}(?!\d)", text) for text in said)
+                    and any(re.search(r"\bdraft\b", text, re.I) for text in said)):
                 return "To prepare the unsent draft, tell me ‘Draft the Azores Unit 3 report for’ and the year."
             kind = "azores_financials_draft"
             params = {"building": "Azores", "unit": "3", "years": [int(year)], "root_id": root}

@@ -111,6 +111,29 @@ class Pilot(unittest.TestCase):
         self.assertEqual(self.gateway.dialogue.plan.call_count, 1)
         self.assertFalse(list((self.jobs / "queue").glob("*.json")))
 
+    def test_draft_year_given_after_a_question(self):
+        brain = self.gateway.dialogue = Mock()
+        brain.plan.side_effect = [
+            ("reply", {"text": "Which year?"}),
+            ("prepare_azores_draft", {"year": "2022"}),
+        ]
+        self.message("Please draft the Azores Unit 3 report")
+        self.assertIn("queued", self.message("2022"))
+        jobs = [json.loads(p.read_text()) for p in (self.jobs / "queue").glob("*.json")]
+        self.assertEqual([(j["kind"], j["params"]["years"]) for j in jobs], [("azores_financials_draft", [2022])])
+
+    def test_draft_needs_his_own_words(self):
+        brain = self.gateway.dialogue = Mock()
+        brain.plan.side_effect = [
+            ("reply", {"text": "Which year?"}),
+            ("prepare_azores_draft", {"year": "2022"}),
+            ("prepare_azores_draft", {"year": "2021"}),
+        ]
+        self.message("Find the Azores report")
+        self.assertIn("tell me", self.message("2022"))
+        self.assertIn("tell me", self.message("Draft it"))
+        self.assertFalse(list((self.jobs / "queue").glob("*.json")))
+
     def test_whole_pc_search_uses_indexed_root_and_reports_partial_results(self):
         add_device(self.jobs, "fixture", ["work-documents", "local-disk-c"])
         self.gateway.dialogue = Mock()
@@ -154,6 +177,46 @@ class Pilot(unittest.TestCase):
         self.assertIn("type your request", result)
         with self.gateway.store.connect() as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM conversations").fetchone()[0], 0)
+
+
+class DialogueAnswers(unittest.TestCase):
+    """How the model's answer is read. No network: the request is replaced."""
+
+    def setUp(self):
+        from whatsapp_dialogue import Dialogue
+        self.dialogue = Dialogue("key", "model")
+
+    @staticmethod
+    def call(name, **fields):
+        return {"stop_reason": "tool_use", "content": [
+            {"type": "text", "text": "Let me look."}, {"type": "tool_use", "name": name, "input": fields}]}
+
+    def test_a_malformed_call_gets_one_more_try(self):
+        with patch.object(self.dialogue, "_ask", side_effect=[
+                self.call("search_files", query="Azores 2022", year="2022"),     # extra field
+                self.call("search_files", query=" Azores 2022 ")]) as ask:
+            self.assertEqual(self.dialogue.plan("operator", [], "Find the Azores 2022 report"),
+                             ("search_files", {"query": "Azores 2022"}))
+        self.assertEqual(ask.call_count, 2)
+        self.assertIn("could not be used", ask.call_args.args[0]["system"])
+
+    def test_a_cut_off_answer_is_retried_then_refused(self):
+        cut = {"stop_reason": "max_tokens", "content": [{"type": "text", "text": "I will"}]}
+        with patch.object(self.dialogue, "_ask", side_effect=[cut, cut]) as ask:
+            with self.assertRaises(ValueError):
+                self.dialogue.plan("operator", [], "hello")
+        self.assertEqual(ask.call_count, 2)
+
+    def test_network_errors_are_not_retried(self):
+        with patch.object(self.dialogue, "_ask", side_effect=TimeoutError) as ask:
+            with self.assertRaises(TimeoutError):
+                self.dialogue.plan("operator", [], "hello")
+        self.assertEqual(ask.call_count, 1)
+
+    def test_the_maintainer_is_not_offered_pc_tools(self):
+        with patch.object(self.dialogue, "_ask", side_effect=[self.call("search_files", query="x")] * 2):
+            with self.assertRaises(ValueError):
+                self.dialogue.plan("maintainer", [], "find x")
 
 
 if __name__ == "__main__":

@@ -224,6 +224,12 @@ def run_edit_copy(job_id, params, ctx):
     ref, name, changes = params.get("ref"), params.get("name"), params.get("changes")
     if not isinstance(ref, str) or not isinstance(name, str) or not isinstance(changes, list):
         raise JobError("Expected ref, name and changes")
+    # Bind a catalog reference from filepath_search to its current version first, as Open and OCR do.
+    # filetools only understands version-bound references.
+    ctx.step("Verify approved file reference")
+    ref, found = _resolve_ref(ref.strip())
+    if found.get("status") != "ok":
+        raise JobError(found.get("message") or f"Reference status: {found.get('status')}")
     output = _notes_dir()
     ctx.step("Edit a verified copy")
     try:
@@ -234,7 +240,13 @@ def run_edit_copy(job_id, params, ctx):
             made = filetools.edit_workbook(ref, output, name, changes)
         else:
             raise JobError("Copy editing currently supports DOCX and XLSX only")
-    except (filetools.FileToolError, KeyError, TypeError, ValueError) as exc:
+    except KeyError as exc:
+        raise JobError(f"A change is missing {exc}. A Word change needs find and replace; an Excel change "
+                       "needs sheet, cell, expect and value") from None
+    except TypeError:
+        raise JobError("Each change must be named fields: find and replace for Word, or sheet, cell, expect "
+                       "and value for Excel") from None
+    except (filetools.FileToolError, ValueError) as exc:
         raise JobError(str(exc)) from None
     ctx.step("Open edited copy")
     ctx.desktop_request(

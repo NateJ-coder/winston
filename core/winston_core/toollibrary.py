@@ -30,7 +30,9 @@ APPROVAL = {
     "ask": "Asks first, every time.",
     "user": "Only the user's own words can do this. The AI is never offered it.",
 }
-TYPES = {"text": str, "number": int, "yes/no": bool, "list": list, "table": dict}
+TYPES = {"text": str, "number": int, "decimal": (int, float), "yes/no": bool, "list": list, "table": dict}
+SCHEMA_TYPES = {"text": "string", "number": "integer", "decimal": "number", "yes/no": "boolean",
+                "list": "array", "table": "object"}
 
 
 class ToolError(ValueError):
@@ -42,6 +44,9 @@ class Input:
     kind: str
     about: str
     required: bool = True
+    items: dict | None = None       # JSON schema for each entry of a list, so the AI sends the right shape
+    low: float | None = None        # inclusive bounds for numbers
+    high: float | None = None
 
 
 @dataclass(frozen=True)
@@ -57,17 +62,40 @@ class Tool:
     approval: str = "none"
     inputs: dict[str, Input] = field(default_factory=dict)   # what the conversation supplies
     feel: str = ""                  # the experience to protect
+    pick: str = ""                  # for the AI only: when to choose this over a similar tool
 
 
 def _text(about, required=True):
     return Input("text", about, required)
 
 
+def _number(about, low, high, required=False, kind="number"):
+    return Input(kind, f"{about}, {low:g} to {high:g}", required, low=low, high=high)
+
+
+def _shape(required, **fields):
+    """A list entry with named fields, e.g. one edit or one attachment."""
+    return {"type": "object", "additionalProperties": False, "required": list(required),
+            "properties": {k: ({"type": t} if isinstance(t, str) else t) | {"description": d}
+                           for k, (t, d) in fields.items()}}
+
+
 CASE = {"case_id": _text("Case found by find_case")}
 TASK = {"task_id": _text("Task from the daily list")}
 DRAFT = {"draft_id": _text("The draft being discussed")}
 FILE = {"name": _text("New file name, with its extension")}
-REF = {"ref": _text("File reference from doc_search")}
+REF = {"ref": _text("The 'ref' of a result from doc_search, copied exactly")}
+ANY_REF = {"ref": _text("The 'ref' of a result from doc_search or filepath_search, copied exactly")}
+WORD_EDIT = _shape(("find", "replace"), find=("string", "Exact text now in the document"),
+                   replace=("string", "Text to put in its place"),
+                   count=("integer", "How many times it appears; leave out for once"))
+CELL = {"type": ["string", "number", "boolean", "null"]}
+CELL_EDIT = _shape(("sheet", "cell", "expect", "value"), sheet=("string", "Sheet name"),
+                   cell=("string", "One cell, like B7"), expect=(CELL, "What the cell holds now"),
+                   value=(CELL, "What it should hold"))
+ADDRESS = {"type": "string", "description": "One recipient, as shown in the preview"}
+ATTACHMENT = _shape(("name", "sha256", "bytes"), name=("string", "File name shown in the preview"),
+                    sha256=("string", "Fingerprint shown in the preview"), bytes=("integer", "Size shown in the preview"))
 DRAFTS = "docs/tool-proposals/"
 
 TOOLS = (
@@ -90,57 +118,70 @@ TOOLS = (
     # ------------------------------------------------------------ documents
     Tool("doc_search", "Documents", "Finds documents in the approved folders by description.",
          "Find the files that explain the 2022 council bills", "PC", "read", "live", "winston.jobs.documents:run_search",
-         inputs={"description": _text("What to look for"), "folder": _text("Approved folder name", False),
-                 "within": _text("Subfolder", False), "limit": Input("number", "Most results, 1 to 20", False)},
-         feel="Say when some files could not be read. Never imply everything was checked."),
+         inputs={"description": _text("What to look for: property, unit, year and kind of document"),
+                 "folder": _text("Approved folder name", False),
+                 "within": _text("Subfolder", False), "limit": _number("Most results", 1, 20)},
+         feel="Say when some files could not be read. Never imply everything was checked.",
+         pick="It opens and reads the documents and says how many it could check. Best for one specific "
+              "document, such as a statement for a property, unit and year."),
     Tool("doc_retrieve", "Documents", "Checks that a found document is still there and unchanged.", "Use the first one",
-         "PC", "read", "live", "winston.jobs.documents:run_retrieve", inputs=REF),
+         "PC", "read", "live", "winston.jobs.documents:run_retrieve", inputs=REF,
+         pick="Only for a result from doc_search."),
     Tool("filepath_search", "Documents", "Searches Craig's approved file catalog by path and extracted content.",
          "What did we pay the COJ from Genesis in 2022?", "PC", "read", "live",
          "winston.jobs.files:run_search",
          inputs={"query": _text("What to find"), "folder": _text("Approved indexed folder", False),
-                 "limit": Input("number", "Most results, 1 to 100", False)},
-         feel="Treat filenames as leads and content excerpts as evidence. Report incomplete coverage."),
+                 "limit": _number("Most results", 1, 100)},
+         feel="Treat filenames as leads and content excerpts as evidence. Report incomplete coverage.",
+         pick="It looks in the catalog of file names, folders and indexed text, so it is faster and covers more "
+              "folders than doc_search. Use it for questions across many files, or when the folder is unknown."),
     Tool("file_index_status", "Documents", "Reports approved roots, catalog size, coverage and last refresh.",
          "How complete is the file index?", "PC", "read", "live",
          "winston.jobs.files:run_status"),
     Tool("screen_open_file", "Documents", "Opens a verified approved file in Craig's signed-in desktop.",
          "Open the Genesis 2022 statement", "PC", "create", "live",
          "winston.jobs.files:run_open",
-         inputs=REF | {"screen": Input("number", "Display 1-16; confirms a sensitive file", False)},
+         inputs=ANY_REF | {"screen": _number("Display; naming one confirms a sensitive file", 1, 16)},
          approval="ask"),
     Tool("file_edit_copy", "Documents", "Edits a verified DOCX or XLSX into a new copy and opens it.",
          "Change the total in a copy", "PC", "create", "live",
          "winston.jobs.files:run_edit_copy",
-         inputs=REF | FILE | {"changes": Input("list", "Exact find/replace or sheet/cell edits")},
+         inputs=ANY_REF | FILE | {"changes": Input(
+             "list", "For a .docx: find and replace. For a .xlsx: sheet, cell, expect (what it holds now) and value",
+             items={"anyOf": [WORD_EDIT, CELL_EDIT]})},
          approval="ask"),
     Tool("screen_summary_note", "Documents", "Writes a sourced summary note under Winston/Notes and opens Notepad.",
          "Summarize what you found", "PC", "create", "live",
          "winston.jobs.files:run_summary_note",
          inputs={"title": _text("Note title"), "body": _text("Summary text"),
-                 "sources": Input("list", "Source file references", False)}),
+                 "sources": Input("list", "The 'ref' of each file the summary came from", False,
+                                  items={"type": "string"})}),
     Tool("file_ocr", "Documents", "Stages a verified image or scanned PDF privately and runs local OCR.",
          "Read this scanned invoice", "PC", "read", "live",
-         "winston.jobs.files:run_ocr", inputs=REF, approval="ask",
+         "winston.jobs.files:run_ocr", inputs=ANY_REF, approval="ask",
          feel="The source file is never moved or edited; the disposable stage is removed."),
     Tool("screen_observe", "Desktop", "Captures and locally analyses the current signed-in display once.",
          "Look at what is on my second screen", "PC", "read", "live",
          "winston.jobs.files:run_observe", approval="ask",
-         inputs={"question": _text("What to inspect"), "display": Input("number", "Monitor, 0 for all", False),
+         inputs={"question": _text("What to inspect"), "display": _number("Monitor, 0 for all", 0, 16),
                  "foreground": Input("yes/no", "Capture only the foreground window", False)},
-         feel="One explicit capture. No image is retained or sent outside the local private stack."),
+         feel="One explicit capture. No image is retained or sent outside the local private stack.",
+         pick="A fresh capture of the screen as it is now. For an area he has just selected, use "
+              "screen_describe_latest."),
     Tool("screen_watch", "Desktop", "Watches a bounded interaction, pausing Winston's own index load.",
          "Watch what I do on screen for ten seconds", "PC", "read", "live",
          "winston.jobs.files:run_watch", approval="ask",
          inputs={"question": _text("What interaction to understand"),
-                 "duration": Input("number", "Seconds, 1 to 30", False),
-                 "interval": Input("number", "Seconds between checks, 0.5 to 5", False)},
-         feel="Explicit, bounded and at most twelve changed frames. Never kills unrelated programs."),
+                 "duration": _number("Seconds", 1, 30),
+                 "interval": _number("Seconds between checks", 0.5, 5, kind="decimal")},
+         feel="Explicit, bounded and at most twelve changed frames. Never kills unrelated programs.",
+         pick="For following something he does over a few seconds, not for a single look."),
     Tool("screen_describe_latest", "Desktop", "Describes the latest full-screen and selected-area bundle.",
          "Describe what I selected", "PC", "read", "live",
          "winston.jobs.files:run_describe_latest", approval="ask",
          inputs={"question": _text("What to identify", False)},
-         feel="Uses two screenshots plus preloaded OCR; the bundle expires after fifteen minutes."),
+         feel="Uses two screenshots plus preloaded OCR; the bundle expires after fifteen minutes.",
+         pick="Use it when he says 'this', 'that' or 'what I selected' after selecting part of the screen."),
     Tool("troubleshoot", "Troubleshooting", "Runs an interactive, evidence-first diagnostic session and verifies the original task.",
          "This isn't working", "PC", "read", "live", "winston.jobs.troubleshoot:run",
          approval="ask",
@@ -163,12 +204,12 @@ TOOLS = (
          inputs={
              "from_job": _text("Completed local draft job"),
              "mailbox": _text("Explicit approved sending mailbox"),
-             "to": Input("list", "Frozen recipient headers"),
-             "cc": Input("list", "Frozen copied recipient headers", False),
-             "bcc": Input("list", "Frozen blind-copied recipient headers", False),
+             "to": Input("list", "Frozen recipient headers", items=ADDRESS),
+             "cc": Input("list", "Frozen copied recipient headers", False, items=ADDRESS),
+             "bcc": Input("list", "Frozen blind-copied recipient headers", False, items=ADDRESS),
              "subject": _text("Frozen subject"),
              "body": _text("Frozen body"),
-             "attachments": Input("list", "Frozen attachment names, hashes and byte counts"),
+             "attachments": Input("list", "Frozen attachment names, hashes and byte counts", items=ATTACHMENT),
          },
          feel="Craige sees sender, every recipient, subject, body and attachment fingerprint before confirming."),
     Tool("document_create", "Documents", "Writes a new Word document.", "Write that up as a letter", "PC", "create",
@@ -177,14 +218,16 @@ TOOLS = (
                         "table": Input("list", "Table rows", False)}),
     Tool("document_edit", "Documents", "Makes changes in a copy of a Word document.", "Change the date to the 14th", "PC",
          "create", "offline", "winston.filetools:edit_document",
-         inputs=REF | FILE | {"changes": Input("list", "Find and replace pairs")}),
+         inputs=REF | FILE | {"changes": Input("list", "Find and replace", items=WORD_EDIT)}),
     Tool("workbook_create", "Documents", "Makes a new Excel workbook.", "Put those figures in a spreadsheet", "PC", "create",
          "offline", "winston.filetools:create_workbook", inputs=FILE | {"sheets": Input("table", "Rows for each sheet")}),
     Tool("workbook_edit", "Documents", "Makes changes in a copy of an Excel workbook.", "Update the March figure", "PC",
          "create", "offline", "winston.filetools:edit_workbook",
-         inputs=REF | FILE | {"changes": Input("list", "Sheet, cell, expected and new value")}),
+         inputs=REF | FILE | {"changes": Input("list", "Sheet, cell, expect (what it holds now) and value",
+                                               items=CELL_EDIT)}),
     Tool("pdf_merge", "Documents", "Combines PDFs in the order given.", "Put 2021 and 2022 together", "PC", "create",
-         "offline", "winston.filetools:merge_pdfs", inputs=FILE | {"refs": Input("list", "File references in order")}),
+         "offline", "winston.filetools:merge_pdfs",
+         inputs=FILE | {"refs": Input("list", "The 'ref' of each PDF from doc_search, in order", items={"type": "string"})}),
     Tool("file_job", "Documents", "Lets the Pi ask the PC for the document tools above.", "Make that letter for me", "PC",
          "create", "proposed", DRAFTS + "file_jobs.py",
          inputs={"action": _text("Which document tool"), "details": Input("table", "That tool's inputs")},
@@ -299,18 +342,55 @@ def check_inputs(name: str, values: dict) -> dict:
         raise ToolError(f"{name}: " + "; ".join(
             f"{label} {', '.join(names)}" for label, names in (("unknown", unknown), ("missing", missing)) if names))
     for key, value in values.items():
-        kind = tool.inputs[key].kind
+        spec = tool.inputs[key]
+        kind = spec.kind
         # True is also an int in Python, so a yes/no must not pass as a number.
-        if not isinstance(value, TYPES[kind]) or (kind == "number" and isinstance(value, bool)):
+        if not isinstance(value, TYPES[kind]) or (kind in ("number", "decimal") and isinstance(value, bool)):
             raise ToolError(f"{name}: '{key}' must be {kind}")
-        if kind == "text" and tool.inputs[key].required and not value.strip():
+        if kind == "text" and spec.required and not value.strip():
             raise ToolError(f"{name}: '{key}' is empty")
+        if kind in ("number", "decimal") and ((spec.low is not None and value < spec.low)
+                                              or (spec.high is not None and value > spec.high)):
+            raise ToolError(f"{name}: '{key}' is out of range ({spec.about})")
+        if kind == "list" and spec.items and any(not _fits(entry, spec.items) for entry in value):
+            raise ToolError(f"{name}: an entry in '{key}' has the wrong shape")
     return dict(values)
+
+
+def _fits(value, schema: dict) -> bool:
+    """The small part of JSON schema used by `items`: type, required, properties, extra fields and anyOf."""
+    if "anyOf" in schema:
+        return any(_fits(value, option) for option in schema["anyOf"])
+    kinds = schema.get("type")
+    if kinds:
+        python = {"string": str, "integer": int, "number": (int, float), "boolean": bool, "null": type(None),
+                  "object": dict, "array": list}
+        allowed = kinds if isinstance(kinds, list) else [kinds]
+        if not any(isinstance(value, python[k]) and not (k in ("integer", "number") and isinstance(value, bool))
+                   for k in allowed):
+            return False
+    if isinstance(value, dict) and "properties" in schema:
+        if any(k not in value for k in schema.get("required", ())):
+            return False
+        if schema.get("additionalProperties") is False and set(value) - set(schema["properties"]):
+            return False
+        return all(_fits(value[k], schema["properties"][k]) for k in value if k in schema["properties"])
+    return True
+
+
+def _schema(spec: Input) -> dict:
+    out = {"type": SCHEMA_TYPES[spec.kind], "description": spec.about}
+    if spec.kind == "list":
+        out["items"] = spec.items or {}
+    if spec.low is not None:
+        out["minimum"] = spec.low
+    if spec.high is not None:
+        out["maximum"] = spec.high
+    return out
 
 
 def offer(enabled) -> list[dict]:
     """Descriptions for the AI: only tools named in `enabled`, built, and not reserved for the user."""
-    kinds = {"text": "string", "number": "integer", "yes/no": "boolean", "list": "array", "table": "object"}
     offered = []
     for name in enabled:
         tool = get(name)
@@ -318,12 +398,16 @@ def offer(enabled) -> list[dict]:
             raise ToolError(f"{name} is {tool.status}, so it cannot be enabled")
         if tool.approval == "user":
             raise ToolError(f"{name} needs the user's own words, so the AI cannot be given it")
+        about = " ".join(filter(None, (tool.does, tool.pick))) + f" Example: \"{tool.say}\""
+        if tool.approval == "ask":
+            about += " Winston asks him before it runs, so say what you are about to do."
+        if tool.feel:
+            about += f" {tool.feel}"
         offered.append({
-            "name": name, "description": f"{tool.does} Example: \"{tool.say}\"",
+            "name": name, "description": about,
             "parameters": {
                 "type": "object", "additionalProperties": False,
-                "properties": {k: {"type": kinds[i.kind], "description": i.about} | ({"items": {}} if i.kind == "list" else {})
-                               for k, i in tool.inputs.items()},
+                "properties": {k: _schema(i) for k, i in tool.inputs.items()},
                 "required": [k for k, i in tool.inputs.items() if i.required]}})
     return offered
 

@@ -19,14 +19,17 @@ const Toolbox = (() => {
     ] },
     { name: "Email and messages", help: [
       { name: "Drafting emails", about: "Read what came in and prepare replies. You press Send.",
-        tools: ["mail_saved", "contact_find", "draft_create", "draft_revise", "draft_approve", "draft_discard", "outlook_read", "outlook_draft"] },
+        tools: ["mail_saved", "contact_find", "draft_create", "draft_revise", "draft_approve", "draft_discard", "outlook_read", "outlook_draft", "microsoft365_check_one"] },
+      { name: "Sending email", about: "Send a draft from your mailbox, only after you've checked the exact version.", off: true,
+        tools: ["outlook_confirmed_send"] },
       { name: "Messages when I'm out", about: "Let you know if something can't wait.", tools: ["away_mode"] },
     ] },
     { name: "My PC", help: [
       { name: "Looking at my screen", about: "Explain what's on your screen, when you ask.",
         tools: ["screen_observe", "screen_watch", "screen_describe_latest", "screen_select"] },
       { name: "Opening websites", about: "Put a page on the screen you choose.", tools: ["lookup"] },
-      { name: "Checking my PC", about: "Find out why it's slow, and offer to fix it.", tools: ["pc_check", "pc_repair"] },
+      { name: "Checking my PC", about: "Work out what's wrong, one question at a time, and offer to fix it.",
+        tools: ["pc_check", "pc_repair", "troubleshoot"] },
     ] },
   ];
   // Part of Winston himself, so there is no switch.

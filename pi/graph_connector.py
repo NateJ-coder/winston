@@ -272,8 +272,13 @@ class GraphConnector:
             **kwargs,
         )
         if response.status_code >= 400:
-            body = response.json() if response.content else {}
-            code = (body.get("error") or {}).get("code", str(response.status_code))
+            # A proxy or gateway can answer with HTML; report the status rather than crash on it.
+            try:
+                body = response.json() if response.content else {}
+            except ValueError:
+                body = {}
+            error = body.get("error") if isinstance(body, dict) else None
+            code = (error if isinstance(error, dict) else {}).get("code", str(response.status_code))
             raise GraphConnectorError(
                 f"{label} {feature}: Microsoft Graph returned {code}"
             )

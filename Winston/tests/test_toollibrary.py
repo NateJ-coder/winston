@@ -1,7 +1,9 @@
 """The tool library matches the real code, the worker's approved jobs and docs/TOOLS.md."""
 import importlib
 import inspect
+import json
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -78,6 +80,49 @@ check("correct inputs pass, and the worker reads the same names", lib.check_inpu
       and all(f'"{k}"' in inspect.getsource(documents.run_search) for k in lib.get("doc_search").inputs))
 check("missing, unknown, empty and wrongly typed inputs are refused", all(refused(lambda v=v: lib.check_inputs("doc_search", v))
       for v in ({}, good | {"command": "x"}, {"description": " "}, good | {"limit": "5"}, good | {"limit": True}, ["x"])))
+
+
+# The names the AI is told must be names the job reads, or the call fails however good the model is.
+def module_source(code):
+    return inspect.getsource(importlib.import_module(code.partition(":")[0]))
+
+
+unread = [f"{t.name}.{k}" for t in lib.TOOLS if t.status == "live" for k in t.inputs if f'"{k}"' not in module_source(t.code)]
+check("every live tool's inputs are names its job reads", not unread, ", ".join(unread))
+watch = {"question": "What is he clicking?"}
+check("fractional seconds pass and out-of-range numbers are refused",
+      lib.check_inputs("screen_watch", watch | {"interval": 0.5}) == watch | {"interval": 0.5}
+      and all(refused(lambda v=v: lib.check_inputs("screen_watch", watch | v))
+              for v in ({"interval": 9}, {"interval": True}, {"duration": 0}, {"duration": 2.5})))
+props = {o["name"]: o["parameters"]["properties"] for o in lib.offer(["file_edit_copy", "screen_open_file", "screen_watch"])}
+check("the AI is told list shapes and number ranges",
+      props["file_edit_copy"]["changes"]["items"].get("anyOf")
+      and props["screen_open_file"]["screen"] == {"type": "integer", "description": props["screen_open_file"]["screen"]["description"],
+                                                  "minimum": 1, "maximum": 16}
+      and props["screen_watch"]["interval"]["type"] == "number")
+base = {"ref": "work:a.xlsx", "name": "copy.xlsx"}
+check("edit entries must have the fields the edit code reads",
+      lib.check_inputs("file_edit_copy", base | {"changes": [{"sheet": "S", "cell": "B2", "expect": 1, "value": 2}]})
+      and lib.check_inputs("file_edit_copy", base | {"changes": [{"find": "14th", "replace": "15th"}]})
+      and all(refused(lambda c=c: lib.check_inputs("file_edit_copy", base | {"changes": [c]}))
+              for c in ({"sheet": "S", "cell": "B2", "expected": 1, "value": 2}, ["14th", "15th"], {"find": "x"})))
+similar = ("doc_search", "filepath_search", "doc_retrieve", "screen_observe", "screen_watch", "screen_describe_latest")
+check("look-alike tools tell the AI when to choose each", all(lib.get(n).pick and lib.get(n).pick in o["description"]
+                                                              for n, o in zip(similar, lib.offer(similar))))
+asks = [o for o in lib.offer(["screen_open_file", "doc_search"]) if "asks him before it runs" in o["description"]]
+check("the AI is told which tools ask first", [o["name"] for o in asks] == ["screen_open_file"])
+
+# Welcome's copy of the library, and the switches Craige sees.
+welcome = ROOT / "desk" / "Welcome UI"
+rows = ",\n".join(f"  {json.dumps(t.name)}: {json.dumps({'status': t.status, 'approval': t.approval})}" for t in lib.TOOLS)
+expected = ("// Made by build_tools.py from core/winston_core/toollibrary.py. Don't edit it by hand.\n"
+            f"const TOOL_LIST = {{\n{rows},\n}};\n")
+check("Welcome's tools-list.js is up to date", (welcome / "tools-list.js").read_text(encoding="utf-8") == expected)
+toolbox = (welcome / "toolbox.js").read_text(encoding="utf-8")
+placed = [n for names in re.findall(r"(?:tools: |ALWAYS = |LEFT_OUT = )\[([^\]]*)\]", toolbox) for n in re.findall(r'"(\w+)"', names)]
+unplaced = sorted(set(names) - set(placed))
+check("every tool has a place in Welcome's toolbox, once", not unplaced and len(placed) == len(set(placed)),
+      "missing " + ", ".join(unplaced) if unplaced else "")
 
 print(f"RESULTS: {sum(RESULTS)}/{len(RESULTS)}")
 sys.exit(0 if all(RESULTS) else 1)
