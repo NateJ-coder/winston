@@ -189,7 +189,9 @@ TOOLS = (
                  "app": _text("Affected application", False), "goal": _text("What Craig was trying to do", False),
                  "service": _text("Website or service host", False),
                  "bandwidth_url": _text("Approved bounded test URL", False)},
-         feel="Ask one concrete question at a time. Distinguish reported, observed and possible. Resolve only after outcome confirmation."),
+         feel="Ask one concrete question at a time. Distinguish reported, observed and possible. Resolve only after outcome confirmation.",
+         pick="Start it here; its questions then appear in Winston's window on the PC, where he answers or "
+              "stops it and the session's record is kept. Point him there rather than asking them yourself."),
     Tool("azores_financials_draft", "Documents", "Fixed demonstration: combines two years of statements into a draft.",
          "Prepare the Azores draft", "PC", "create", "live", "winston.jobs.azores:run"),
     Tool("microsoft365_check_one", "Email and messages",

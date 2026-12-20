@@ -200,3 +200,7 @@ textarea { min-height: 0; font: 12.5px/1.4 var(--mono); resize: vertical; }
 @media (forced-colors: active) {
   .tag, .availability, .card { border: 1px solid CanvasText; }
 }
+
+/* Troubleshooting answers typed in Winston's window */
+textarea.answer { display: block; width: 100%; box-sizing: border-box; margin: 6px 0 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); resize: vertical; }
+textarea.answer:disabled { opacity: .6; }

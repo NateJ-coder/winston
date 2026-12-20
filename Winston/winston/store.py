@@ -232,6 +232,14 @@ class Store:
             ).fetchone()
         return json.loads(row["state"]) if row else None
 
+    def recent_troubleshooting(self, limit: int = 5):
+        """The latest troubleshooting sessions, newest first, as (job_id, state)."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT job_id,state FROM troubleshooting_sessions ORDER BY updated DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [(row["job_id"], json.loads(row["state"])) for row in rows]
+
     def save_troubleshooting_session(self, job_id: str, state: dict):
         value = json.dumps(state)
         with self._lock:

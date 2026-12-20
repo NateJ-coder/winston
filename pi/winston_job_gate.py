@@ -19,7 +19,9 @@ Jobs live as JSON files under the state directory (on the Pi system disk):
 
 New jobs are published by the operator tool (winston_jobs.py), never by this
 gate. A device can only lease, report progress on, and report results for its
-own jobs (or jobs with no device set).
+own jobs (or jobs with no device set). The one thing it may add is the user's
+answer to its own troubleshooting job's current question ({"op":"troubleshoot_reply"}),
+typed in Winston's window on that PC.
 """
 from __future__ import annotations
 
@@ -362,6 +364,31 @@ class Gate:
                         self._write(reply_file, reply)
                 return {"ok": True}
             return {"ok": False, "error": "unknown job or reply"}
+        if op == "troubleshoot_reply":
+            # Craige answers a troubleshooting question in Winston's window on his PC. Only this device's own
+            # troubleshooting job, only while it is waiting on a question, and only an answer or "cancel".
+            f, j = self._own_job(msg)
+            if not f or j.get("kind") != "troubleshoot" or j.get("state") == "done":
+                return {"ok": False, "error": "unknown or finished troubleshooting job"}
+            if (j.get("progress") or {}).get("status") != "needs_input":
+                return {"ok": False, "error": "Winston is not waiting for an answer on this job"}
+            reply, action = msg.get("reply"), msg.get("action")
+            if (reply is None) == (action is None) or action not in (None, "cancel"):
+                return {"ok": False, "error": "send one answer, or cancel"}
+            if reply is not None and (not isinstance(reply, str) or not reply.strip() or len(reply) > 1000):
+                return {"ok": False, "error": "an answer is 1-1000 characters"}
+            try:
+                reply_id = "pc-" + str(uuid.UUID(str(msg.get("reply_id"))))
+            except ValueError:
+                return {"ok": False, "error": "invalid reply ID"}
+            try:
+                import winston_jobs
+
+                out = winston_jobs.answer_troubleshoot(self.dir, j["id"], reply=reply, action=action,
+                                                       reply_id=reply_id)
+            except Exception as exc:
+                return {"ok": False, "error": str(exc)}
+            return {"ok": True, **out}
         if op == "result":
             f, j = self._own_job(msg)
             if not f:

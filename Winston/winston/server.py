@@ -110,6 +110,7 @@ class App:
             "pi": {k: pi[k] for k in ("host", "port", "user", "host_key_fingerprint", "enrolled", "identity_changed")},
             "jobs": [_job_view(j) for j in jobs],
             "approvals": w.store.approval_requests(12),
+            "troubleshooting": _troubleshooting_view(w.store),
             "microsoft365": self.outlook.status(),
             "desktop": {
                 "notifications_enabled": bool(cfg.get("desktop_notifications", True)),
@@ -329,6 +330,18 @@ class App:
                 }
             w.store.finish_approval_request(approval_id, "declined")
             return reply
+        elif name == "troubleshoot-reply":
+            job_id = str(body.get("job_id", ""))
+            stop = body.get("action") == "cancel"
+            text = body.get("reply")
+            if not stop and (not isinstance(text, str) or not text.strip() or len(text) > 1000):
+                return {"error": "Type your answer first (up to 1000 characters)."}
+            try:
+                w.troubleshoot_reply(job_id, None if stop else text.strip(), "cancel" if stop else None)
+            except Exception as exc:
+                return {"error": str(exc)}
+            return {"message": "Stopped. Winston will close this problem." if stop
+                    else "Sent. Winston will carry on from your answer."}
         elif name == "camera-settings":
             enabled = bool(body.get("enabled"))
             cfg.set("camera_checks_enabled", enabled)
@@ -628,6 +641,55 @@ class App:
         self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
         threading.Thread(target=self.server.serve_forever, name="winston-ui-api", daemon=True).start()
         return self.server.server_address[1]
+
+
+CHECK_NAMES = {
+    "wifi_link": "Wi-Fi connection", "gateway": "Router", "dns": "Name lookup (DNS)",
+    "service_reachability": "Whether the website or service answers", "service_status": "Windows service",
+    "process_status": "Whether the app is running", "resource_pressure": "PC memory and processor",
+    "recent_errors": "Recent Windows errors", "bandwidth": "Internet speed",
+    "screen_observe": "One screenshot of the app", "screen_watch": "A short screen watch",
+    "screen_describe_latest": "The area you selected on screen",
+}
+
+
+def _troubleshooting_view(store, limit=5):
+    """Each recent troubleshooting session as Craige should see it: the open question and a plain record."""
+    def found(item):
+        if item.get("unavailable"):
+            name = CHECK_NAMES.get(item["unavailable"], str(item["unavailable"]).replace("_", " ").capitalize())
+            return f"{name} wasn't available: {item.get('reason', '')}".strip()
+        if item.get("visible_text"):
+            return "On screen: " + item["visible_text"][:300]
+        return "; ".join(f"{k.replace('_', ' ')} {v}" for k, v in item.items() if not isinstance(v, (dict, list)))
+
+    def told(item):
+        # Every answer is recorded once as "reply"; "visible" and "exact_error" repeat it for the checks.
+        if item.get("action") == "cancel":
+            return "You stopped the session"
+        return f"You said: {item['reply']}" if item.get("reply") else ""
+
+    sessions = []
+    for job_id, session in store.recent_troubleshooting(limit):
+        job = store.get(job_id) or {}
+        waiting = job.get("status") == "needs_input"
+        sessions.append({
+            "id": job_id,
+            "status": job.get("status") or session.get("status"),
+            "waiting": waiting,
+            "question": (job.get("message") or session.get("question")) if waiting else None,
+            "symptom": session.get("symptom"),
+            "goal": session.get("goal"),
+            "app": session.get("app"),
+            "outcome": session.get("outcome"),
+            "told": [t for t in map(told, session.get("reported") or []) if t][-12:],
+            "checked": [CHECK_NAMES.get(c["check"], str(c["check"]).replace("_", " "))
+                        for c in session.get("checks_attempted") or [] if c.get("check")][-12:],
+            "found": [f for f in map(found, session.get("observed") or []) if f][-12:],
+            "updated": session.get("updated"),
+        })
+    sessions.sort(key=lambda t: not t["waiting"])     # a question waiting for him comes first; otherwise newest first
+    return sessions
 
 
 def _job_view(j):

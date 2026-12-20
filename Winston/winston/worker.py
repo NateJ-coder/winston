@@ -11,6 +11,7 @@ import os
 import random
 import threading
 import time
+import uuid
 from pathlib import Path
 
 from . import touch
@@ -132,6 +133,30 @@ class Worker:
         if not reply.get("ok"):
             raise RuntimeError(reply.get("error") or "The Pi did not confirm the decline")
         return reply
+
+    def troubleshoot_reply(self, job_id: str, reply: str | None = None, action: str | None = None):
+        """Send Craige's answer to a troubleshooting question, typed in Winston's window, through the Pi.
+
+        The Pi keeps the answer with the job and hands the job back, so the session resumes exactly as if
+        the answer had come from any other channel.
+        """
+        transport = self.transport
+        if transport is None or self.state.get("code") != "connected":
+            raise RuntimeError("Winston's Pi is offline. Your answer is still in the box.")
+        job = self.store.get(job_id)
+        if not job or job["kind"] != troubleshoot.KIND or job["status"] != "needs_input":
+            raise RuntimeError("Winston isn't waiting for an answer on that problem any more.")
+        # Restate the question first: if the link dropped while it was asked, the Pi may not know yet.
+        transport.request({"op": "progress", "id": job_id, "status": "needs_input",
+                           "text": job["message"] or ""}, timeout=10)
+        request = {"op": "troubleshoot_reply", "id": job_id, "reply_id": str(uuid.uuid4())}
+        request.update({"reply": reply} if action is None else {"action": action})
+        answer = transport.request(request, timeout=15)
+        if not answer.get("ok"):
+            raise RuntimeError(answer.get("error") or "The Pi did not accept the answer")
+        self.event(f"Troubleshooting {job_id}: " + ("stopped by you" if action == "cancel" else "your answer was sent"))
+        self.wake.set()
+        return answer
 
     def voice_status(self):
         with self._lock:

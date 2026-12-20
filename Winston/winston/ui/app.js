@@ -90,6 +90,58 @@
     return "Connecting";
   }
 
+  // Troubleshooting: Winston's question waits here for Craige's answer, and each session keeps its record.
+  // Redrawn only when a session changes, so a half-typed answer is never wiped by the refresh.
+  const answerDrafts = {};
+  let troubleKey = null;
+  const TROUBLE_TAGS = {
+    needs_input: ["warn", "YOUR ANSWER"], running: ["", "WORKING"], completed: ["ok", "FINISHED"],
+    partial: ["warn", "NOT RESOLVED"], failed: ["bad", "FAILED"],
+  };
+  function renderTroubleshooting(list) {
+    const key = JSON.stringify(list || []);
+    if (key === troubleKey) return;
+    troubleKey = key;
+    const box = $("troubleshooting");
+    if (!list || !list.length) {
+      box.innerHTML = '<p class="muted">Nothing is being troubleshot. When you tell Winston something isn’t working, his questions appear here one at a time.</p>';
+      return;
+    }
+    const record = (label, rows) => rows && rows.length
+      ? `<details><summary>${esc(label)} (${rows.length})</summary><ul>${rows.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></details>` : "";
+    box.innerHTML = list.map((t) => {
+      const [cls, label] = TROUBLE_TAGS[t.status] || ["", String(t.status || "").replace("_", " ").toUpperCase()];
+      const ask = t.waiting
+        ? `<p><strong>${esc(t.question)}</strong></p>
+           <textarea class="answer" data-answer="${esc(t.id)}" rows="2" maxlength="1000" placeholder="Type your answer">${esc(answerDrafts[t.id] || "")}</textarea>
+           <div class="row"><button class="button primary" data-send="${esc(t.id)}">Send answer</button>
+           <button class="button secondary" data-stop="${esc(t.id)}">Stop troubleshooting</button></div>`
+        : (t.outcome ? `<p>${esc(t.outcome)}</p>` : "");
+      return `<div class="job"><div class="job-head"><strong>${esc(t.symptom || "Troubleshooting")}</strong><span class="tag ${cls}">${esc(label)}</span></div>
+        <div class="job-id">${esc(t.id)}${t.app ? " · " + esc(t.app) : ""}${t.goal ? " · trying to " + esc(t.goal) : ""}</div>
+        ${ask}${record("You told Winston", t.told)}${record("Winston checked", t.checked)}${record("Winston found", t.found)}</div>`;
+    }).join("");
+    box.querySelectorAll("[data-answer]").forEach((a) => { a.oninput = () => { answerDrafts[a.dataset.answer] = a.value; }; });
+    box.querySelectorAll("[data-send]").forEach((b) => b.onclick = async () => {
+      const id = b.dataset.send, text = (answerDrafts[id] || "").trim();
+      if (!text) return toast("Type your answer first");
+      b.disabled = true;
+      const d = await act("troubleshoot-reply", { job_id: id, reply: text });
+      if (!d) { b.disabled = false; return; }
+      delete answerDrafts[id];
+      const field = box.querySelector(`[data-answer="${CSS.escape(id)}"]`);
+      if (field) { field.value = ""; field.disabled = true; }
+      b.textContent = "Sent";
+      toast(d.message);
+    });
+    box.querySelectorAll("[data-stop]").forEach((b) => b.onclick = async () => {
+      if (!confirm("Stop troubleshooting this problem? Winston will close it and keep the record.")) return;
+      b.disabled = true;
+      const d = await act("troubleshoot-reply", { job_id: b.dataset.stop, action: "cancel" });
+      if (d) toast(d.message); else b.disabled = false;
+    });
+  }
+
   function renderJobs(jobs) {
     if (!jobs.length) return '<p class="muted">No jobs yet.</p>';
     return jobs.map((j) => {
@@ -111,7 +163,7 @@
       }
       if (j.status === "waiting_folder") body += `<div class="row"><button class="button primary" data-goto2="setup">Choose folder again</button></div>`;
       const info = `delivered ${j.deliveries}× · ${j.reported ? "reported to Pi" : "result not yet reported"}`;
-      return `<div class="job"><div class="job-head"><strong>${esc({ azores_financials_draft: "Unit 3 Azores financials", doc_search: "Document search", doc_retrieve: "Retrieve document" }[j.kind] || j.kind)}</strong><span class="tag ${tagCls}">${esc(j.status.replace("_", " ").toUpperCase())}</span></div>
+      return `<div class="job"><div class="job-head"><strong>${esc({ azores_financials_draft: "Unit 3 Azores financials", doc_search: "Document search", doc_retrieve: "Retrieve document", troubleshoot: "Troubleshooting" }[j.kind] || j.kind)}</strong><span class="tag ${tagCls}">${esc(j.status.replace("_", " ").toUpperCase())}</span></div>
         <div class="job-id">${esc(j.id)} · ${esc(info)}</div>${body}</div>`;
     }).join("");
   }
@@ -150,6 +202,7 @@
       button.onclick = () => act("approval-confirm", { approval_id: button.dataset.approve }, "Exact action confirmed"));
     document.querySelectorAll("[data-decline]").forEach(button =>
       button.onclick = () => act("approval-decline", { approval_id: button.dataset.decline }, "Action declined"));
+    renderTroubleshooting(s.troubleshooting);
     $("cameraChecks").checked = !!camera.requested;
     $("cameraTag").textContent = String(camera.pi_status || "off").replace("_", " ").toUpperCase();
     $("cameraTag").className = "tag " + (String(camera.pi_status || "").startsWith("pending") ? "warn" : "ok");
