@@ -98,6 +98,63 @@ def overlay_layout(bounds, with_panel: bool, content_height: int | None = None,
     return (x, y, width, height), eyes
 
 
+# ---- the activity card: smaller, see-through, never takes a click, and keeps away from the pointer
+ACTIVITY_WIDTH = 300
+ACTIVITY_MAX_HEIGHT = 230
+ACTIVITY_ALPHA = 0.86        # the plain (non-glass) card: a little more see-through than the dialogue card
+CORNERS = ("top_left", "bottom_left", "top_right", "bottom_right")   # it starts on the left and prefers it
+DODGE_PAUSE = 0.35           # seconds between moves, so it never flickers between corners
+# Seconds the last line stays up before the card fades. Its full record stays in Winston's window.
+FADE_AFTER = {"done": 8.0, "stopped": 8.0, "problem": 12.0, "waiting": 20.0}
+FADE_SECONDS = 0.6
+ACTIVITY_LABELS = {"working": "WORKING", "waiting": "WAITING FOR YOU", "talking": "SPEAKING",
+                   "done": "DONE", "stopped": "STOPPED", "problem": "COULDN'T FINISH"}
+ACTIVITY_HINTS = {"working": "Press Esc twice, or tap my head, to stop.",
+                  "talking": "Press Esc twice, or tap my head, to stop.",
+                  "waiting": "Open Winston's window to carry on."}
+
+
+def activity_layout(bounds, content_height=None, corner="top_left"):
+    """The activity card's (x, y, width, height) in one corner of the monitor."""
+    scale = bounds.scale_x
+    inset = round(INSET * scale)
+    width = min(round(ACTIVITY_WIDTH * scale), bounds.width - 2 * inset)
+    tallest = min(round(ACTIVITY_MAX_HEIGHT * scale), round(bounds.height * CARD_MAX_SHARE),
+                  bounds.height - 2 * inset)
+    height = min(content_height or tallest, tallest)
+    x = bounds.left + inset if corner.endswith("left") else bounds.right - inset - width
+    y = bounds.top + inset if corner.startswith("top") else bounds.bottom - inset - height
+    return x, y, width, height
+
+
+def dodge_corner(bounds, current, pointer_area, height=None):
+    """Where the card goes when the pointer comes near: the first free corner, left side first.
+
+    The card stays where it lands; it does not drift back, so it only moves when it has to.
+    """
+    for corner in CORNERS:
+        if corner == current:
+            continue
+        x, y, width, tall = activity_layout(bounds, height, corner)
+        if not _overlaps((x, y, x + width, y + tall), pointer_area):
+            return corner
+    return current
+
+
+class DoublePress:
+    """Two presses of a key within `window` seconds. One Esc is too common in other programs to mean stop."""
+
+    def __init__(self, window: float = 0.8):
+        self.window, self.last = window, None
+
+    def press(self, now: float) -> bool:
+        if self.last is not None and now - self.last <= self.window:
+            self.last = None
+            return True
+        self.last = now
+        return False
+
+
 def drag_area(anchor, pointer, scale: float = 1.0):
     """The box being dragged (or just the pointer), with room around it, as left, top, right, bottom."""
     margin = round(60 * scale)
@@ -206,6 +263,7 @@ class OverlayRenderer:
         self.evidence_open = True
         self.gaze = [(0.0, 0.0), (0.0, 0.0)]
         self.next_blink = time.time() + random.uniform(4.5, 7.5)
+        self.corner = "top_left"  # outlives a rebuild, so hiding for a screenshot doesn't send it home
         self._forget_card()
 
     def _forget_card(self):
@@ -217,6 +275,12 @@ class OverlayRenderer:
         self.evidence_images = []
         self.shown_text = ""
         self.drag_anchor = None
+        self.activity = False
+        self.hint = None
+        self.moved_at = 0.0
+        self.fade_at = None
+        self.esc_down = False
+        self.escape = DoublePress()
 
     def run(self):
         _use_monitor_pixels()
@@ -255,20 +319,32 @@ class OverlayRenderer:
 
     def _render(self):
         state = self.state
-        if state.phase == "idle":
+        if state.phase == "idle" or state.hidden:
             self._destroy_card()
+            if not state.hidden:
+                self.corner = "top_left"
         else:
             compact = state.phase in PILL_WIDTHS
+            activity = state.phase in ACTIVITY_LABELS
             # While selecting, the foreground window is the crosshair sheet across every monitor.
             bounds = pointer_monitor() if state.phase == "selecting" else active_monitor()
-            key = (state.phase if compact else "card", bounds.scale_x)
+            key = (state.phase if compact else "activity" if activity else "card", bounds.scale_x)
             if key != self.card_key:
                 self._destroy_card()
                 self._build_card(key, bounds, compact)
-            self.status.configure(text=state.phase.replace("_", " ").upper())
-            if not compact:
-                self._update_response(state.dialogue or "Preparing screen analysis…")
-                self._update_evidence(state)
+            if activity:
+                self.status.configure(text=ACTIVITY_LABELS[state.phase])
+                self._update_response(state.dialogue or "…")
+                self._update_hint(ACTIVITY_HINTS.get(state.phase, ""))
+                # A finished task's last line stays up, then fades; anything new brings the card back.
+                delay = FADE_AFTER.get(state.phase)
+                self.fade_at = time.time() + delay if delay else None
+                self._set_alpha(1.0)
+            else:
+                self.status.configure(text=state.phase.replace("_", " ").upper())
+                if not compact:
+                    self._update_response(state.dialogue or "Preparing screen analysis…")
+                    self._update_evidence(state)
             self._position(bounds)
         if state.painted:
             self.root.update_idletasks()
@@ -310,15 +386,22 @@ class OverlayRenderer:
             self._click_through()
             return
 
-        card.bind("<Escape>", lambda _event: self._close_from_ui())
-        card.bind("<Button-1>", lambda _event: card.focus_force())
-        self._button(header, "✕", self._close_from_ui, 12).pack(side="right", padx=self._px(8))
+        self.activity = key[0] == "activity"
+        if self.activity:
+            # Nothing to click: it slides away from the pointer, and he stops Winston with Esc twice or a tap.
+            self.hint = tk.Label(card, text="", fg=MUTED, bg=surface, bd=0, anchor="w", justify="left",
+                                 font=self._font(12, family=LABEL_FONT))
+            self.hint.pack(side="bottom", fill="x", padx=self._px(PAD), pady=(0, self._px(10)))
+        else:
+            card.bind("<Escape>", lambda _event: self._close_from_ui())
+            card.bind("<Button-1>", lambda _event: card.focus_force())
+            self._button(header, "✕", self._close_from_ui, 12).pack(side="right", padx=self._px(8))
 
-        self.evidence = tk.Frame(card, bg=surface)
-        tk.Frame(self.evidence, bg=HAIRLINE, height=1).pack(fill="x", padx=self._px(PAD))
-        self.evidence_toggle = self._button(self.evidence, "", self._toggle_evidence, 11)
-        self.evidence_toggle.pack(anchor="w", padx=self._px(PAD - 6), pady=self._px(4))
-        self.thumbs = tk.Frame(self.evidence, bg=surface)
+            self.evidence = tk.Frame(card, bg=surface)
+            tk.Frame(self.evidence, bg=HAIRLINE, height=1).pack(fill="x", padx=self._px(PAD))
+            self.evidence_toggle = self._button(self.evidence, "", self._toggle_evidence, 11)
+            self.evidence_toggle.pack(anchor="w", padx=self._px(PAD - 6), pady=self._px(4))
+            self.thumbs = tk.Frame(self.evidence, bg=surface)
 
         body = self.body = tk.Frame(card, bg=surface)
         body.pack(fill="both", expand=True, padx=(self._px(PAD), self._px(5)),
@@ -336,6 +419,10 @@ class OverlayRenderer:
         self.dialogue.tag_configure("earlier", foreground=MUTED)
         self.dialogue.configure(state="disabled")
         self.dialogue.pack(side="left", fill="both", expand=True)
+        if self.activity:
+            self.dialogue.configure(spacing3=self._px(7))  # a little air between subtitle lines
+            self._click_through()
+            self._set_alpha(1.0)
         # Text only wraps, and so can only be measured, in a mapped window.
         card.geometry("+-32000+-32000")
         card.deiconify()
@@ -359,13 +446,36 @@ class OverlayRenderer:
         alpha = 255 if self.surface == GLASS_SURFACE else round(SOLID_ALPHA * 255)
         win32gui.SetLayeredWindowAttributes(self.hwnd, 0, alpha, win32con.LWA_ALPHA)
 
+    def _set_alpha(self, fraction: float):
+        """The activity card's opacity: its normal see-through level times `fraction` (for fading)."""
+        if not (self.card and self.activity):
+            return
+        import win32con
+        import win32gui
+
+        base = 1.0 if self.surface == GLASS_SURFACE else ACTIVITY_ALPHA
+        win32gui.SetLayeredWindowAttributes(
+            self.hwnd, 0, max(0, min(255, round(base * fraction * 255))), win32con.LWA_ALPHA)
+
+    def _update_hint(self, text):
+        if self.hint is not None:
+            self.hint.configure(text=text)
+            if text:
+                self.hint.pack(side="bottom", fill="x", padx=self._px(PAD), pady=(0, self._px(10)),
+                               before=self.body)
+            else:
+                self.hint.pack_forget()
+
     def _update_response(self, text):
         """Show the conversation with the newest part bright and scrolled to its start."""
         if text == self.shown_text:
             return
-        earlier = len(self.shown_text) + 2 if (
-            self.shown_text and text.startswith(self.shown_text + "\n\n")) else 0
-        self.shown_text = text
+        shown, self.shown_text = self.shown_text, text
+        if self.activity:  # subtitles: one line each, only the newest bright
+            text = text.replace("\n\n", "\n")
+            earlier = text.rfind("\n") + 1
+        else:
+            earlier = len(shown) + 2 if shown and text.startswith(shown + "\n\n") else 0
         self.dialogue.configure(state="normal")
         self.dialogue.delete("1.0", "end")
         self.dialogue.insert("end", text[:earlier], "earlier")
@@ -440,6 +550,11 @@ class OverlayRenderer:
     # ---- placement and motion
 
     def _position(self, bounds):
+        if self.activity:
+            self._place_activity(self._activity_height())
+            self.dialogue.yview("newest")
+            self._animate()
+            return
         compact = self.dialogue is None
         avoid = self.state.selection_bounds
 
@@ -461,6 +576,50 @@ class OverlayRenderer:
         self._animate()
         if compact:
             self.card.deiconify()
+
+    def _place_activity(self, height=None):
+        x, y, width, tall = activity_layout(self.bounds, height, self.corner)
+        self.card.geometry(f"{width}x{tall}+{x}+{y}")
+        self.card.update_idletasks()
+
+    def _activity_height(self):
+        """Wrap the subtitles at the card's real width, then size the card to fit them."""
+        self._place_activity()
+        text = int(self.dialogue.tk.call(self.dialogue, "count", "-update", "-ypixels", "1.0", "end"))
+        hint = self.hint.winfo_reqheight() + self._px(10) if self.hint.winfo_ismapped() else 0
+        return self.header.winfo_reqheight() + text + self._px(12) + hint
+
+    def _activity_tick(self, pointer, now):
+        """Keep away from the pointer, listen for Esc twice, and fade a finished task."""
+        import win32api
+        import win32con
+
+        if win32api.GetAsyncKeyState(win32con.VK_LBUTTON) < 0:
+            self.drag_anchor = self.drag_anchor or pointer
+        else:
+            self.drag_anchor = None
+        area = drag_area(self.drag_anchor, pointer, self.scale)
+        x, y = self.card.winfo_rootx(), self.card.winfo_rooty()
+        here = (x, y, x + self.card.winfo_width(), y + self.card.winfo_height())
+        if _overlaps(here, area) and now - self.moved_at >= DODGE_PAUSE:
+            corner = dodge_corner(self.bounds, self.corner, area, self.card.winfo_height())
+            if corner != self.corner:
+                self.corner, self.moved_at = corner, now
+                self._place_activity(self.card.winfo_height())
+
+        down = win32api.GetAsyncKeyState(win32con.VK_ESCAPE) < 0
+        if down and not self.esc_down and self.state.phase in ("working", "talking") and self.escape.press(now):
+            from . import screenoverlay
+            screenoverlay.request_stop("esc")
+        self.esc_down = down
+
+        if self.fade_at is not None and now >= self.fade_at:
+            left = 1 - (now - self.fade_at) / FADE_SECONDS
+            if left <= 0:
+                self._destroy_card()
+                self.corner = "top_left"   # the next task starts back on the left
+            else:
+                self._set_alpha(left)
 
     def _animate(self):
         if not self.card:
@@ -493,7 +652,9 @@ class OverlayRenderer:
                 self.eyes.configure(image=self.eyes_photo)
             else:
                 self.eyes_photo.paste(image)
-        if self.state.phase == "selecting":
+        if self.activity:
+            self._activity_tick(pointer, now)
+        elif self.state.phase == "selecting":
             self._clear_the_drag(pointer)
             # The crosshair sheet is topmost too and may open after the pill.
             win32gui.SetWindowPos(self.hwnd, -1, 0, 0, 0, 0, 0x0013)  # no size, move or activate

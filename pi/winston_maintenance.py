@@ -108,7 +108,7 @@ def compose(gateway, start, end, weekly):
             continue
         group = GROUPS.get(job.get("kind"), "other tools")
         status = job.get("status")
-        if status not in {"completed", "partial", "failed", "rejected"}:
+        if status not in {"completed", "partial", "failed", "rejected", "cancelled"}:
             continue
         outcomes[status] += 1
         activities[group] += 1
@@ -118,6 +118,8 @@ def compose(gateway, start, end, weekly):
     lines = [f"{title} {start:%d %b}: {sum(activities.values())} finished jobs on Craige’s worker.",
              f"{outcomes['completed']} completed, {outcomes['partial']} partial, "
              f"{outcomes['failed']} failed, {outcomes['rejected']} rejected."]
+    if outcomes["cancelled"]:
+        lines.append(f"Craige stopped {outcomes['cancelled']} at his desk.")
     def top(counts):
         return ", ".join(f"{name} ({count})" for name, count in counts.most_common(3))
     if activities:

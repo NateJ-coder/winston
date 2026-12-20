@@ -91,6 +91,17 @@ def main(argv=None):
     app.tray = tray
     desktop = DesktopHelper(app)
     app.desktop = desktop
+
+    def stop_winston(how):
+        """Esc pressed twice while the activity card shows work or speech. (A head tap reaches the job directly.)"""
+        if worker.cancel_current(how):
+            return
+        desktop.voice.interrupt()
+        worker.stop_speaking(how)
+
+    from . import screenoverlay
+    screenoverlay.on_stop(stop_winston)
+    screenoverlay.enable_activity()
     indexer = IndexWorker(cfg, worker.event)
     app.indexer = indexer
 

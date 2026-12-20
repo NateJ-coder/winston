@@ -12,7 +12,7 @@ import time
 
 from . import paths
 
-TERMINAL = {"completed", "partial", "failed", "rejected"}
+TERMINAL = {"completed", "partial", "failed", "rejected", "cancelled"}   # cancelled: stopped by Craige at the desk
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -123,14 +123,14 @@ class Store:
     def unfinished(self, source):
         with self._lock:
             rows = self._db.execute(
-                "SELECT * FROM jobs WHERE source=? AND status NOT IN ('completed','partial','failed','rejected')"
+                "SELECT * FROM jobs WHERE source=? AND status NOT IN ('completed','partial','failed','rejected','cancelled')"
                 " ORDER BY created", (source,)).fetchall()
         return [_row(r) for r in rows]
 
     def unreported(self, source):
         with self._lock:
             rows = self._db.execute(
-                "SELECT * FROM jobs WHERE source=? AND reported=0 AND status IN ('completed','partial','failed','rejected')",
+                "SELECT * FROM jobs WHERE source=? AND reported=0 AND status IN ('completed','partial','failed','rejected','cancelled')",
                 (source,)).fetchall()
         return [_row(r) for r in rows]
 

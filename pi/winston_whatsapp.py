@@ -538,10 +538,12 @@ class WhatsappGateway:
             ).fetchall()
             for conversation in rows:
                 status = job_status(str(self.state_dir), conversation["job_id"])
-                if status["state"] not in ("completed", "partial", "failed", "rejected"):
+                if status["state"] not in ("completed", "partial", "failed", "rejected", "cancelled"):
                     continue
                 result = status.get("result") or {}
-                if status["kind"] in ("doc_search", "filepath_search") and status["state"] in ("completed", "partial"):
+                if status["state"] == "cancelled":
+                    message = "You stopped that at your desk, so I didn't finish it."
+                elif status["kind"] in ("doc_search", "filepath_search") and status["state"] in ("completed", "partial"):
                     message = self._search_result(status)
                 elif status["state"] == "completed":
                     attachment = (result.get("attachment") or {}).get("name", "")

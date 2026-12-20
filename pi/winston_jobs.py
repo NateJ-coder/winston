@@ -60,7 +60,7 @@ DESCRIBE_KIND = "screen_describe_latest"
 TROUBLESHOOT_KIND = "troubleshoot"
 MAX_DESCRIPTION = 500           # same limits the worker enforces (winston/jobs/documents.py)
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
-TERMINAL = {"completed", "partial", "failed", "rejected"}
+TERMINAL = {"completed", "partial", "failed", "rejected", "cancelled"}   # cancelled: stopped at the desk
 CATALOG_VERSION = "winston-release-2026-12-07.1"
 RELEASE_TOOLS = {
     "doc_search": {"kind": SEARCH_KIND, "access": "read", "approval": "none",
@@ -898,6 +898,7 @@ STATE_TEXT = {
     "partial": "Finished with PARTIAL coverage",
     "failed": "Failed",
     "rejected": "Rejected by the device",
+    "cancelled": "Stopped at the desk",
 }
 
 

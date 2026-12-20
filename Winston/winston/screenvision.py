@@ -39,7 +39,10 @@ def inspect_screen(*, display=0, foreground=False, language="eng", retain=False,
     stage = Path(tempfile.mkdtemp(prefix="screen-", dir=paths.analysis_dir()))
     image_path = stage / "capture.png"
     try:
-        image = ImageGrab.grab(bbox=geometry, all_screens=not display and not foreground)
+        from . import screenoverlay
+
+        with screenoverlay.out_of_sight():  # Winston's activity card is not part of what he sees
+            image = ImageGrab.grab(bbox=geometry, all_screens=not display and not foreground)
         image.save(image_path, "PNG")
         sha256 = hashlib.sha256(image_path.read_bytes()).hexdigest()
         vision = None

@@ -74,6 +74,7 @@ class Gate:
             if j["state"] == "queued" or (j["state"] == "leased" and j.get("lease_until", 0) < now):
                 j["state"] = "leased"
                 j["lease_until"] = now + LEASE_SECONDS
+                j["leased_at"] = now
                 j["deliveries"] = j.get("deliveries", 0) + 1
                 self._write(f, j)
                 return {"id": j["id"], "kind": j["kind"], "params": j["params"]}
@@ -91,6 +92,7 @@ class Gate:
                         action=reply.get("action"),
                     )
                     j["lease_until"] = now + LEASE_SECONDS
+                    j["leased_at"] = now
                     j["deliveries"] = j.get("deliveries", 0) + 1
                     self._write(f, j)
                     return {"id": j["id"], "kind": j["kind"], "params": params}
@@ -121,6 +123,33 @@ class Gate:
             events.append({"id": event["id"], "kind": event["kind"], "at": event["at"],
                            "payload": event.get("payload", {})})
         return events
+
+    def _tap_to_stop(self, job) -> bool:
+        """Consume one single tap made since this job was handed to the PC, as a request to stop it.
+
+        The worker does not poll for events while a job runs, so the tap is answered here, on the job's
+        next progress report. The tap is acknowledged for this device and marked, so it never also
+        toggles listening once the job has ended. A single tap on a resting Winston arrives as a wake
+        event; during a job it still means stop, as his card says. Double taps and holds are left alone.
+        """
+        since = job.get("leased_at") or 0
+        folder = self.dir / "events"
+        for f in sorted(folder.glob("*.json")) if folder.exists() else ():
+            event = json.loads(f.read_text())
+            single = event.get("kind") == "touch_pressed" or (
+                event.get("kind") == "winston_wake"
+                and (event.get("payload") or {}).get("wake_gesture") == "one")
+            if (not single or event.get("at", 0) < since
+                    or event.get("device") not in (None, self.device)
+                    or self.device in (event.get("acked_by") or [])):
+                continue
+            event.setdefault("acked_by", []).append(self.device)
+            event["state"] = "acked" if event.get("device") == self.device else "pending"
+            event["acked_at"] = time.time()
+            event["used_as"] = {"stop_job": job["id"]}
+            self._write(f, event)
+            return True
+        return False
 
     def _next_approvals(self, limit=8):
         approvals = []
@@ -345,11 +374,15 @@ class Gate:
             # Recorded so the operator can see the current step or a question the worker is waiting on
             # (needs_input / waiting_folder). Never changes the job state.
             f, j = self._own_job(msg)
+            stop = False
             if f and j["state"] != "done":
                 j["progress"] = {"status": str(msg.get("status", ""))[:40], "text": str(msg.get("text", ""))[:500],
                                  "at": time.time()}
                 self._write(f, j)
-            return {"ok": True}
+                if j["progress"]["status"] == "running":
+                    stop = self._tap_to_stop(j)
+            # A single tap on Winston's head while this job runs asks the PC to stop it.
+            return {"ok": True, "stop": stop}
         if op == "reply_ack":
             f, j = self._own_job(msg)
             reply_id = str(msg.get("reply_id", ""))

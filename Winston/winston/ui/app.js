@@ -145,7 +145,7 @@
   function renderJobs(jobs) {
     if (!jobs.length) return '<p class="muted">No jobs yet.</p>';
     return jobs.map((j) => {
-      const tagCls = { completed: "ok", failed: "bad", rejected: "bad", waiting_folder: "warn", needs_input: "warn", paused: "warn" }[j.status] || "";
+      const tagCls = { completed: "ok", failed: "bad", rejected: "bad", cancelled: "warn", waiting_folder: "warn", needs_input: "warn", paused: "warn" }[j.status] || "";
       const r = j.result;
       let body = `<p>${esc(j.message || "")}</p>`;
       if (r && j.kind !== "azores_financials_draft") {

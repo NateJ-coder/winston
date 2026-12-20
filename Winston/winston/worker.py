@@ -14,7 +14,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import touch
+from . import screenoverlay, touch
 from .jobs import azores, documents, files, microsoft, sendmail, troubleshoot
 from .store import TERMINAL, Store
 from .transport import (AuthFailed, DemoTransport, IdentityChanged, NotEnrolled, SimulatedPi, SshTransport,
@@ -37,6 +37,32 @@ JOB_KINDS = {azores.KIND: azores.run, documents.SEARCH_KIND: documents.run_searc
 JOB_APPROVALS = {files.OPEN_KIND: "ask", files.EDIT_KIND: "ask", files.OCR_KIND: "ask",
                  files.OBSERVE_KIND: "ask", files.WATCH_KIND: "ask",
                  files.DESCRIBE_KIND: "ask", troubleshoot.KIND: "ask", sendmail.KIND: "ask"}
+
+# What the activity card says when a task starts. Plain words, the way Winston would say it.
+TASK_TITLES = {
+    documents.SEARCH_KIND: "Searching your documents",
+    files.SEARCH_KIND: "Searching the file index",
+    documents.RETRIEVE_KIND: "Checking a document",
+    files.OPEN_KIND: "Opening a file",
+    files.EDIT_KIND: "Editing a copy of a file",
+    files.NOTE_KIND: "Writing a summary note",
+    files.OCR_KIND: "Reading a scanned document",
+    files.OBSERVE_KIND: "Looking at your screen",
+    files.WATCH_KIND: "Watching your screen",
+    files.DESCRIBE_KIND: "Looking at what you selected",
+    files.STATUS_KIND: "Checking the file index",
+    troubleshoot.KIND: "Troubleshooting",
+    azores.KIND: "Preparing the Azores draft",
+    microsoft.KIND: "Checking your mailbox",
+    sendmail.KIND: "Sending the email",
+}
+STOP_CHECK_SECONDS = 3.0   # how often a long step asks the Pi whether his head was tapped
+
+
+class JobCancelled(azores.JobError):
+    """He asked Winston to stop: Esc twice at the desk, or a tap on Winston's head."""
+    status = "cancelled"
+
 
 STATE_LABELS = {
     "starting": "Starting…",
@@ -200,6 +226,32 @@ class Worker:
                       "reason": reply.get("error") or "The Pi voice service is unavailable"}
         with self._lock:
             self._voice_status = status
+
+    def cancel_current(self, how: str) -> bool:
+        """Ask the running job to stop at its next step. False when no job is running."""
+        with self._lock:
+            current = self.current
+            if current is None:
+                return False
+            if current.get("cancel"):
+                return True
+            current["cancel"] = how
+        self.event(f"Stopping job {current['id']}: "
+                   + ("you pressed Esc twice" if how == "esc" else "you tapped Winston's head"))
+        screenoverlay.activity("working", "Stopping as soon as this step ends…")
+        return True
+
+    def stop_speaking(self, how: str):
+        """Ask the Pi to stop talking. Runs aside, so the desk never waits on the network."""
+        def run():
+            try:
+                self.voice_request("stop")
+            except (RuntimeError, ValueError, TransportError) as exc:
+                self.event(f"Winston could not be stopped mid-sentence: {exc}", "warn")
+
+        threading.Thread(target=run, name="winston-stop-speaking", daemon=True).start()
+        self.event("You asked Winston to stop speaking" + (" (Esc twice)" if how == "esc" else ""))
+        screenoverlay.activity("stopped", "Stopped speaking.")
 
     def set_touch_practice(self, enabled: bool):
         self._touch_practice_until = time.time() + 300 if enabled else 0.0
@@ -426,6 +478,17 @@ class Worker:
     def _on_event(self, transport, event):
         event_id = str(event.get("id", ""))
         kind = event.get("kind")
+        if kind == "winston_said":
+            # A line Winston is speaking on the Pi, shown as a subtitle on the activity card.
+            payload = event.get("payload") or {}
+            text = " ".join(str(payload.get("text") or "").split())[:600]
+            if payload.get("done"):
+                screenoverlay.activity("done", text)
+            elif text:
+                screenoverlay.activity("talking", text, fresh=bool(payload.get("first")))
+            if event_id:
+                transport.request({"op": "event_ack", "id": event_id}, timeout=10)
+            return
         if kind == "winston_wake":
             payload = event.get("payload") or {}
             camera_requested = bool(self.cfg.get("camera_checks_enabled", False))
@@ -531,6 +594,7 @@ class Worker:
         self.link_lost_during_job = False
         ctx = JobContext(self, transport, job)
         self.store.update(job["id"], status="running", message="Running")
+        screenoverlay.activity("working", TASK_TITLES.get(job["kind"], "Working on a task") + "…", fresh=True)
         try:
             result = runner(job["id"], job["params"], ctx)
             reused = bool(result.get("reused_existing_output"))
@@ -538,20 +602,30 @@ class Worker:
             if "draft_file" in result:
                 message = "Completed (existing output reused)" if reused else "Completed — draft prepared"
                 detail = f"Draft: {result['draft_file']}"
+                said = f"Draft ready: {Path(result['draft_file']).name}"
             else:
-                message = detail = result.get("headline", "Completed")
+                message = detail = said = result.get("headline", "Completed")
             self.store.update(job["id"], status=status, result=result, step=None, message=message)
             self.event(f"Job {job['id']} {status}. {detail}")
+            screenoverlay.activity("done", said)
+        except JobCancelled as e:
+            self.store.update(job["id"], status=e.status, step=None, message=str(e))
+            self.event(f"Job {job['id']} stopped at your request", "warn")
+            ctx.progress(e.status, str(e))
+            screenoverlay.activity("stopped", "Stopped. Winston's window shows what was done before that.")
         except azores.JobError as e:
             self.store.update(job["id"], status=e.status, message=str(e))
             self.event(f"Job {job['id']}: {e}", "warn")
             ctx.progress(e.status, str(e))
+            waiting = e.status in ("needs_input", "waiting_folder")
+            screenoverlay.activity("waiting" if waiting else "problem", str(e))
         except Exception as e:
             message = f"{type(e).__name__}: {e}"
             self.store.update(job["id"], status="failed", message=message)
             self.event(f"Job {job['id']} failed unexpectedly: {message}", "warn")
             log.exception("job %s failed unexpectedly", job["id"])
             ctx.progress("failed", message)
+            screenoverlay.activity("problem", "Something went wrong. The details are in Winston's window.")
         finally:
             self.current = None
         job = self.store.get(job["id"])
@@ -640,6 +714,7 @@ class JobContext:
         self.drafts_dir = cfg.get("drafts_dir")
         self.sender = cfg.get("sender")
         self.simulated = transport.simulated
+        self._progress_at = 0.0
 
     def log(self, text):
         self.w.event(text)
@@ -698,6 +773,14 @@ class JobContext:
             w.store.update(self.job["id"], status="running", message="Running")
             w._set_state("connected" if self.transport.simulated or getattr(self.transport, "proc", None)
                          else "reconnecting", self.transport.label)
+        current = w.current
+        # A long step still notices a tap on Winston's head: every few seconds it reports the step again,
+        # and the Pi answers whether he tapped.
+        if (current is not None and current.get("step") and not current.get("cancel")
+                and time.time() - self._progress_at >= STOP_CHECK_SECONDS):
+            self.progress("running", current["step"])
+        if current is not None and current.get("cancel"):
+            raise JobCancelled("Stopped at your request.")
 
     def step(self, name):
         self._checkpoint()
@@ -708,7 +791,10 @@ class JobContext:
             w.current["step"] = name
         w.store.update(self.job["id"], step=name)
         w.event(f"Job {self.job['id']}: {name}")
+        screenoverlay.activity("working", name)
         self.progress("running", name)
+        if w.current is not None and w.current.get("cancel"):  # tapped as this step began
+            raise JobCancelled("Stopped at your request.")
         if self.simulated and DEMO_STEP_DELAY:
             end = time.time() + DEMO_STEP_DELAY
             while time.time() < end:
@@ -718,9 +804,15 @@ class JobContext:
     def progress(self, status, text):
         if self.w.link_lost_during_job:
             return
+        if status == "running":
+            self._progress_at = time.time()
         try:
-            self.transport.request({"op": "progress", "id": self.job["id"], "status": status, "text": text},
-                                   timeout=10)
+            reply = self.transport.request(
+                {"op": "progress", "id": self.job["id"], "status": status, "text": text}, timeout=10)
         except TransportError as e:
             self.w.link_lost_during_job = True
             self.w._set_state("reconnecting", f"{e} — finishing the job locally", 0, None)
+            return
+        # The Pi answers a running step with whether he tapped Winston's head since the job began.
+        if status == "running" and isinstance(reply, dict) and reply.get("stop") is True:
+            self.w.cancel_current("tap")
