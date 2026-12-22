@@ -1,6 +1,6 @@
 # One session with the Pi on
 
-Everything that needs Winston's Pi, in an order that wastes no time. Written 22 December 2026. Nothing here has been run yet.
+Everything that needs Winston's Pi, in an order that wastes no time. Written 22 December 2026. The microphone part is done; see Results.
 
 ## Wiring
 
@@ -59,3 +59,14 @@ Jobs are only taken from the operator's number (his dad's). Nate's number gets s
 - Tap Winston's head during a task. It stops at the next step.
 
 Write what happened next to each line, and move faults to FEATURE-HANDOFFS.md.
+
+## Results
+
+22 December, 23:36, mics on the bench, music off:
+
+- `dtoverlay=googlevoicehat-soundcard` is in `/boot/firmware/config.txt` under `[all]`, with a backup beside it (`config.txt.before-mics-20261222-233615`). The driver was loaded by hand for the test; a restart hasn't been tried yet.
+- Both mics work, on card `sndrpigooglevoi`. The one with L/R to GND is the left channel (taps 6 to 21 dB louder there), the one with L/R to VDD is the right channel (10 to 31 dB).
+- They match within about 1 dB when he talks. Speech at an arm's length is about 10 dB above the quiet room, so the voice code needs gain.
+- There is a strong slow rumble below 200 Hz. Filter it out (high-pass at 100 to 200 Hz) before listening for speech.
+- Wire colours: green SCK, white 3.3 V, grey GND, purple WS, blue SD.
+- `ANTHROPIC_API_KEY`, `ELEVENLABS_API_KEY` and the Twilio secrets are in the Pi's encrypted store. None was tested. The touch sensor was not connected.
