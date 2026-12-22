@@ -1,8 +1,8 @@
-"""Typed state and single-writer controller for Winston's on-screen card.
+"""What Winston shows over other programs: typed state, changed from one place.
 
-Two families share the overlay. Screen analysis (selecting, watching, analysing, answering) owns it
-while it runs. Otherwise the activity card shows what Winston is doing or saying, and how to stop him:
-the task runner for jobs, and the notice card for what he says (his notifications too, while muted).
+One card at a time. Looking at the screen (selecting, watching, analysing, answering) owns it while that runs.
+Otherwise it shows what Winston is doing or saying, and how to stop him. Two small things have windows of
+their own, so they never replace the card: the microphone tag, and anything waiting for his answer.
 """
 from __future__ import annotations
 
@@ -12,14 +12,14 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 
-from .hud import MicTag
+from .hud import Ask, MicTag
 
-SCREEN_PHASES = {"selecting", "watching", "analyzing", "speaking", "ready"}
+SCREEN_PHASES = {"selecting", "watching", "analyzing", "speaking", "ready", "not_captured"}
+FINISHED_SCREEN = {"ready", "not_captured"}
 ACTIVITY_PHASES = {"working", "waiting", "talking", "notice", "done", "stopped", "problem"}
-STOPPABLE = {"working", "talking"}
-MAX_LINES = 8   # subtitles kept on the activity card; the full record is in Winston's window
-LOG_LINES = 12  # step log entries kept for the task runner
-ENDINGS = {"done": ("OK", "=="), "stopped": ("XX", "XX"), "problem": ("!!", "!!"), "waiting": ("OK", "??")}
+ENDINGS = {"done", "stopped", "problem", "waiting"}
+STOPPABLE = {"working", "talking", "watching"}
+MAX_LINES = 8   # lines kept on the card; the full record is in Winston's window
 
 
 @dataclass(frozen=True)
@@ -30,26 +30,20 @@ class OverlayState:
     selection_path: str | None = None
     watch_seconds: float = 0.0
     selection_bounds: tuple | None = None  # physical pixels; the card keeps off this area
-    hidden: bool = False  # the activity card steps aside while Winston takes a screenshot
+    hidden: bool = False  # the card steps aside while Winston takes a screenshot
     painted: threading.Event | None = field(default=None, compare=False)
-    # The activity card: which look, and for the task runner what it is running and how far it has got.
+    source: str = ""      # under an answer about the screen: who worked it out, and whether anything was sent
+    # What Winston is doing or saying.
     look: str = ""        # "task" or "notice"
     title: str = ""
-    call: str = ""
-    job: str = ""
-    log: tuple = ()       # (seconds since start, mark, text)
+    aside: str = ""       # a notification that arrived while he was working
     steps: int = 0
     expected: int = 0
     started: float = 0.0
     ended: float = 0.0
 
 
-def _settle(log: list, mark: str):
-    """Give the step that was running (marked >>) its outcome."""
-    for index in range(len(log) - 1, -1, -1):
-        if log[index][1] == ">>":
-            log[index] = (log[index][0], mark, log[index][2])
-            return
+BLANK = dict(dialogue="", whole_path=None, selection_path=None, watch_seconds=0.0, selection_bounds=None, source="")
 
 
 class OverlayController:
@@ -59,7 +53,9 @@ class OverlayController:
         self._lock = threading.Lock()
         self._thread = None
         self._stop_handlers = []
+        self._open_handler = None
         self._mic_until = 0.0
+        self._watch_stopped = threading.Event()
 
     @property
     def state(self) -> OverlayState:
@@ -92,11 +88,10 @@ class OverlayController:
                 self._thread = start_overlay(self._events)
         self._events.put(item)
 
+    # ---- looking at the screen
+
     def selecting(self):
-        self._publish(
-            phase="selecting", dialogue="", whole_path=None, selection_path=None,
-            watch_seconds=0.0, selection_bounds=None,
-        )
+        self._publish(phase="selecting", **BLANK)
         return self.stop_selecting
 
     def stop_selecting(self, timeout: float = 2.0) -> bool:
@@ -105,136 +100,124 @@ class OverlayController:
         Clears any phase: an answer published during the drag would be captured just the same.
         """
         painted = threading.Event()
-        self._publish(
-            phase="idle", dialogue="", whole_path=None, selection_path=None,
-            watch_seconds=0.0, selection_bounds=None, painted=painted,
-        )
+        self._publish(phase="idle", painted=painted, **BLANK)
         return painted.wait(timeout)
 
     def watching(self, seconds: float):
-        self._publish(
-            phase="watching",
-            dialogue="",
-            whole_path=None,
-            selection_path=None,
-            watch_seconds=seconds,
-            selection_bounds=None,
-        )
+        """Say that he is watching, for how long, and how to stop it. `watch_stopped` is set when he does."""
+        self._watch_stopped.clear()
+        self._publish(phase="watching", started=time.time(), ended=0.0, **{**BLANK, "watch_seconds": seconds})
         return self.stop_watching
 
     def stop_watching(self):
-        if self.state.phase == "watching":
-            self._publish(phase="idle", watch_seconds=0.0)
+        self._publish(only_over={"watching"}, phase="idle", watch_seconds=0.0)
+
+    @property
+    def watch_stopped(self) -> threading.Event:
+        return self._watch_stopped
 
     def selection(self, bundle: dict, dialogue: str):
-        whole = (bundle.get("whole_screen") or {}).get("path")
-        selected = (bundle.get("selection") or {}).get("path")
-        self._publish(
-            phase="analyzing",
-            dialogue=dialogue,
-            whole_path=whole,
-            selection_path=selected,
-            watch_seconds=0.0,
-            selection_bounds=tuple(bundle.get("physical_bounds") or ()) or None,
-        )
+        self._publish(phase="analyzing", **{
+            **BLANK, "dialogue": dialogue,
+            "whole_path": (bundle.get("whole_screen") or {}).get("path"),
+            "selection_path": (bundle.get("selection") or {}).get("path"),
+            "selection_bounds": tuple(bundle.get("physical_bounds") or ()) or None})
 
     def observation(self, dialogue: str, whole_path: str | None = None,
                     selection_path: str | None = None, phase="analyzing"):
-        self._publish(
-            phase=phase,
-            dialogue=dialogue,
-            whole_path=whole_path,
-            selection_path=selection_path,
-            watch_seconds=0.0,
-            selection_bounds=None,
-        )
+        self._publish(phase=phase, **{**BLANK, "dialogue": dialogue, "whole_path": whole_path,
+                                      "selection_path": selection_path})
 
-    def append(self, text: str, phase="speaking"):
+    def answer(self, text: str, source: str = "", about: str | None = None):
+        """The answer to what he showed. Dropped when he has closed the card or shown something else since."""
+        return self._apply(lambda current: None if current.phase != "analyzing" or current.selection_path != about
+                           else dict(phase="ready", dialogue=text.strip(), source=source))
+
+    def append(self, text: str, phase="speaking", source=""):
         text = text.strip()
         if not text:
             return self.state
-        current = self.state.dialogue
-        dialogue = f"{current}\n\n{text}" if current else text
-        return self._publish(phase=phase, dialogue=dialogue)
+        return self._apply(lambda current: dict(
+            phase=phase, source=source,
+            dialogue=f"{current.dialogue}\n\n{text}" if current.dialogue and current.phase in SCREEN_PHASES else text))
 
     def close(self):
-        return self._publish(
-            phase="idle", dialogue="", whole_path=None,
-            selection_path=None, watch_seconds=0.0, selection_bounds=None,
-        )
+        return self._publish(phase="idle", **BLANK)
 
-    # ---- the activity card: what Winston is doing or saying, and how to stop him
+    # ---- what Winston is doing or saying, and how to stop him
 
     activity_enabled = False   # only the running app turns it on, so tests and tools never draw it
 
     def activity(self, phase: str, text: str = "", *, fresh: bool = False, task: dict | None = None,
-                 note: str | None = None):
-        """Show a step, a result or a spoken line. Never covers screen analysis, which owns the card.
+                 note: bool = False):
+        """Show a step, a result or a spoken line. Never covers looking at the screen, which owns the card.
 
-        `fresh` starts a new card; `task` then describes it (title, call, job, expected steps). A
-        working line is a step unless `note` gives it another mark for the step log.
+        `fresh` starts a new card. `task` sets its title and how many steps to expect. A `note` is shown
+        without counting as a step.
         """
         if not self.activity_enabled or phase not in ACTIVITY_PHASES:
             return None
         text = " ".join(str(text or "").split())
+        info = task or {}
 
         def build(current):
             now = time.time()
             starts = fresh or (phase in ("talking", "notice") and current.phase != phase)  # speech gets its own card
-            # Something new may replace a finished screen answer (its record is in Winston's window), but
-            # a stray step may not, and nothing covers a capture or analysis that is still going.
-            if current.phase not in ACTIVITY_PHASES | {"idle"} | ({"ready"} if starts else set()):
+            # Something new may replace a finished answer about the screen (its record is in Winston's window),
+            # but a stray step may not, and nothing covers a capture or analysis that is still going.
+            if current.phase not in ACTIVITY_PHASES | {"idle"} | (FINISHED_SCREEN if starts else set()):
                 return None
-            new = starts or current.phase not in ACTIVITY_PHASES
-            if new:
-                info = task or {}
+            if starts or current.phase not in ACTIVITY_PHASES:
                 look = "notice" if phase in ("talking", "notice") else "task"
-                meta = {"look": look, "title": str(info.get("title") or (text if look == "task" else "")),
-                        "call": str(info.get("call") or ""), "job": str(info.get("job") or ""), "log": [],
-                        "steps": 0, "expected": int(info.get("expected") or 0), "started": now, "ended": 0.0}
-                lines = []
+                meta = {"look": look, "title": text if look == "task" else "", "aside": "", "steps": 0,
+                        "expected": int(info.get("expected") or 0), "started": now, "ended": 0.0}
+                lines, new = [], True
             else:
-                meta = {"look": current.look or "task", "title": current.title, "call": current.call,
-                        "job": current.job, "log": list(current.log), "steps": current.steps,
-                        "expected": current.expected, "started": current.started, "ended": current.ended}
-                lines = [line for line in current.dialogue.split("\n\n") if line]
-            if text and note != "**" and (not lines or lines[-1] != text):
+                meta = {"look": current.look or "task", "title": current.title, "aside": current.aside,
+                        "steps": current.steps, "expected": current.expected,
+                        "started": current.started, "ended": current.ended}
+                lines, new = [line for line in current.dialogue.split("\n\n") if line], False
+            if info.get("title"):
+                meta["title"] = str(info["title"])
+            if text and (not lines or lines[-1] != text):
                 lines.append(text)
-            log, seconds = meta["log"], round(now - meta["started"], 1)
-            if phase in ("working", "talking", "notice"):
-                meta["ended"] = 0.0
-            if meta["look"] == "task" and phase == "working" and text and not new:
-                if note:
-                    log.append((seconds, note, text))
-                elif not (log and log[-1][1:] == (">>", text)):
-                    _settle(log, "OK")
-                    log.append((seconds, ">>", text))
+                if meta["look"] == "task" and phase == "working" and not new and not note:
                     meta["steps"] += 1
-            elif phase in ENDINGS:
-                if meta["look"] == "task":
-                    settle, mark = ENDINGS[phase]
-                    _settle(log, settle)
-                    if text:
-                        log.append((seconds, mark, text))
-                meta["ended"] = meta["ended"] or now
-            meta["log"] = tuple(log[-LOG_LINES:])
-            return dict(phase=phase, dialogue="\n\n".join(lines[-MAX_LINES:]), whole_path=None,
-                        selection_path=None, watch_seconds=0.0, selection_bounds=None,
+            if phase in ENDINGS:
+                meta["ended"], meta["aside"] = meta["ended"] or now, ""
+            else:
+                meta["ended"] = 0.0
+            return dict(phase=phase, **{**BLANK, "dialogue": "\n\n".join(lines[-MAX_LINES:])},
                         hidden=current.hidden and current.phase in ACTIVITY_PHASES,  # a capture may be under way
                         **meta)
 
         return self._apply(build)
 
     def notice(self, title: str, text: str):
-        """One of Winston's notifications, shown because he is muted. None when it could not be shown.
+        """One of Winston's notifications. None when it could not be shown, so the caller uses a Windows one.
 
-        While a task runs, the notice joins the task runner's log instead of replacing it.
+        While a task runs, it joins the card instead of replacing it.
         """
         if not self.activity_enabled:
             return None
-        if self.state.phase == "working":
-            return self.activity("working", f"{title}: {text}" if title else text, note="**")
+        said = " ".join(f"{title}: {text}".split() if title else text.split())
+        if joined := self._apply(lambda current: dict(aside=said, hidden=current.hidden)
+                                 if current.phase == "working" else None):
+            return joined
         return self.activity("notice", text, task={"title": title})
+
+    # ---- what waits for him, and the microphone
+
+    def ask(self, key: str, title: str, label: str = "I need your OK", seconds: float = 600.0) -> bool:
+        """Show something that needs his answer until `answered` is called or the time is up."""
+        if not self.activity_enabled:
+            return False
+        self._send(Ask(key, " ".join(title.split()), label, time.time() + seconds))
+        return True
+
+    def answered(self, key: str):
+        if self.activity_enabled:
+            self._send(Ask(key))
 
     def mic(self, text: str) -> bool:
         """Flash "Mic on" or "Mic off" in the corner. It has its own small window, so it never replaces
@@ -255,7 +238,7 @@ class OverlayController:
 
     @contextmanager
     def out_of_sight(self, timeout: float = 2.0):
-        """Keep the activity card and the mic tag out of a screenshot. The card comes back afterwards."""
+        """Keep the card and the mic tag out of a screenshot. The card comes back afterwards."""
         self._clear_mic(timeout)
         current = self.state
         if current.phase not in ACTIVITY_PHASES or current.hidden:
@@ -274,14 +257,25 @@ class OverlayController:
         self._stop_handlers.append(handler)
 
     def request_stop(self, how: str) -> bool:
-        if self.state.phase not in STOPPABLE:
+        phase = self.state.phase
+        if phase not in STOPPABLE:
             return False
+        if phase == "watching":
+            self._watch_stopped.set()
         for handler in list(self._stop_handlers):
             try:
                 handler(how)
             except Exception:  # one broken handler must not keep the others from stopping
                 pass
         return True
+
+    def on_open(self, handler):
+        """`handler()` runs when he clicks something that waits for him."""
+        self._open_handler = handler
+
+    def request_open(self):
+        if self._open_handler:
+            threading.Thread(target=self._open_handler, name="winston-open", daemon=True).start()
 
 
 _controller = OverlayController()
@@ -291,24 +285,26 @@ def enable_activity(enabled: bool = True):
     _controller.activity_enabled = enabled
 
 
-def activity(phase: str, text: str = "", *, fresh: bool = False, task: dict | None = None,
-             note: str | None = None):
+def activity(phase: str, text: str = "", *, fresh: bool = False, task: dict | None = None, note: bool = False):
     return _controller.activity(phase, text, fresh=fresh, task=task, note=note)
 
 
 def notice(title: str, text: str):
-    """Show one of Winston's notifications on the card (he is muted). None when it could not be shown."""
+    """Show one of Winston's notifications on the card. None when it could not be shown."""
     return _controller.notice(title, text)
+
+
+def ask(key: str, title: str, label: str = "I need your OK", seconds: float = 600.0) -> bool:
+    return _controller.ask(key, title, label, seconds)
+
+
+def answered(key: str):
+    _controller.answered(key)
 
 
 def mic(text: str) -> bool:
     """Flash the microphone tag. False when it could not be shown."""
     return _controller.mic(text)
-
-
-def subtitle(text: str):
-    """A line Winston is saying, shown as it is spoken."""
-    return _controller.activity("talking", text)
 
 
 def out_of_sight(timeout: float = 2.0):
@@ -323,6 +319,14 @@ def request_stop(how: str) -> bool:
     return _controller.request_stop(how)
 
 
+def on_open(handler):
+    _controller.on_open(handler)
+
+
+def request_open():
+    _controller.request_open()
+
+
 def selecting():
     return _controller.selecting()
 
@@ -331,16 +335,20 @@ def watching(seconds: float):
     return _controller.watching(seconds)
 
 
+def watch_stopped() -> threading.Event:
+    return _controller.watch_stopped
+
+
 def present_selection(bundle: dict):
-    _controller.selection(
-        bundle,
-        "I’ve captured the full-screen context and the selected region. "
-        "I’m comparing the focused area before I describe it.",
-    )
+    _controller.selection(bundle, "One moment. I'm looking at the part you chose.")
 
 
-def publish(dialogue: str, phase="speaking"):
-    return _controller.append(dialogue, phase)
+def answer(text: str, source: str = "", about: str | None = None):
+    return _controller.answer(text, source, about)
+
+
+def publish(dialogue: str, phase="speaking", source=""):
+    return _controller.append(dialogue, phase, source)
 
 
 def observation(dialogue: str, bundle: dict | None = None, phase="analyzing"):

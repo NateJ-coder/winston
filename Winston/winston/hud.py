@@ -1,60 +1,61 @@
-"""Winston's activity card, drawn as an image with its own transparency.
+"""Winston's on-screen cards, drawn as images.
 
-Two looks share the card:
+One look for everything he shows over other programs, in Winston's own colours (desk/assets/winston-theme.css):
 
-* task: the task runner. A projection on glass: a faint tint, glowing lines, slowly turning rings
-  around the step progress, the task's call and a timestamped step log.
-* notice: Winston talking. Spoken lines as subtitles, and his notifications while he is muted.
-  A darker, readable glass card with corner brackets and his eyes.
+* task: what he is doing, the step he is on, and the result.
+* notice: what he is saying, and his notifications. His picture is on it, so it's clear who is talking.
+* status: one line while he waits for a selection or watches the screen.
+* ask: something he can't do without an answer. The only card that takes a click.
 
-Everything here is plain drawing (PIL). The renderer in screenui puts the image on screen with
-per-pixel transparency; tests and previews use it without a screen.
+Rules: the first words say what is happening. Plain sentences, nothing under 14 px, a solid background so it
+reads over any page, and nothing that turns, blinks or glows. A shape goes with every colour.
+
+Everything here is plain drawing (PIL). screenui puts the image on screen; tests use it without one.
 """
 from __future__ import annotations
 
 import math
-import time
 from dataclasses import dataclass
 from functools import lru_cache
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-TASK_SIZE = (380, 248)          # logical pixels; multiplied by the monitor's scale
-NOTICE_WIDTH = 330
-NOTICE_HEIGHTS = (92, 240)      # shortest and tallest notice card
-PAD = 14
-SUPERSAMPLE = 3                 # curves are drawn larger and scaled down, so they stay smooth
+WIDTH = 376                     # logical pixels; multiplied by the monitor's scale
+PAD = 18
+RADIUS = 14
+SUPERSAMPLE = 4                 # shapes are drawn larger and scaled down, so they stay smooth
+AVATAR = (46, 58)
 
-GLASS = (8, 22, 32)
-CYAN = (120, 222, 255)
+SURFACE = (27, 45, 58)          # night blue
+SURFACE_ALPHA = 250
+EDGE = (92, 118, 134)
+TRACK = (62, 84, 99)
 IVORY = (245, 236, 220)
-DIM = (150, 196, 214)
-EARLIER = (196, 186, 170)
+SOFT = (201, 200, 192)          # second-level text; 9:1 on the surface
+SKY = (158, 204, 228)
 AMBER = (248, 196, 135)
-GREEN = (130, 246, 196)
-CORAL = (255, 128, 108)
-HALO = (2, 8, 12)
+GREEN = (164, 214, 152)
+CORAL = (246, 168, 144)
+SADDLE = (133, 84, 54)
+HALO = (2, 8, 12)               # the microphone tag's shadow
+GLASS = (8, 22, 32)             # and its glass
 
 PHASES = ("working", "waiting", "talking", "notice", "done", "stopped", "problem")
+STATUS_PHASES = ("selecting", "watching")
 NOTICE_PHASES = {"talking", "notice"}
-ACTIVE = {"working", "talking"}          # rings turn and the clock runs only while Winston is busy
-COLOURS = {"working": CYAN, "talking": CYAN, "notice": CYAN, "waiting": AMBER, "done": GREEN,
-           "stopped": AMBER, "problem": CORAL}
-LABELS = {"working": "WORKING", "waiting": "WAITING FOR YOU", "talking": "SPEAKING", "notice": "NOTICE",
-          "done": "DONE", "stopped": "STOPPED", "problem": "COULDN'T FINISH"}
-HINTS = {"working": "ESC TWICE OR TAP MY HEAD TO STOP",
-         "talking": "ESC TWICE OR TAP MY HEAD TO STOP",
-         "waiting": "OPEN WINSTON'S WINDOW TO CARRY ON",
-         "notice": "MUTED · SHOWN INSTEAD OF SPOKEN"}
-CORE = {"done": "OK", "stopped": "STOP", "problem": "ERR", "waiting": "ASK"}
-MARKS = {"OK": GREEN, ">>": CYAN, "XX": AMBER, "!!": CORAL, "==": GREEN, "??": AMBER, "**": IVORY, "..": DIM}
-SPIN = (10.0, -24.0)            # degrees per second for the outer ticks and the dashed ring: slow on purpose
+ACTIVE = {"working", "talking", "watching"}          # Esc twice stops these
+COLOURS = {"working": SKY, "talking": SKY, "notice": SKY, "waiting": AMBER, "done": GREEN, "stopped": IVORY,
+           "problem": CORAL, "selecting": AMBER, "watching": AMBER, "ask": AMBER}
+LABELS = {"working": "Working on it", "waiting": "I need you", "talking": "Winston", "notice": "Winston",
+          "done": "Done", "stopped": "Stopped", "problem": "I couldn't finish"}
+HINTS = {"working": "To stop me, press Esc twice or tap my head.", "talking": "To stop me, press Esc twice or tap my head.",
+         "waiting": "Open Winston to carry on."}
+STATUS = {"selecting": ("Drag around what you want me to see", "Press Esc to cancel"),
+          "watching": ("I'm watching your screen", "To stop me, press Esc twice")}
 
-_FACES = {"label": ("bahnschrift.ttf", "SemiBold"), "strong": ("bahnschrift.ttf", "Bold"),
-          "body": ("segoeui.ttf", None), "code": ("consola.ttf", None)}
+_FACES = {"strong": "seguisb.ttf", "body": "segoeui.ttf"}
 
-
-MIC_SIZE = (96, 34)              # the microphone tag's smallest size
+MIC_SIZE = (96, 34)             # the microphone tag's smallest size
 MIC_GLASS = 51                  # its glass is 20% opaque, so the screen behind stays readable
 
 
@@ -67,67 +68,66 @@ class MicTag:
 
 
 @dataclass(frozen=True)
+class Ask:
+    """Something waiting for his answer. No title takes the one with this id away."""
+
+    id: str
+    title: str = ""
+    label: str = "I need your OK"
+    until: float = 0.0
+
+
+@dataclass(frozen=True)
 class View:
-    """What one frame of the card shows, taken from the overlay state."""
+    """What one frame of a card shows, taken from the overlay state."""
 
     phase: str
-    lines: tuple = ()            # subtitles, oldest first
+    lines: tuple = ()            # what he said or did, oldest first
     title: str = ""
-    call: str = ""               # the task as a call, e.g. doc_search(folder="work-documents")
-    job: str = ""
-    log: tuple = ()              # (seconds since start, mark, text)
     steps: int = 0
     expected: int = 0            # steps the last run of this task took; 0 when unknown
     started: float = 0.0
     ended: float = 0.0
-    look: str = ""               # "task" or "notice"; taken from the phase when not given
+    look: str = ""               # "task", "notice" or "status"; taken from the phase when not given
+    aside: str = ""              # a notification that arrived while he was working
+    seconds: float = 0.0         # how long he will watch
 
     def __post_init__(self):
-        if self.look not in ("task", "notice"):
-            object.__setattr__(self, "look", "notice" if self.phase in NOTICE_PHASES else "task")
+        if self.look not in ("task", "notice", "status"):
+            object.__setattr__(self, "look", "notice" if self.phase in NOTICE_PHASES
+                               else "status" if self.phase in STATUS_PHASES else "task")
 
     @property
     def running(self) -> bool:
         return self.phase in ACTIVE and not self.ended
 
-    def elapsed(self, now: float) -> float:
-        return max(0.0, (self.ended or now) - self.started) if self.started else 0.0
+    def left(self, now: float) -> int:
+        """Whole seconds of watching still to go."""
+        return max(0, math.ceil(self.started + self.seconds - now)) if self.phase == "watching" else 0
 
 
 def view_of(state) -> View:
     lines = tuple(line for line in (state.dialogue or "").split("\n\n") if line)
-    return View(state.phase, lines, state.title, state.call, state.job, tuple(state.log), state.steps,
-                state.expected, state.started, state.ended, state.look)
+    return View(state.phase, lines, state.title, state.steps, state.expected, state.started, state.ended,
+                "" if state.phase in STATUS_PHASES else state.look, state.aside, state.watch_seconds)
 
 
 def progress(view: View) -> float | None:
     """Share of the task done, from finished steps against the last run. None when unknown."""
     if view.phase == "done":
         return 1.0
-    if not view.expected:
+    if not view.expected or view.steps > view.expected:
         return None
     finished = max(0, view.steps - 1) if view.running else view.steps
-    return min(finished / view.expected, 0.96)
-
-
-def clock(seconds: float) -> str:
-    minutes, rest = divmod(max(0.0, seconds), 60)
-    return f"T+{int(minutes):02d}:{rest:04.1f}"
+    return finished / view.expected
 
 
 @lru_cache(maxsize=96)
 def font(face: str, px: int):
-    name, variation = _FACES[face]
     try:
-        loaded = ImageFont.truetype(name, max(6, px))
-        if variation:
-            try:
-                loaded.set_variation_by_name(variation)
-            except (OSError, ValueError):
-                pass
+        return ImageFont.truetype(_FACES[face], max(6, px))
     except OSError:
-        loaded = ImageFont.load_default(size=max(6, px))
-    return loaded
+        return ImageFont.load_default(size=max(6, px))
 
 
 def wrap(text: str, fnt, width: float, max_lines: int) -> list[str]:
@@ -149,7 +149,7 @@ def wrap(text: str, fnt, width: float, max_lines: int) -> list[str]:
         if fnt.getlength(line) > width or (cut and last):
             while line and fnt.getlength(line + "…") > width:
                 line = line[:-1]
-            lines[index] = line.rstrip() + "…"
+            lines[index] = line.rstrip(" .,;") + "…"
     return lines
 
 
@@ -160,307 +160,201 @@ def _smooth_mask(size, draw_shape):
     return big.resize(size, Image.Resampling.LANCZOS)
 
 
-def _glow(layer, radius, strength=2):
-    blurred = layer.filter(ImageFilter.GaussianBlur(radius))
-    out = Image.new("RGBA", layer.size, (0, 0, 0, 0))
-    for _ in range(strength):
-        out.alpha_composite(blurred)
-    out.alpha_composite(layer)
+# ---- the parts of a card
+
+def symbol(name: str, side: int, colour) -> Image.Image:
+    """A small shape that says the state without its colour."""
+    k = side * SUPERSAMPLE / 20      # drawn on a 20 x 20 grid
+    big = Image.new("L", (side * SUPERSAMPLE,) * 2, 0)
+    pen = ImageDraw.Draw(big)
+    at = lambda *points: [value * k for value in points]
+    line = lambda points, width=2.4: pen.line(at(*points), fill=255, width=round(width * k), joint="curve")
+    if name == "done":
+        pen.ellipse(at(1, 1, 19, 19), fill=255)
+        pen.line(at(5.6, 10.4, 8.8, 13.6, 14.6, 7), fill=0, width=round(2.4 * k), joint="curve")
+    elif name == "problem":
+        pen.polygon(at(10, 1.5, 19.4, 18.2, 0.6, 18.2), fill=255)
+        pen.line(at(10, 7.4, 10, 12.4), fill=0, width=round(2.2 * k))
+        pen.ellipse(at(8.8, 14, 11.2, 16.4), fill=0)
+    elif name in ("waiting", "ask"):
+        pen.ellipse(at(1, 1, 19, 19), fill=255)
+        pen.line(at(10, 5, 10, 11.2), fill=0, width=round(2.4 * k))
+        pen.ellipse(at(8.7, 13, 11.3, 15.6), fill=0)
+    elif name == "stopped":
+        pen.rounded_rectangle(at(3, 3, 17, 17), radius=3 * k, fill=255)
+    elif name == "watching":
+        pen.ellipse(at(-1, 3.2, 21, 21.6), fill=255)
+        eye = Image.new("L", big.size, 0)
+        ImageDraw.Draw(eye).ellipse(at(-1, -1.6, 21, 16.8), fill=255)
+        big = Image.composite(big, Image.new("L", big.size, 0), eye)
+        pen = ImageDraw.Draw(big)
+        pen.ellipse(at(6, 6, 14, 14), fill=0)
+        pen.ellipse(at(8, 8, 12, 12), fill=255)
+    elif name == "selecting":
+        for x, y, dx, dy in ((2, 2, 1, 1), (18, 2, -1, 1), (2, 18, 1, -1), (18, 18, -1, -1)):
+            line((x + 6 * dx, y, x, y, x, y + 6 * dy))
+    else:                             # working: an open ring with its leading edge, held still
+        pen.arc(at(2, 2, 18, 18), -90, 180, fill=255, width=round(2.8 * k))
+    out = Image.new("RGBA", (side, side), colour + (0,))
+    out.putalpha(big.resize((side, side), Image.Resampling.LANCZOS))
     return out
 
 
-class _Canvas:
-    """The layers of one card, in logical units scaled to the monitor."""
+@lru_cache(maxsize=8)
+def avatar(width: int, height: int) -> Image.Image | None:
+    """Winston in his arch, as on every page of his window. None when the picture isn't there."""
+    from . import paths
+    try:
+        with Image.open(paths.ui_dir() / "winston-avatar.png") as source:
+            figure = source.convert("RGBA")
+            face = Image.new("RGB", figure.size, (234, 216, 196))    # the sand behind him on every page
+            face.paste(figure, mask=figure.getchannel("A"))
+    except OSError:
+        return None
+    share = min(face.width / width, face.height / height)
+    crop = face.crop((round((face.width - width * share) / 2), 0,
+                      round((face.width + width * share) / 2), round(height * share)))
+    out = crop.resize((width, height), Image.Resampling.LANCZOS).convert("RGBA")
+    out.putalpha(_smooth_mask((width, height), lambda d, k: (
+        d.rounded_rectangle((0, 0, width * k - 1, height * k - 1), radius=width * k // 2, fill=255),
+        d.rounded_rectangle((0, height * k // 2, width * k - 1, height * k - 1), radius=6 * k, fill=255))))
+    return out
 
-    def __init__(self, size, scale):
-        self.s = scale
-        self.size = (max(1, round(size[0] * scale)), max(1, round(size[1] * scale)))
-        self.panel = Image.new("RGBA", self.size, (0, 0, 0, 0))
-        self.lines = Image.new("RGBA", self.size, (0, 0, 0, 0))   # glowing projection lines
-        self.shade = Image.new("RGBA", self.size, (0, 0, 0, 0))   # dark halos that keep text legible
-        self.ink = Image.new("RGBA", self.size, (0, 0, 0, 0))
-        self.line_pen = ImageDraw.Draw(self.lines)
-        self.shade_pen = ImageDraw.Draw(self.shade)
-        self.ink_pen = ImageDraw.Draw(self.ink)
+
+class _Sheet:
+    """A card being laid out from the top down, in logical units scaled to the monitor."""
+
+    def __init__(self, scale: float, width: float = WIDTH, left: float = PAD):
+        self.s, self.width, self.left, self.y = scale, width, left, 0.0
+        self.jobs = []                # drawn once the height is known
 
     def px(self, value) -> int:
         return round(value * self.s)
 
-    def glass(self, top_alpha, bottom_alpha, outline_alpha):
-        width, height = self.size
-        radius = self.px(12)
-        mask = _smooth_mask(self.size, lambda d, k: d.rounded_rectangle(
-            (0, 0, width * k - 1, height * k - 1), radius=radius * k, fill=255))
-        ramp = Image.linear_gradient("L").resize((1, 256)).resize((width, height))
-        alpha = ramp.point(lambda v: round(top_alpha + (bottom_alpha - top_alpha) * v / 255))
-        tint = Image.new("RGBA", self.size, GLASS + (0,))
-        tint.putalpha(Image.composite(alpha, Image.new("L", self.size, 0), mask))
-        self.panel.alpha_composite(tint)
-        lines = Image.new("RGBA", self.size, (0, 0, 0, 0))   # faint scan lines, like a projection
-        scan = ImageDraw.Draw(lines)
-        for y in range(self.px(6), height - self.px(6), max(2, self.px(3))):
-            scan.line((self.px(6), y, width - self.px(6), y), fill=CYAN + (7,))
-        self.panel.alpha_composite(lines)
-        edge = _smooth_mask(self.size, lambda d, k: d.rounded_rectangle(
-            (0, 0, width * k - 1, height * k - 1), radius=radius * k, outline=255, width=max(1, round(self.s * k))))
-        ring = Image.new("RGBA", self.size, CYAN + (0,))
-        ring.putalpha(edge.point(lambda v: v * outline_alpha // 255))
-        self.lines.alpha_composite(ring)
+    def room(self) -> int:
+        return self.px(self.width) - self.px(self.left) - self.px(PAD)
 
-    def plate(self, box, alpha):
-        """A soft, darker patch of glass behind a block of text, so it reads over busy pages."""
-        mask = Image.new("L", self.size, 0)
-        x0, y0, x1, y1 = (self.px(v) for v in box)
-        ImageDraw.Draw(mask).rounded_rectangle((x0, y0, x1, y1), radius=self.px(6), fill=alpha)
-        tint = Image.new("RGBA", self.size, GLASS + (0,))
-        tint.putalpha(mask.filter(ImageFilter.GaussianBlur(self.px(6))))
-        self.panel.alpha_composite(tint)
-
-    def brackets(self, arm, alpha):
-        width, height = self.size
-        a, w, o = self.px(arm), max(1, self.px(2)), self.px(3)
-        fill = CYAN + (alpha,)
-        for x, y, dx, dy in ((o, o, 1, 1), (width - o - 1, o, -1, 1),
-                             (o, height - o - 1, 1, -1), (width - o - 1, height - o - 1, -1, -1)):
-            self.line_pen.line((x, y, x + dx * a, y), fill=fill, width=w)
-            self.line_pen.line((x, y, x, y + dy * a), fill=fill, width=w)
-
-    def rule(self, y, accent=46, dashed=False):
-        y, left, right = self.px(y), self.px(PAD), self.size[0] - self.px(PAD)
-        if dashed:
-            step, dash = self.px(10), self.px(6)
-            for x in range(left, right, step):
-                self.line_pen.line((x, y, min(x + dash, right), y), fill=CYAN + (70,), width=1)
-            return
-        self.line_pen.line((left, y, right, y), fill=CYAN + (80,), width=1)
-        self.line_pen.line((left, y, left + self.px(accent), y), fill=CYAN + (230,), width=max(1, self.px(2)))
-        self.line_pen.line((right, y - self.px(3), right, y + self.px(3)), fill=CYAN + (160,), width=1)
-
-    def write(self, x, y, text, face, size, fill, tracking=0.0, alpha=255):
-        """Write text with a soft dark halo behind it. Returns where the text ends."""
+    def text(self, text, face, size, colour, *, gap=0.0, leading=1.36, max_lines=1, x=None):
         fnt = font(face, self.px(size))
-        x, y = self.px(x), self.px(y)
-        halo = max(1, self.px(2))
-        colour = fill[:3] + (alpha,)
-        dark = HALO + (235,)
-        if not tracking:
-            self.shade_pen.text((x, y), text, font=fnt, fill=dark, stroke_width=halo, stroke_fill=dark)
-            self.ink_pen.text((x, y), text, font=fnt, fill=colour)
-            return x + fnt.getlength(text)
-        for char in text:
-            self.shade_pen.text((x, y), char, font=fnt, fill=dark, stroke_width=halo, stroke_fill=dark)
-            self.ink_pen.text((x, y), char, font=fnt, fill=colour)
-            x += fnt.getlength(char) + self.px(tracking)
-        return x
+        lines = wrap(text, fnt, self.room(), max_lines)
+        self.y += gap if lines else 0
+        for line in lines:
+            self.jobs.append(("text", self.px(self.left if x is None else x), self.px(self.y), line, fnt, colour))
+            self.y += size * leading
+        return lines
 
-    def finish(self):
-        out = self.panel.copy()
-        out.alpha_composite(self.shade.filter(ImageFilter.GaussianBlur(self.px(2))))
-        out.alpha_composite(_glow(self.lines, self.px(3.5)))
-        out.alpha_composite(self.ink)
+    def paste(self, image, x, y):
+        self.jobs.append(("image", self.px(x), self.px(y), image))
+
+    def finish(self, height: float) -> Image.Image:
+        size = (self.px(self.width), self.px(height))
+        shape = lambda **how: _smooth_mask(size, lambda d, k: d.rounded_rectangle(
+            (0, 0, size[0] * k - 1, size[1] * k - 1), radius=RADIUS * self.s * k, **how))
+        out = Image.new("RGBA", size, SURFACE + (0,))
+        out.putalpha(shape(fill=SURFACE_ALPHA))
+        edge = Image.new("RGBA", size, EDGE + (0,))
+        edge.putalpha(shape(outline=255, width=max(1, round(self.s * SUPERSAMPLE))))
+        out.alpha_composite(edge)
+        pen = ImageDraw.Draw(out)
+        for job in self.jobs:
+            if job[0] == "text":
+                pen.text(job[1:3], job[3], font=job[4], fill=job[5] + (255,))
+            elif job[0] == "image":
+                out.alpha_composite(job[3], job[1:3])
+            else:
+                pen.rounded_rectangle(job[1], radius=job[2], fill=job[3] + (255,))
         return out
 
-
-# ---- the rings: drawn once per card, turned for each frame
-
-def _ring(scale, radius, kind, colour):
-    pad = round(8 * scale)
-    r = round(radius * scale)
-    size = 2 * (r + pad)
-    big = Image.new("RGBA", (size * SUPERSAMPLE,) * 2, (0, 0, 0, 0))
-    pen = ImageDraw.Draw(big)
-    c, R, k = size * SUPERSAMPLE / 2, r * SUPERSAMPLE, scale * SUPERSAMPLE
-    if kind == "ticks":
-        pen.ellipse((c - R, c - R, c + R, c + R), outline=colour + (90,), width=max(1, round(k)))
-        for angle in range(0, 360, 6):
-            long = angle % 30 == 0
-            inner = R - (7 if long else 3) * k
-            a = math.radians(angle)
-            pen.line((c + inner * math.cos(a), c + inner * math.sin(a), c + R * math.cos(a), c + R * math.sin(a)),
-                     fill=colour + (220 if long else 120,), width=max(1, round((1.6 if long else 1) * k)))
-    else:   # three dashed arcs, each with a bright cap
-        for start in (0, 120, 240):
-            pen.arc((c - R, c - R, c + R, c + R), start, start + 64, fill=colour + (210,), width=max(1, round(2 * k)))
-            a = math.radians(start + 64)
-            dot = 2.2 * k
-            x, y = c + R * math.cos(a), c + R * math.sin(a)
-            pen.ellipse((x - dot, y - dot, x + dot, y + dot), fill=colour + (255,))
-    sprite = big.resize((size, size), Image.Resampling.LANCZOS)
-    return _glow(sprite, max(1, 2.5 * scale))
-
-
-def _core(scale, view, colour):
-    """The progress ring at the centre: steps done against the last run, or one mark per step."""
-    radius, width = 36, 5
-    pad = round(8 * scale)
-    r = round(radius * scale)
-    size = 2 * (r + pad)
-    big = Image.new("RGBA", (size * SUPERSAMPLE,) * 2, (0, 0, 0, 0))
-    pen = ImageDraw.Draw(big)
-    c, R, k = size * SUPERSAMPLE / 2, r * SUPERSAMPLE, scale * SUPERSAMPLE
-    box = (c - R, c - R, c + R, c + R)
-    band = max(1, round(width * k))
-    pen.arc(box, 0, 360, fill=CYAN + (45,), width=band)
-    share = progress(view)
-    if share is not None:
+    def bar(self, share: float, colour, gap: float):
+        self.y += gap
+        x0, x1, y0 = self.px(self.left), self.px(self.width - PAD), self.px(self.y)
+        y1 = y0 + max(3, self.px(5))
+        self.jobs.append(("bar", (x0, y0, x1, y1), (y1 - y0) / 2, TRACK))
         if share > 0:
-            pen.arc(box, -90, -90 + 360 * share, fill=colour + (235,), width=band)
-    else:
-        done = view.steps - 1 if view.running else view.steps
-        for n in range(min(max(view.steps, 0), 12)):
-            start = -90 + n * 30
-            fill = colour + (235 if n < done else 120,)
-            pen.arc(box, start + 3, start + 27, fill=fill, width=band)
-    inner = (radius - 9) * k
-    pen.ellipse((c - inner, c - inner, c + inner, c + inner), outline=CYAN + (90,), width=max(1, round(k)))
-    sprite = big.resize((size, size), Image.Resampling.LANCZOS)
-    return _glow(sprite, max(1, 2.5 * scale))
+            self.jobs.append(("bar", (x0, y0, x0 + max(y1 - y0, round((x1 - x0) * share)), y1), (y1 - y0) / 2, colour))
+        self.y += 5
 
 
-def _eyes(scale, gaze, openness):
-    """Winston's two eyes, looking towards the pointer. Small enough to draw every frame."""
-    width, height = round(34 * scale), round(16 * scale)
-    k = SUPERSAMPLE + 1
-    big = Image.new("RGBA", (width * k, height * k), (0, 0, 0, 0))
-    pen = ImageDraw.Draw(big)
-    r = 6.5 * scale * k
-    for index, cx in enumerate((8 * scale * k, 26 * scale * k)):
-        cy = 8 * scale * k
-        squash = max(0.12, openness)
-        pen.ellipse((cx - r, cy - r * squash, cx + r, cy + r * squash), outline=CYAN + (235,), width=max(1, round(1.4 * scale * k)))
-        if openness > 0.3:
-            gx, gy = gaze[index] if gaze else (0.0, 0.0)
-            px, py = cx + gx * 2.6 * scale * k, cy + gy * 2.2 * scale * k * squash
-            p = 2.6 * scale * k
-            pen.ellipse((px - p, py - p * squash, px + p, py + p * squash), fill=IVORY + (255,))
-    return _glow(big.resize((width, height), Image.Resampling.LANCZOS), max(1, 1.6 * scale))
-
-
-# ---- the two looks
-
-def _task_static(view: View, scale: float):
-    colour = COLOURS.get(view.phase, CYAN)
-    width, height = TASK_SIZE
-    cv = _Canvas(TASK_SIZE, scale)
-    cv.glass(top_alpha=100, bottom_alpha=66, outline_alpha=45)
-    cv.plate((8, 5, width - 8, 28), 55)                 # behind the header
-    cv.plate((130, 38, width - 8, 154), 70)             # behind the title and current step
-    cv.plate((8, 161, width - 8, height - 26), 80)      # behind the call and the step log
-    cv.plate((PAD + 26, 68, PAD + 86, 128), 90)         # inside the rings, behind the step count
-    cv.brackets(16, 220)
-    end = cv.write(PAD + 2, 9, "WINSTON", "strong", 11, CYAN, tracking=2.2)
-    cv.write(end / scale + 6, 9, "//  TASK RUNNER", "label", 11, DIM, tracking=1.4)
-    cv.rule(31)
-
-    cx, cy = PAD + 56, 98
-    for angle in (0, 90, 180, 270):   # crosshair marks outside the rings
-        a = math.radians(angle)
-        x0, y0 = cx + 57 * math.cos(a), cy + 57 * math.sin(a)
-        x1, y1 = cx + 63 * math.cos(a), cy + 63 * math.sin(a)
-        cv.line_pen.line((cv.px(x0), cv.px(y0), cv.px(x1), cv.px(y1)), fill=CYAN + (170,), width=max(1, cv.px(1.4)))
-    core = _core(scale, view, colour)
-    cv.lines.alpha_composite(core, (cv.px(cx) - core.width // 2, cv.px(cy) - core.height // 2))
-    if view.phase in CORE:
-        big, small = CORE[view.phase], f"{view.steps} STEP{'S' if view.steps != 1 else ''}"
-        big_colour = colour
-    else:
-        big = f"{view.steps}/{view.expected}" if view.expected else f"{view.steps:02d}"
-        small, big_colour = "STEP", IVORY
-    big_font, small_font = font("strong", cv.px(17)), font("label", cv.px(8))
-    cv.write(cx - big_font.getlength(big) / scale / 2, cy - 13, big, "strong", 17, big_colour)
-    cv.write(cx - (small_font.getlength(small) + cv.px(1.5) * (len(small) - 1)) / scale / 2, cy + 7,
-             small, "label", 8, DIM, tracking=1.5)
-
-    x = 136
-    room = width - PAD - x
-    cv.ink_pen.rectangle((cv.px(x), cv.px(46), cv.px(x + 6), cv.px(52)), fill=colour + (255,))
-    cv.write(x + 12, 42, LABELS.get(view.phase, view.phase.upper()), "strong", 11, colour, tracking=1.8)
-    y = 58
+def _task_card(view: View, scale: float) -> Image.Image:
+    colour, sheet = COLOURS[view.phase], _Sheet(scale)
+    sheet.paste(symbol(view.phase, sheet.px(18), colour), PAD, 17)
+    label = font("strong", sheet.px(15))
+    sheet.jobs.append(("text", sheet.px(PAD + 27), sheet.px(15), LABELS[view.phase], label, colour))
+    share = progress(view)
+    if view.phase == "working" and view.steps:
+        count = f"Step {view.steps} of {view.expected}" if share is not None else f"Step {view.steps}"
+        small = font("body", sheet.px(14.5))
+        sheet.jobs.append(("text", sheet.px(WIDTH - PAD) - round(small.getlength(count)), sheet.px(15.5), count, small, SOFT))
+    sheet.y = 42
     title = view.title or (view.lines[0] if view.lines else "")
-    for line in wrap(title.upper().rstrip("…."), font("label", cv.px(15.5)), cv.px(room), 2):
-        cv.write(x, y, line, "label", 15.5, IVORY, tracking=0.5)
-        y += 19
-    latest = view.lines[-1] if view.lines and view.lines[-1] != title else ""
-    y += 3
-    for line in wrap(latest, font("body", cv.px(13.5)), cv.px(room), max(1, int((136 - y) // 17))):
-        cv.write(x, y, line, "body", 13.5, IVORY, alpha=235)
-        y += 17
-    status = (f"STEP {view.steps}/{view.expected}" if view.expected else f"STEP {view.steps:02d}")
-    if view.job:
-        status += f"  ·  JOB {view.job}"
-    cv.write(x, 140, status, "code", 10.5, DIM)
-
-    cv.rule(158, dashed=True)
-    code = font("code", cv.px(10.5))
-    rows = [("> ", CYAN, line) for line in wrap(view.call, code, cv.px(width - 2 * PAD - 14), 1)] if view.call else []
-    room_rows = 4 - len(rows)
-    for seconds, mark, text in list(view.log)[-room_rows:] if room_rows > 0 else []:
-        rows.append((f"+{seconds:04.1f}s {mark} ", MARKS.get(mark, DIM), text))
-    y = 165
-    for prefix, prefix_colour, text in rows:
-        end = cv.write(PAD + 2, y, prefix, "code", 10.5, prefix_colour)
-        line = wrap(text, code, cv.size[0] - cv.px(PAD) - end, 1)
-        if line:
-            cv.write(end / scale, y, line[0], "code", 10.5, IVORY, alpha=240 if prefix == "> " else 205)
-        y += 13.5
-    hint = HINTS.get(view.phase, "")
-    if hint:
-        cv.write(PAD + 2, height - 21, hint, "label", 9.5, DIM, tracking=1.3)
-    image = cv.finish()
-    rings = (_ring(scale, 52, "ticks", CYAN), _ring(scale, 45, "dashes", colour))
-    if not view.running:
-        # Finished or waiting: the rings stop where they were, a little dimmer, and are part of the still image.
-        held = view.elapsed(view.ended or view.started)
-        for sprite, speed in zip(rings, SPIN):
-            turned = sprite.rotate(-speed * held, resample=Image.Resampling.BICUBIC)
-            turned.putalpha(turned.getchannel("A").point(lambda v: v * 6 // 10))
-            image.alpha_composite(turned, (cv.px(cx) - turned.width // 2, cv.px(cy) - turned.height // 2))
-        rings = None
-    return image, rings, (cv.px(cx), cv.px(cy))
+    sheet.text(title.rstrip("…. "), "strong", 18, IVORY, max_lines=2, leading=1.32)
+    latest = view.lines[-1] if view.lines else ""
+    if latest.rstrip("…. ") != title.rstrip("…. "):
+        sheet.text(latest, "body", 16, IVORY if view.phase != "working" else SOFT, gap=5,
+                   max_lines=2 if view.phase == "working" else 6)
+    if view.phase == "working" and share is not None:
+        sheet.bar(share, colour, 12)
+    if view.aside:
+        sheet.text(view.aside, "body", 15, AMBER, gap=12, max_lines=2)
+    sheet.text(HINTS.get(view.phase, ""), "body", 14, SOFT, gap=11)
+    return sheet.finish(sheet.y + 15)
 
 
-def _notice_height(view: View, scale: float) -> tuple[int, list]:
-    body = font("body", round(14 * scale))
-    newest = font("body", round(14.5 * scale))
-    room = round((NOTICE_WIDTH - 2 * PAD) * scale)
-    blocks = []
-    for index, text in enumerate(view.lines):
-        last = index == len(view.lines) - 1
-        blocks.append((last, wrap(text, newest if last else body, room, 6 if last else 3)))
-    footer = 22 if HINTS.get(view.phase) else 8
-    while True:
-        height = 42 + sum(len(lines) * 19 + 5 for _, lines in blocks) + footer
-        if height <= NOTICE_HEIGHTS[1] or len(blocks) <= 1:
-            return max(NOTICE_HEIGHTS[0], min(height, NOTICE_HEIGHTS[1])), blocks
-        blocks.pop(0)
+def _notice_card(view: View, scale: float) -> Image.Image:
+    left = PAD + AVATAR[0] + 15
+    sheet = _Sheet(scale, left=left)
+    face = avatar(sheet.px(AVATAR[0]), sheet.px(AVATAR[1]))
+    if face:
+        sheet.paste(face, PAD, 17)
+    sheet.y = 14
+    sheet.text(view.title or LABELS["notice"], "strong", 15, COLOURS.get(view.phase, SKY))
+    shown = view.lines[-3:]
+    for index, line in enumerate(shown):
+        last = index == len(shown) - 1
+        sheet.text(line, "body", 16.5 if last else 15, IVORY if last else SOFT, gap=3 if index == 0 else 7,
+                   max_lines=6 if last else 2)
+    if view.phase == "talking":
+        sheet.text(HINTS["talking"], "body", 14, SOFT, gap=10, max_lines=2)
+    return sheet.finish(max(sheet.y + 15, AVATAR[1] + 34))
 
 
-def _notice_static(view: View, scale: float):
-    colour = COLOURS.get(view.phase, CYAN)
-    height, blocks = _notice_height(view, scale)
-    cv = _Canvas((NOTICE_WIDTH, height), scale)
-    cv.glass(top_alpha=170, bottom_alpha=150, outline_alpha=60)
-    cv.brackets(12, 210)
-    label = LABELS.get(view.phase, "NOTICE") + (f" · {view.title.upper()}" if view.title else "")
-    end = cv.write(PAD + 42, 9, "WINSTON", "strong", 11, CYAN, tracking=2.0)
-    label_room = cv.size[0] - end - cv.px(PAD + 44)
-    shown = wrap(label, font("label", cv.px(11)), label_room, 1)
-    if shown:
-        cv.write(end / scale + 8, 9, shown[0], "label", 11, colour if view.phase != "notice" else DIM, tracking=1.2)
-    stamp = time.strftime("%H:%M", time.localtime(view.started)) if view.started else ""
-    code = font("code", cv.px(10.5))
-    cv.write(NOTICE_WIDTH - PAD - code.getlength(stamp) / scale, 10, stamp, "code", 10.5, DIM)
-    cv.rule(31)
-    y = 40
-    for last, lines in blocks:
-        for line in lines:
-            cv.write(PAD, y, line, "body", 14.5 if last else 14, IVORY if last else EARLIER, alpha=255 if last else 215)
-            y += 19
-        y += 5
-    hint = HINTS.get(view.phase, "")
-    if hint:
-        cv.write(PAD, height - 19, hint, "label", 9.5, DIM, tracking=1.3)
-    return cv.finish(), None, (cv.px(PAD), cv.px(8))
+def _status_card(view: View, scale: float, left: int) -> Image.Image:
+    title, hint = STATUS[view.phase]
+    if view.phase == "watching":
+        hint = (f"{left} second{'' if left == 1 else 's'} left. " if left else "Finishing. ") + hint + "."
+    fonts = font("strong", round(16.5 * scale)), font("body", round(14.5 * scale))
+    # The widest countdown decides the width, so the card never changes size as it counts.
+    widest = max(fonts[0].getlength(title), fonts[1].getlength(hint), fonts[1].getlength("88 seconds left. " + STATUS[view.phase][1] + "."))
+    text_left = PAD + 24 + 14
+    sheet = _Sheet(scale, width=widest / scale + text_left + PAD + 2, left=text_left)
+    sheet.paste(symbol(view.phase, sheet.px(24), COLOURS[view.phase]), PAD, 20)
+    sheet.y = 11
+    sheet.text(title, "strong", 16.5, IVORY)
+    sheet.text(hint, "body", 14.5, SOFT)
+    return sheet.finish(64)
+
+
+def ask_card(ask: Ask, more: int = 0, scale: float = 1.0) -> tuple[Image.Image, tuple]:
+    """Something waiting for him, and where "Later" is on it. A click anywhere else opens Winston."""
+    left = PAD + AVATAR[0] + 15
+    sheet = _Sheet(scale, left=left)
+    face = avatar(sheet.px(AVATAR[0]), sheet.px(AVATAR[1]))
+    if face:
+        sheet.paste(face, PAD, 17)
+    sheet.y = 14
+    sheet.text(ask.label, "strong", 15, AMBER)
+    sheet.text(ask.title, "strong", 18, IVORY, gap=2, max_lines=3, leading=1.32)
+    if more:
+        sheet.text(f"And {more} more after this.", "body", 15, SOFT, gap=4)
+    fnt = font("strong", sheet.px(15.5))
+    top = sheet.y + 12
+    wide = fnt.getlength("Open Winston") + sheet.px(32)
+    sheet.jobs.append(("bar", (sheet.px(left), sheet.px(top), sheet.px(left) + round(wide), sheet.px(top + 36)), 9 * scale, SADDLE))
+    sheet.jobs.append(("text", sheet.px(left + 16), sheet.px(top + 7), "Open Winston", fnt, IVORY))
+    later = sheet.px(left) + round(wide) + sheet.px(18)
+    sheet.jobs.append(("text", later, sheet.px(top + 7), "Later", fnt, SOFT))
+    room = sheet.px(12)
+    return sheet.finish(top + 36 + 17), (later - room, sheet.px(top) - room, later + round(fnt.getlength("Later")) + room, sheet.px(top + 36) + room)
 
 
 def mic_tag(text: str, scale: float = 1.0) -> Image.Image:
@@ -488,45 +382,16 @@ def mic_tag(text: str, scale: float = 1.0) -> Image.Image:
 
 
 class Hud:
-    """Draws frames of the card. Parts that only change with the card's content are drawn once."""
+    """Draws a card, and draws it again only when what it says has changed."""
 
     def __init__(self, scale: float = 1.0):
         self.scale = scale
-        self._key = None
-        self._static = None
+        self._key = self._image = None
 
-    def _parts(self, view: View):
-        key = (view, self.scale)
+    def frame(self, view: View, now: float) -> Image.Image:
+        key = (view, view.left(now))
         if key != self._key:
-            maker = _notice_static if view.look == "notice" else _task_static
-            self._static, self._key = maker(view, self.scale), key
-        return self._static
-
-    def size(self, view: View) -> tuple[int, int]:
-        return self._parts(view)[0].size
-
-    def eyes_at(self, view: View) -> tuple[int, int] | None:
-        """Where the eyes sit in the card, so the renderer can work out where they should look."""
-        return self._parts(view)[2] if view.look == "notice" else None
-
-    def frame(self, view: View, now: float, gaze=None, openness: float = 1.0) -> Image.Image:
-        static, rings, anchor = self._parts(view)
-        out = static.copy()
-        s = self.scale
-        if view.look == "notice":
-            eyes = _eyes(s, gaze, openness)
-            out.alpha_composite(eyes, anchor)
-            return out
-        if rings:
-            elapsed = view.elapsed(now)
-            for sprite, speed in zip(rings, SPIN):
-                turned = sprite.rotate(-speed * elapsed, resample=Image.Resampling.BICUBIC)
-                out.alpha_composite(turned, (anchor[0] - turned.width // 2, anchor[1] - turned.height // 2))
-        stamp = clock(view.elapsed(now))
-        fnt = font("code", round(11 * s))
-        layer = Image.new("RGBA", (round(fnt.getlength(stamp) + 8 * s), round(18 * s)), (0, 0, 0, 0))
-        pen = ImageDraw.Draw(layer)
-        pen.text((round(4 * s), round(2 * s)), stamp, font=fnt, fill=CYAN + (255,),
-                 stroke_width=max(1, round(1.5 * s)), stroke_fill=HALO + (200,))
-        out.alpha_composite(layer, (out.width - round((PAD + 8) * s) - layer.width, round(8 * s)))
-        return out
+            self._image = (_status_card(view, self.scale, view.left(now)) if view.look == "status"
+                           else (_notice_card if view.look == "notice" else _task_card)(view, self.scale))
+            self._key = key
+        return self._image

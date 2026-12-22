@@ -13,9 +13,7 @@ sys.path.insert(0, str(ROOT))
 
 from winston.screenoverlay import OverlayController  # noqa: E402
 from winston.screencoord import ScreenBounds  # noqa: E402
-from winston.screenui import (  # noqa: E402
-    draw_eyes, drag_area, gaze_target, overlay_layout,
-)
+from winston.screenui import answer_layout  # noqa: E402
 
 
 RESULTS = []
@@ -34,12 +32,6 @@ def inside(inner, outer):
 
 def work_area(bounds):
     return bounds.left, bounds.top, bounds.width, bounds.height
-
-
-def pupil_center(image, box):
-    eye = image.convert("L").crop(box)
-    lit = [(x, y) for x in range(eye.width) for y in range(eye.height) if eye.getpixel((x, y)) > 190]
-    return sum(x for x, _ in lit) / len(lit), sum(y for _, y in lit) / len(lit)
 
 
 class Thread:
@@ -119,54 +111,45 @@ def main():
         controller.observation("Nothing captured", phase="not_captured")
         check("a late renderer cannot confirm after the deadline or through a newer card",
               late is False and pending is not None and controller.state.painted is None)
-    for percent, expected in ((100, (20, 20, 336, 360)), (125, (25, 25, 420, 450)),
-                              (150, (30, 30, 504, 540))):
-        scale = percent / 100
-        bounds = ScreenBounds(0, 0, 1920, 1040, scale, scale)
-        panel, eyes = overlay_layout(bounds, True)
-        check(f"card is top-left with the eyes in its header at {percent} percent",
-              panel == expected and inside(eyes, (*panel[:3], round(42 * scale)))
-              and eyes[2:] == (round(40 * scale), round(18 * scale)), f"{panel} {eyes}")
-    pill, eyes = overlay_layout(ScreenBounds(0, 0, 1920, 1040), False)
-    check("watch status is a small pill in the same place",
-          pill == (20, 20, 150, 42) and inside(eyes, pill))
+    with patch("winston.screenui.start_overlay", return_value=Thread()):
+        controller = OverlayController()
+        controller.selection({"selection": {"path": "a.png"}}, "One moment.")
+        controller.answer("An invoice.", "Claude worked this out.", "a.png")
+        check("the answer replaces 'one moment' and says where it came from",
+              controller.state.phase == "ready" and controller.state.dialogue == "An invoice."
+              and controller.state.source == "Claude worked this out." and controller.state.selection_path == "a.png")
+        controller.selection({"selection": {"path": "b.png"}}, "One moment.")
+        check("an answer about something he showed earlier is dropped",
+              controller.answer("Late.", "", "a.png") is None and controller.state.dialogue == "One moment.")
+        controller.close()
+        check("so is one that arrives after he closed the card",
+              controller.answer("Late.", "", "b.png") is None and controller.state.phase == "idle")
 
+        stops = []
+        controller.on_stop(stops.append)
+        done = controller.watching(8)
+        check("Esc twice stops the watching", controller.request_stop("esc") and controller.watch_stopped.is_set() and stops == ["esc"])
+        done()
+        controller.watching(8)
+        check("the next watch starts fresh", not controller.watch_stopped.is_set())
+
+    for percent, expected in ((100, (20, 20, 420, 520)), (125, (25, 25, 525, 624)), (150, (30, 30, 630, 624))):
+        scale = percent / 100
+        place = answer_layout(ScreenBounds(0, 0, 1920, 1040, scale, scale), 5000)
+        check(f"the answer opens top-left and never fills the screen at {percent} percent", place == expected, str(place))
     small = [ScreenBounds(0, 0, width, height, scale, scale)
              for width, height in ((1366, 728), (1280, 680), (1024, 560), (480, 320))
              for scale in (1.0, 1.25, 1.5)]
-    check("card fits smaller displays and leaves most of their height free",
-          all(inside(overlay_layout(b, True)[0], work_area(b))
-              and overlay_layout(b, True)[0][3] <= round(b.height * 0.6) for b in small))
+    check("it fits smaller displays and leaves most of their height free",
+          all(inside(answer_layout(b, 5000), work_area(b)) and answer_layout(b, 5000)[3] <= round(b.height * 0.6) for b in small))
     taskbar = ScreenBounds(-1920 + 60, 48, 0, 1080, 1.25, 1.25)
-    check("card keeps its inset from a left or top taskbar on a second monitor",
-          overlay_layout(taskbar, True)[0][:2] == (-1860 + 25, 48 + 25))
-    check("card shrinks to short content and stops growing at its limit",
-          overlay_layout(ScreenBounds(0, 0, 1920, 1040), True, 140)[0][3] == 140
-          and overlay_layout(ScreenBounds(0, 0, 1920, 1040), True, 5000)[0][3] == 360)
-
+    check("it keeps its inset from a left or top taskbar on a second monitor",
+          answer_layout(taskbar, 200)[:2] == (-1860 + 25, 48 + 25))
     screen = ScreenBounds(0, 0, 1920, 1040)
-    places = [overlay_layout(screen, True, 140, area)[0][:2] for area in (
+    places = [answer_layout(screen, 140, area)[:2] for area in (
         (40, 700, 500, 1000), (10, 10, 400, 300), (0, 0, 1920, 400), (0, 0, 1920, 1040))]
-    check("card leaves top-left only when it would cover the selected area",
-          places == [(20, 20), (1564, 20), (20, 880), (20, 20)], str(places))
-
-    def pill_at(anchor, pointer):
-        return overlay_layout(screen, False, avoid=drag_area(anchor, pointer), pill_width=322)[0][:2]
-    check("selecting pill leaves the corner being pointed at or dragged over",
-          pill_at(None, (900, 600)) == (20, 20) and pill_at(None, (12, 41)) == (1578, 20)
-          and pill_at((10, 500), (900, 10)) == (1578, 20))
-
-    _, eyes = overlay_layout(screen, True)
-    size = eyes[2:]
-    center = (eyes[0] + size[1] / 2, eyes[1] + size[1] / 2)
-    down, right = gaze_target(center, (40, 1000)), gaze_target(center, (1900, 40))
-    left_eye = (0, 0, size[1], size[1])
-    rest = pupil_center(draw_eyes(size, [(0, 0)] * 2, 1, "#000000"), left_eye)
-    low = pupil_center(draw_eyes(size, [down] * 2, 1, "#000000"), left_eye)
-    side = pupil_center(draw_eyes(size, [right] * 2, 1, "#000000"), left_eye)
-    check("pupils visibly turn down to the bottom-left and across to the right",
-          down[1] > 0.99 and right[0] > 0.99
-          and low[1] - rest[1] >= 2 and side[0] - rest[0] >= 2, f"{rest} {low} {side}")
+    check("it leaves top-left only when it would cover the part he chose",
+          places == [(20, 20), (1480, 20), (20, 880), (20, 20)], str(places))
 
     passed = sum(ok for _, ok, _ in RESULTS)
     print(f"RESULTS: {passed}/{len(RESULTS)} PASS")

@@ -84,8 +84,8 @@ def _filled(step: dict, details: dict) -> dict:
 
 def _words(step: dict) -> str:
     name = step.get("name") or step.get("label") or step.get("text") or step.get("key") or step.get("url") or ""
-    return {"open": "Open the page", "click": f"Open “{name}”", "fill": f"Fill in “{name}”", "press": f"Press {name}",
-            "expect": f"Check for “{name}”", "read": "Read the page", "hand_over": "Hand over to you"}[step["do"]]
+    return {"open": "Opening the page", "click": f"Opening “{name}”", "fill": f"Filling in “{name}”", "press": f"Pressing {name}",
+            "expect": f"Checking for “{name}”", "read": "Reading the page", "hand_over": "Handing over to you"}[step["do"]]
 
 
 def follow(browser: Browser, step: dict):
@@ -116,7 +116,7 @@ def work(browser: Browser, task: str, route: dict | None, details: dict, *, ask=
     def help_with(what: str, why: str, position=None):
         if ask is None:
             raise StepFailed(f"{why} Claude's help isn't switched on yet, so I stopped there.")
-        step("Claude is working out the page")
+        step("Working out the page with Claude's help")
         helper = browserai.Helper(browser, ask, model=model, log=log)
         last = {"do": "read"}
         try:
@@ -137,7 +137,7 @@ def work(browser: Browser, task: str, route: dict | None, details: dict, *, ask=
 
     try:
         if route is None:
-            step(f"Open {browser.site.label}")
+            step(f"Opening {browser.site.label}")
             if not browser.site.allows(browser.page.url) or browser.asks_sign_in():
                 browser.open()
             else:

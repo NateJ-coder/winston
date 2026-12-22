@@ -77,12 +77,30 @@ class DesktopHelper:
             self.worker.event(f"Could not queue microphone status notification: {exc}", "warn")
 
     def _on_card(self, title: str, message: str) -> bool:
-        """While Winston is muted his notifications show on the activity card. False: use a Windows toast."""
-        cfg = getattr(self.app, "cfg", None)
-        if cfg is None or not cfg.get("winston_muted", False):
-            return False
-        from . import screenoverlay
-        return screenoverlay.notice(title, message) is not None
+        """Show a notification on Winston's card. False when a Windows one should go out instead: he is
+        presenting or full screen (Windows keeps it for later), or the card is busy."""
+        from . import screenoverlay, winutil
+        return not winutil.presenting() and screenoverlay.notice(title, message) is not None
+
+    def _explain(self, bundle: dict):
+        """Work out what he selected, beside the desk's other work, and put it on the card if it's still open."""
+        from . import screenoverlay, screenvision
+        chosen = (bundle.get("selection") or {}).get("path")
+        source = screenvision.LOCAL
+        try:
+            vision = screenvision.look_at_bundle(
+                bundle, "What is this, and what matters in it?", self.app.cfg)
+            if vision:
+                said, source = vision["answer"], vision["source"]
+            else:
+                said = screenvision.words_only(next((item.get("text", "") for item in (bundle.get("preload") or {}).get("items") or []
+                                                     if item.get("view") == "selection"), ""))
+        except screenvision.ScreenAnalysisError as exc:
+            said = str(exc)
+        except Exception as exc:
+            self.worker.event(f"Could not explain the selected area: {type(exc).__name__}: {exc}", "warn")
+            said = "Something went wrong while I was looking. Please show me again."
+        screenoverlay.answer(said, source, chosen)
 
     def _cut_off_speech(self) -> bool:
         """Stop Winston if he is talking. True when he was."""
@@ -229,6 +247,7 @@ class DesktopHelper:
                 if kind == "select_screen":
                     cfg = getattr(self.app, "cfg", None)
                     if cfg is not None and not cfg.get("screen_analysis_enabled", False):
+                        self._on_card("", "Looking at your screen is switched off. You can turn it on in Settings.")
                         raise UnsupportedDesktopAction(
                             "Screen selection is disabled in Settings. Turn on explicit screen analysis "
                             "and tap again."
@@ -244,31 +263,36 @@ class DesktopHelper:
                     if not screen_clear:
                         # Not retried: that would put the crosshair up again unasked.
                         screenoverlay.observation(
-                            "I couldn’t clear my own status from the screen in time, so I didn’t "
-                            "capture anything. Please select the area again.",
+                            "I couldn't get my own card out of the way in time. Please show me again.",
                             phase="not_captured",
                         )
                         raise UnsupportedDesktopAction(
                             "Nothing was captured: Winston's status overlay was not confirmed off "
                             "the screen")
-                    metadata = screenbundle.create_selection_bundle(selected["bounds"])
-                    metadata = screenbundle.preload_selection(metadata)
+                    try:
+                        metadata = screenbundle.create_selection_bundle(selected["bounds"])
+                    except screenbundle.SelectionCancelled as exc:
+                        screenoverlay.observation("That was too small for me to see. Tap three times, then drag a box "
+                                                  "around the part you mean.", phase="not_captured")
+                        raise UnsupportedDesktopAction(str(exc)) from None
                     screenoverlay.present_selection(metadata)
+                    metadata = screenbundle.preload_selection(metadata)
+                    threading.Thread(target=self._explain, args=(metadata,), name="winston-explain", daemon=True).start()
                 else:
                     duration = max(1, min(float(payload.get("duration", 10)), 30))
                     interval = max(0.5, min(float(payload.get("interval", 1)), 5))
                     from . import screenoverlay
-                    stop_eyes = screenoverlay.watching(duration)
+                    done = screenoverlay.watching(duration)
+                    stopped = screenoverlay.watch_stopped()
                     try:
-                        metadata = screenbundle.watch_frames(duration=duration, interval=interval)
-                        metadata = screenbundle.preload_watch(metadata)
-                        screenoverlay.observation(
-                            f"Watched {len(metadata.get('frames', []))} distinct frame(s). "
-                            "The interaction context is ready for analysis.",
-                            metadata,
-                        )
+                        metadata = screenbundle.watch_frames(duration=duration, interval=interval, stop=stopped)
                     finally:
-                        stop_eyes()
+                        done()          # he isn't watching any more, so the card must not say so
+                    if stopped.is_set():
+                        screenbundle.forget(metadata)
+                        raise UnsupportedDesktopAction("You stopped me watching. I didn't keep any of it.")
+                    screenoverlay.observation("I've stopped watching. I'm working out what happened.")
+                    screenbundle.preload_watch(metadata)
             finally:
                 if indexer:
                     indexer.resume_scan()

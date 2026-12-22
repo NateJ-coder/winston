@@ -211,7 +211,7 @@ def main():
         "snapshot": lambda self: {},
     })(), local_worker)
     check("a forced face-style match does not open the sensitive document",
-          not local_store.desktop_requests()
+          [r["kind"] for r in local_store.desktop_requests()] in ([], ["desktop_notification"])  # only the notice that he's needed
           and local_store.approval_requests()[0]["status"] == "pending")
     confirmed = app.action("approval-confirm", {
         "approval_id": pending["id"],

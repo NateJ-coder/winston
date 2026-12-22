@@ -112,11 +112,13 @@ def _file(ref) -> str:
     return re.split(r"[/\\:]", _plain(ref))[-1] or "this file"
 
 
-def approval_view(row: dict, now: float) -> dict:
+def approval_view(row: dict, now: float, sends: bool = False) -> dict:
     """One request. Every detail he is agreeing to is listed, including any this file has no words for."""
     tool, inputs = row["tool"], (row.get("action") or {}).get("inputs") or {}
     title, about = ASKS.get(tool, (tool.replace("_", " ").capitalize() + "?", ""))
     words = {"task": _plain(inputs.get("task", "")), "site": _plain(inputs.get("site", "the website")), "file": _file(inputs.get("ref", ""))}
+    if sends and tool in ("screen_observe", "screen_watch", "screen_describe_latest"):
+        about += " The picture is sent to Claude to work out the answer."
     rows = []
     for key, value in inputs.items():
         if value in (None, "", []) or (tool == "browser_task" and key in ("task", "site")):
@@ -137,6 +139,23 @@ STATES = {"completed": ("ok", "Finished"), "partial": ("attention", "Partly done
           "needs_input": ("attention", "Waiting for you")}
 
 
+def doing(job: dict) -> str:
+    """What a task is about while it runs, in the words he'd use."""
+    from .worker import TASK_TITLES
+    kind, p = job["kind"], job.get("params") or {}
+    for key, words in (("description", "Looking for “{}”"), ("query", "Looking for “{}”")):
+        if kind in ("doc_search", "filepath_search") and p.get(key):
+            return words.format(str(p[key]).strip()[:80])
+    if kind == "browser_task" and p.get("task"):
+        return str(p["task"]).strip()
+    if kind == "outlook_confirmed_send" and p.get("subject"):
+        return f"Sending “{str(p['subject']).strip()[:80]}”"
+    if kind in ("screen_open_file", "file_edit_copy", "file_ocr", "doc_retrieve") and p.get("ref"):
+        return {"screen_open_file": "Opening {}", "file_edit_copy": "Changing a copy of {}", "file_ocr": "Reading {}",
+                "doc_retrieve": "Checking {}"}[kind].format(_file(p["ref"]))
+    return TASK_TITLES.get(kind, "Working on a task")
+
+
 def job_view(job: dict) -> dict:
     from .worker import TASK_TITLES
     kind, p, r = job["kind"], job.get("params") or {}, job.get("result") or {}
@@ -153,6 +172,19 @@ def job_view(job: dict) -> dict:
     found = (r.get("summary") or {}).get("candidates") if isinstance(r.get("summary"), dict) else None
     if kind == "azores_financials_draft" and r:
         about = f"Ready to check. It's addressed to {(r.get('owner') or {}).get('name') or r.get('recipient', '')}."
+    elif kind in ("screen_observe", "screen_watch", "screen_describe_latest") and isinstance(r.get("summary"), dict):
+        seen = r["summary"]
+        about = (seen.get("vision") or {}).get("answer") or seen.get("vision_error") or "I've read the words on it."
+    elif kind in ("file_ocr", "doc_retrieve", "screen_open_file") and isinstance(r.get("summary"), dict) and r["summary"].get("path"):
+        name = _file(r["summary"]["path"])
+        about = {"file_ocr": f"I've read {name}.", "screen_open_file": f"{name} is open on your screen.",
+                 "doc_retrieve": f"{name} is there and hasn't changed." if r["summary"].get("retrieval_status") == "ok"
+                 else r["summary"].get("message") or f"{name} isn't the same as before."}[kind]
+    elif kind == "microsoft365_check_one" and r:
+        about = "I can see your inbox."
+    elif kind == "outlook_confirmed_send" and r:
+        about = ("I can't tell whether it was sent. Please check Outlook before sending it again."
+                 if (r.get("summary") or {}).get("state") == "unknown" else "It's been sent.")
     elif isinstance(found, list) and kind in ("doc_search", "filepath_search"):
         about = f"Found {len(found)} possible {'file' if len(found) == 1 else 'files'}." if found else "I didn't find a match."
     else:
@@ -228,6 +260,7 @@ LINK = {
 
 
 def view(app) -> dict:
+    app.day_seen = time.time()
     cfg, worker, now = app.cfg.snapshot(), app.worker, _now()
     today, midnight = now.date(), datetime.combine(now.date(), datetime.min.time(), LOCAL_TZ)
     later = {k: v for k, v in (cfg.get("day_later") or {}).items() if v > today.isoformat()}
@@ -237,13 +270,14 @@ def view(app) -> dict:
             "SELECT text FROM tasks WHERE status='done' AND status_at>=? ORDER BY status_at",
             (midnight.astimezone(timezone.utc).isoformat(timespec="seconds"),))]
     status, demo = worker.status(), cfg["mode"] == "demo"
-    approvals = [approval_view(a, time.time()) for a in worker.store.approval_requests(30)]
+    approvals = [approval_view(a, time.time(), bool(cfg.get("screen_ai_enabled"))) for a in worker.store.approval_requests(30)]
     jobs = [job_view(j) for j in worker.store.list(40, source=cfg["mode"])
             if j["kind"] not in ("file_index_status", "microsoft365_check_one") and j["id"] != (status.get("current") or {}).get("id")]
     current = status.get("current")
     if current:
         from .worker import TASK_TITLES
-        current = {"title": TASK_TITLES.get(current["kind"], "Working"), "step": current.get("step") or ""}
+        running = worker.store.get(current["id"])
+        current = {"title": doing(running) if running else TASK_TITLES.get(current["kind"], "Working"), "step": current.get("step") or ""}
     from .server import _troubleshooting_view
     ok, says = (True, "") if demo else LINK.get(status["code"], (True, ""))
     if status.get("paused"):

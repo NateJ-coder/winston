@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Winston settings</title>
+  <title>Winston</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="assets/winston-theme.css">
   <link rel="stylesheet" href="styles.css">
@@ -67,6 +67,10 @@
     </div>
     <div class="card plain">
       <label class="switch"><input type="checkbox" id="screenAnalysis"><span></span>Let me look at a part of your screen when you tap three times</label>
+    </div>
+    <div class="card plain">
+      <label class="switch"><input type="checkbox" id="screenAi"><span></span>Let Claude explain what you show me</label>
+      <p class="muted" id="screenAiNote"></p>
     </div>
     <details class="card" id="micCard">
       <summary>Microphone<span class="now" id="micNow"></span></summary>
@@ -139,6 +143,16 @@
         <p id="analysisStatus" class="muted"></p>
         <label class="switch"><input type="checkbox" id="wholePc"><span></span>Index paths on every fixed drive</label>
         <p class="muted">System and application areas are metadata-only. Document areas may be extracted or OCRed privately. Source files are never moved.</p>
+      </section>
+
+      <section>
+        <h3>Claude <span class="tag" id="aiTag"></span></h3>
+        <p class="muted">Explains what's on the screen, and helps on websites when a saved route doesn't fit. The key is encrypted for this Windows user and never shown again.</p>
+        <form id="aiForm" class="row" autocomplete="off">
+          <input type="password" id="aiKey" placeholder="Anthropic API key" aria-label="Anthropic API key" autocomplete="off">
+          <button class="button secondary" type="submit">Save key</button>
+          <button class="text-button danger" type="button" id="aiForget" hidden>Remove key</button>
+        </form>
       </section>
 
       <section>

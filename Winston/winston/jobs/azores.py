@@ -147,17 +147,17 @@ def run(job_id: str, params: dict, ctx) -> dict:
             data["reused_existing_output"] = True
             return _save_outlook_draft(data, ctx, existing)
 
-    ctx.step("Locate folder")
+    ctx.step("Finding the folder")
     root = ctx.root_path(params["root_id"])
 
-    ctx.step("Inspect documents")
+    ctx.step("Reading the documents")
     docs = []
     for p in sorted(root.rglob("*.pdf")):
         docs.append((p, inspect_pdf(p, str(p.relative_to(root)))))
     if not docs:
         raise NeedsInput("No PDF documents found in the selected folder")
 
-    ctx.step("Verify unit, years and versions")
+    ctx.step("Checking the unit, the years and the versions")
     considered, chosen = [], {}
     for p, info in docs:
         ok, why = decide(info, building, unit, years)
@@ -172,13 +172,13 @@ def run(job_id: str, params: dict, ctx) -> dict:
             raise NeedsInput(f"More than one final {y} statement for Unit {unit} - please choose: "
                              + ", ".join(i['file'] for _, i in chosen[y]))
 
-    ctx.step("Resolve current owner")
+    ctx.step("Finding the current owner")
     reg_path = root / params.get("owner_register", "Owners register.csv")
     if not reg_path.exists():
         raise NeedsInput("Owner register not found in the selected folder")
     owner = resolve_owner(reg_path, building, unit, ctx.today())
 
-    ctx.step("Combine PDFs in year order")
+    ctx.step("Putting the statements together in order")
     partial = out_root / f".{job_id}.partial"
     if partial.exists():
         shutil.rmtree(partial)
@@ -197,7 +197,7 @@ def run(job_id: str, params: dict, ctx) -> dict:
     with open(merged, "wb") as f:
         writer.write(f)
 
-    ctx.step("Verify combined PDF")
+    ctx.step("Checking every page")
     merged_pages = _page_texts(merged)
     expected = sum(s["pages"] for s in sources)
     if len(merged_pages) != expected:
@@ -212,7 +212,7 @@ def run(job_id: str, params: dict, ctx) -> dict:
         raise JobError(f"Combined PDF page years out of order: {seq}")
     merged_hash = sha256(merged)
 
-    ctx.step("Prepare email draft")
+    ctx.step("Writing the email draft")
     sender = ctx.sender
     connector = getattr(getattr(ctx, "w", None), "m365", None)
     if not ctx.simulated and connector and sender["address"] == "demo.sender@example.invalid":
@@ -236,7 +236,7 @@ def run(job_id: str, params: dict, ctx) -> dict:
     draft = partial / draft_name
     draft.write_bytes(msg.as_bytes(policy=email.policy.SMTP))
 
-    ctx.step("Verify actual attachment")
+    ctx.step("Checking the attachment")
     parsed = email.message_from_bytes(draft.read_bytes(), policy=email.policy.default)
     atts = [a for a in parsed.iter_attachments()]
     if len(atts) != 1:
@@ -286,7 +286,7 @@ def run(job_id: str, params: dict, ctx) -> dict:
         result["demo"] = "LOCAL DEMO - synthetic documents and a simulated Pi job"
     (partial / "verification.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
 
-    ctx.step("Save result")
+    ctx.step("Saving it")
     if final_dir.exists():  # leftover without a valid verification file
         shutil.rmtree(final_dir)
     partial.rename(final_dir)

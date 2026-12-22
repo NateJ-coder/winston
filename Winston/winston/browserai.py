@@ -67,6 +67,10 @@ def load_key() -> str:
         raise BrowserProblem("Winston can't read his saved Claude key. Save it again on this PC.") from None
 
 
+def key_saved() -> bool:
+    return _key_file().is_file()
+
+
 def forget_key():
     _key_file().unlink(missing_ok=True)
 

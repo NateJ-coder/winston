@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -14,6 +15,7 @@ from . import paths
 
 MAX_BUNDLE_AGE = 15 * 60
 LATEST = "latest-selection.json"
+CLEAR = "#010203"
 
 
 class SelectionCancelled(RuntimeError):
@@ -22,6 +24,13 @@ class SelectionCancelled(RuntimeError):
 
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _delete_later():
+    """Pictures of his screen go when their time is up, not only when the next one is taken."""
+    timer = threading.Timer(MAX_BUNDLE_AGE + 60, cleanup_expired)
+    timer.daemon = True
+    timer.start()
 
 
 def cleanup_expired() -> int:
@@ -45,7 +54,8 @@ def select_rectangle() -> dict:
     root.attributes("-topmost", True)
     root.overrideredirect(True)
     root.configure(cursor="crosshair", bg="#14232d")  # Winston's night blue, dimmed
-    root.attributes("-alpha", 0.28)
+    root.attributes("-alpha", 0.4)
+    root.attributes("-transparentcolor", CLEAR)   # inside the box he drags, the screen shows undimmed
     start = None
     rect = None
     result = {}
@@ -60,7 +70,7 @@ def select_rectangle() -> dict:
         nonlocal start, rect
         start = (event.x_root, event.y_root)
         rect = canvas.create_rectangle(event.x, event.y, event.x, event.y,
-                                       outline="#f8c487", width=3)  # amber, so the box shows on light and dark pages
+                                       outline="#f8c487", fill=CLEAR, width=3)  # amber, so the box shows on light and dark pages
 
     def move(event):
         if start and rect:
@@ -121,6 +131,7 @@ def create_selection_bundle(bounds: list[int]) -> dict:
         shutil.rmtree(folder)
         raise SelectionCancelled("The selected area is outside the captured display")
     crop = whole.crop(crop_box)
+    _delete_later()
     whole_path, crop_path = folder / "whole-screen.png", folder / "selection.png"
     whole.save(whole_path, "PNG", optimize=True)
     crop.save(crop_path, "PNG", optimize=True)
@@ -169,7 +180,8 @@ def preload_selection(metadata: dict) -> dict:
     return updated
 
 
-def watch_frames(*, duration=10, interval=1.0) -> dict:
+def watch_frames(*, duration=10, interval=1.0, stop=None) -> dict:
+    """Take a picture each time the screen changes. `stop` (an Event) ends it early."""
     duration = max(1, min(float(duration), 30))
     interval = max(0.5, min(float(interval), 5))
     cleanup_expired()
@@ -177,10 +189,11 @@ def watch_frames(*, duration=10, interval=1.0) -> dict:
     root.mkdir(parents=True, exist_ok=True)
     folder = root / f"watch-{uuid.uuid4().hex[:12]}"
     folder.mkdir()
+    _delete_later()
     frames = []
     previous = None
     deadline = time.time() + duration
-    while time.time() < deadline and len(frames) < 12:
+    while time.time() < deadline and len(frames) < 12 and not (stop and stop.is_set()):
         image = ImageGrab.grab(all_screens=True)
         changed = previous is None or ImageChops.difference(previous, image).getbbox() is not None
         previous = image.copy()
@@ -191,7 +204,8 @@ def watch_frames(*, duration=10, interval=1.0) -> dict:
                 "sequence": len(frames) + 1, "at": time.time(), "path": str(target),
                 "width": image.width, "height": image.height, "sha256": _sha256(target),
             })
-        time.sleep(max(0, min(interval, deadline - time.time())))
+        pause = max(0, min(interval, deadline - time.time()))
+        stop.wait(pause) if stop else time.sleep(pause)
     metadata = {
         "kind": "screen_watch", "created": time.time(), "expires": time.time() + MAX_BUNDLE_AGE,
         "duration": duration, "interval": interval, "frames": frames,
@@ -201,6 +215,13 @@ def watch_frames(*, duration=10, interval=1.0) -> dict:
         json.dumps({"path": str(folder), "created": metadata["created"]}), encoding="utf-8"
     )
     return metadata
+
+
+def forget(metadata: dict):
+    """Delete the pictures at once, as when he stops Winston partway."""
+    for frame in metadata.get("frames", [])[:1]:
+        shutil.rmtree(Path(frame["path"]).parent, ignore_errors=True)
+    (paths.analysis_dir() / LATEST).unlink(missing_ok=True)
 
 
 def preload_watch(metadata: dict) -> dict:

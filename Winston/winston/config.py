@@ -33,6 +33,8 @@ DEFAULTS = {
     "meeting_recording": False,
     "idle_minutes": 15,
     "vision_provider_url": "",
+    "screen_ai_enabled": False,   # he allows pictures of his screen to be sent to Claude (Anthropic)
+    "screen_ai_model": "",        # empty for the built-in choice in screenvision.py
     "browser_sites": {},          # more websites for browser_task: key -> label, url, hosts, names
     "browser_ai_model": "",       # Claude model that helps on websites; empty for the built-in choice
     "start_at_sign_in": False,

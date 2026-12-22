@@ -101,6 +101,9 @@ def main(argv=None):
 
     from . import screenoverlay
     screenoverlay.on_stop(stop_winston)
+    from . import screenbundle
+    screenbundle.cleanup_expired()      # anything left from before a restart
+    screenoverlay.on_open(app.open_day)
     screenoverlay.enable_activity()
     indexer = IndexWorker(cfg, worker.event)
     app.indexer = indexer

@@ -181,17 +181,18 @@ def main():
           and len(described["summary"]["ocr"]) == 2
           and described["summary"]["selection"]["sha256"] == "b" * 64)
 
-    review, status = [], []
+    review, status, explained = [], [], []
     with patch.object(files.screenbundle, "select_rectangle", create=True) as select, \
          patch.object(files.screenbundle, "create_selection_bundle", return_value=bundle) as make, \
          patch.object(files.screenbundle, "preload_selection", return_value=bundle) as preload, \
          patch.object(files.screenoverlay, "selecting",
                       return_value=lambda: status.append(make.call_count) or True), \
-         patch.object(files.screenoverlay, "present_selection", side_effect=review.append):
+         patch.object(files.screenoverlay, "present_selection", side_effect=review.append), \
+         patch.object(DesktopHelper, "_explain", side_effect=explained.append):
         select.return_value = {"bounds": [10, 20, 300, 220]}
         desktop._execute({"kind": "select_screen", "payload": {}})
     check("completed crosshair selection shows a two-image review asynchronously",
-          make.call_count == 1 and preload.call_count == 1 and review == [bundle])
+          make.call_count == 1 and preload.call_count == 1 and review == [bundle] and explained == [bundle])
     check("selecting status comes down before the screen is captured", status == [0])
 
     with patch.object(files.screenbundle, "select_rectangle",

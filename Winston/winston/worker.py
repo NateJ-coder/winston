@@ -14,7 +14,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import screenoverlay, touch
+from . import screenoverlay, touch, winutil
 from .jobs import azores, documents, files, microsoft, sendmail, troubleshoot, web
 from .store import TERMINAL, Store
 from .transport import (AuthFailed, DemoTransport, IdentityChanged, NotEnrolled, SimulatedPi, SshTransport,
@@ -240,14 +240,14 @@ class Worker:
             current["cancel"] = how
         self.event(f"Stopping job {current['id']}: "
                    + ("you pressed Esc twice" if how == "esc" else "you tapped Winston's head"))
-        screenoverlay.activity("working", "Stopping as soon as this step ends…", note="..")
+        screenoverlay.activity("working", "Stopping as soon as this step ends.", note=True)
         return True
 
     def muted(self) -> bool:
         return bool(self.cfg.get("winston_muted", False))
 
     def _typical_steps(self, kind: str) -> int:
-        """How many steps this kind of task took last time, for the task runner's progress ring."""
+        """How many steps this kind of task took last time, for the progress bar."""
         try:
             return int((self.cfg.get("typical_steps") or {}).get(kind, 0))
         except (AttributeError, TypeError, ValueError):
@@ -274,7 +274,7 @@ class Worker:
 
         threading.Thread(target=run, name="winston-stop-speaking", daemon=True).start()
         self.event("You asked Winston to stop speaking" + (" (Esc twice)" if how == "esc" else ""))
-        screenoverlay.activity("stopped", "Stopped speaking.")
+        screenoverlay.activity("stopped", "I'll be quiet.")
 
     def set_touch_practice(self, enabled: bool):
         self._touch_practice_until = time.time() + 300 if enabled else 0.0
@@ -440,6 +440,18 @@ class Worker:
             self.event(
                 f"Approval needed locally: {item['tool']} for request {item['request_id']}"
             )
+            from .day import QUICK, approval_view
+            title = approval_view({**item, "status": "pending", "created": time.time()}, time.time())["title"]
+            self._needs_him(item["id"], title, "I need your OK", 60 if item["tool"] in QUICK else 600)
+
+    def _needs_him(self, key: str, title: str, label: str, seconds: float):
+        """Tell him something waits for his answer. While he presents, Windows holds the message for later."""
+        if winutil.presenting() or not screenoverlay.ask(key, title, label, seconds):
+            try:
+                self.store.enqueue_desktop_request(f"needs-him:{key}:{int(time.time())}", "desktop_notification",
+                                                   {"title": label, "message": title})
+            except Exception as exc:
+                self.event(f"Could not show that something needs an answer: {exc}", "warn")
 
     def _reconcile_approvals(self, transport):
         for item in self.store.approval_requests_by_status(
@@ -624,10 +636,9 @@ class Worker:
         self.link_lost_during_job = False
         ctx = JobContext(self, transport, job)
         self.store.update(job["id"], status="running", message="Running")
-        title = TASK_TITLES.get(job["kind"], "Working on a task")
-        screenoverlay.activity("working", title + "…", fresh=True, task={
-            "title": title, "call": task_call(job["kind"], job["params"]),
-            "job": str(job["id"]).rsplit("-", 1)[-1][:6], "expected": self._typical_steps(job["kind"])})
+        from .day import doing, job_view
+        screenoverlay.answered(job["id"])
+        screenoverlay.activity("working", doing(job), fresh=True, task={"expected": self._typical_steps(job["kind"])})
         try:
             result = runner(job["id"], job["params"], ctx)
             reused = bool(result.get("reused_existing_output"))
@@ -635,32 +646,36 @@ class Worker:
             if "draft_file" in result:
                 message = "Completed (existing output reused)" if reused else "Completed — draft prepared"
                 detail = f"Draft: {result['draft_file']}"
-                said = f"Draft ready: {Path(result['draft_file']).name}"
             else:
-                message = detail = said = result.get("headline", "Completed")
+                message = detail = result.get("headline", "Completed")
             self.store.update(job["id"], status=status, result=result, step=None, message=message)
             self.event(f"Job {job['id']} {status}. {detail}")
             current = self.current or {}
             self._remember_steps(job["kind"], len(current.get("steps", ())) + bool(current.get("step")))
-            screenoverlay.activity("done", said)
+            view = job_view(self.store.get(job["id"]))
+            screenoverlay.activity("done", view["about"], task={"title": view["title"]})
         except JobCancelled as e:
             self.store.update(job["id"], status=e.status, step=None, message=str(e))
             self.event(f"Job {job['id']} stopped at your request", "warn")
             ctx.progress(e.status, str(e))
-            screenoverlay.activity("stopped", "Stopped. Winston's window shows what was done before that.")
+            screenoverlay.activity("stopped", "Nothing more will happen with this.")
         except azores.JobError as e:
             self.store.update(job["id"], status=e.status, message=str(e))
             self.event(f"Job {job['id']}: {e}", "warn")
             ctx.progress(e.status, str(e))
             waiting = e.status in ("needs_input", "waiting_folder")
-            screenoverlay.activity("waiting" if waiting else "problem", str(e))
+            if job["kind"] == troubleshoot.KIND and e.status == "needs_input":
+                screenoverlay.close()       # his question gets the card that waits for an answer
+                self._needs_him(job["id"], str(e), "I have a question", 1800)
+            else:
+                screenoverlay.activity("waiting" if waiting else "problem", str(e))
         except Exception as e:
             message = f"{type(e).__name__}: {e}"
             self.store.update(job["id"], status="failed", message=message)
             self.event(f"Job {job['id']} failed unexpectedly: {message}", "warn")
             log.exception("job %s failed unexpectedly", job["id"])
             ctx.progress("failed", message)
-            screenoverlay.activity("problem", "Something went wrong. The details are in Winston's window.")
+            screenoverlay.activity("problem", "Something went wrong on my side. Nate can see what happened in Settings.")
         finally:
             self.current = None
         job = self.store.get(job["id"])
@@ -677,29 +692,6 @@ class Worker:
         self.store.update(job["id"], reported=1)
         dup = " (Pi already had it — duplicate ignored)" if reply.get("duplicate") else ""
         self.event(f"Reported result of {job['id']} to {'simulated ' if transport.simulated else ''}Pi{dup}")
-
-
-def task_call(kind: str, params: dict) -> str:
-    """The task as one line of code for the task runner, e.g. doc_search(folder="work-documents").
-
-    Internal fields (approval scopes, reply plumbing) are left out and long values are shortened.
-    """
-    import json
-
-    shown = []
-    for key, value in (params or {}).items():
-        if key.startswith("_") or key in ("reply", "reply_id", "action", "request_id"):
-            continue
-        if isinstance(value, str):
-            text = json.dumps(value if len(value) <= 40 else value[:39] + "…", ensure_ascii=False)
-        elif isinstance(value, (bool, int, float)) or value is None:
-            text = json.dumps(value)
-        elif isinstance(value, (list, tuple)):
-            text = f"[{len(value)} item{'s' if len(value) != 1 else ''}]"
-        else:
-            text = "{…}"
-        shown.append(f"{key}={text}")
-    return f"{kind}({', '.join(shown[:4])}{', …' if len(shown) > 4 else ''})"
 
 
 def _summary(result):

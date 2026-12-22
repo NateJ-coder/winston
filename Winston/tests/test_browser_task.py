@@ -254,7 +254,7 @@ class BrowserTests(unittest.TestCase):
         summary = results[0]["summary"]
         self.assertEqual((summary["route"], summary["claude_steps"], results[0]["job_status"]), ("Open complaints", 0, "completed"))
         self.assertIn("3 open complaints", summary["found"])
-        self.assertIn("Fill in “Building”", steps)
+        self.assertIn("Filling in “Building”", steps)
 
     def test_without_a_key_it_says_so(self):
         with self.assertRaises(br.StepFailed) as failed:

@@ -40,7 +40,7 @@ def run(job_id, params, ctx):
         preview["attachments"][0]["sha256"] if len(preview["attachments"]) == 1 else None
     ):
         raise JobError("The source job's attachment does not match the exact draft attachment")
-    ctx.step("Save exact Outlook draft")
+    ctx.step("Sending the email")
     saved = result.get("outlook_draft") or {}
     existing_draft_id = (
         saved.get("draft_id") if saved.get("state") == "verified_unsent"

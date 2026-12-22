@@ -44,7 +44,7 @@ def run_search(job_id: str, params: dict, ctx) -> dict:
     limit = _int(params, "limit", 1, 20) or 5
     max_reads = _int(params, "max_reads", 0, 1_000_000)
 
-    ctx.step("Check approved folders")
+    ctx.step("Checking which folders I may use")
     approved = docsearch.roots()
     if folder and folder not in approved:
         raise JobError(f"'{folder}' is not an approved folder on this PC. "
@@ -52,10 +52,10 @@ def run_search(job_id: str, params: dict, ctx) -> dict:
     if not approved:
         raise JobError("No approved folders are registered on this PC")
 
-    ctx.step("Search documents")
+    ctx.step("Reading what's in the files")
     report = docsearch.search(description, folder, within, limit, max_reads=max_reads)
 
-    ctx.step("Prepare result")
+    ctx.step("Choosing the best matches")
     cov = report.get("coverage") or {}
     pending = cov.get("deferred", 0)
     summary = {
@@ -84,8 +84,8 @@ def run_search(job_id: str, params: dict, ctx) -> dict:
 
 def run_retrieve(job_id: str, params: dict, ctx) -> dict:
     ref = _text(params, "ref", required=True, limit=2000)
-    ctx.step("Resolve reference in approved folder")
-    ctx.step("Verify file version")
+    ctx.step("Finding the file")
+    ctx.step("Checking it hasn't changed")
     r = docsearch.retrieve(ref)
     summary = {k: r.get(k) for k in ("status", "message", "folder", "path", "sha256", "selected_sha256", "size")}
     summary["retrieval_status"] = summary.pop("status")

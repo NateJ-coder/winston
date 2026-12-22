@@ -40,6 +40,9 @@
   $("chooseFolder").onclick = () => act("choose-folder", {}, "Saved. I'll look in that folder from now on.");
   $("startAtSignIn").onchange = (e) => act("start-at-sign-in", { enabled: e.target.checked }, e.target.checked ? "I'll start by myself when this PC is turned on." : "I won't start by myself.");
   $("screenAnalysis").onchange = (e) => act("screen-analysis", { enabled: e.target.checked }, e.target.checked ? "Tap three times, then draw around the part you want me to see." : "I won't look at your screen.");
+  $("screenAi").onchange = (e) => act("screen-ai", { enabled: e.target.checked }, e.target.checked ? "I'll explain what you show me." : "Nothing on your screen will be sent to Claude.");
+  $("aiForm").onsubmit = async (e) => { e.preventDefault(); const key = $("aiKey").value.trim(); if (!key) return; $("aiKey").value = ""; await act("ai-key", { key }, "Key saved"); };
+  $("aiForget").onclick = () => confirm("Remove the Claude key from this PC?") && act("ai-key", {}, "Key removed");
   $("muteWinston").onchange = (e) => act("mute", { muted: e.target.checked }, e.target.checked ? "I'll be quiet, and show my words on screen." : "I'll speak again.");
   $("cameraChecks").onchange = (e) => act("camera-settings", { enabled: e.target.checked },
     e.target.checked ? "Saved. It starts once my desk unit agrees and your face is saved." : "The camera is off here. I'm telling my desk unit too.");
@@ -113,6 +116,12 @@
     $("muteWinston").checked = !!s.desktop?.muted;
     $("startAtSignIn").checked = s.start_at_sign_in;
     $("screenAnalysis").checked = !!s.capabilities.screen_analysis_enabled;
+    $("screenAi").checked = !!s.capabilities.screen_ai_enabled;
+    $("screenAiNote").textContent = !s.capabilities.ai_key_saved ? "This needs a Claude key first. Nate can add it below."
+      : "What you show me, or agree to let me watch, is sent to Anthropic, the company that makes Claude. I never send anything that looks like a password or a card number.";
+    $("aiTag").textContent = s.capabilities.ai_key_saved ? "KEY SAVED" : "NO KEY";
+    $("aiTag").className = "tag " + (s.capabilities.ai_key_saved ? "ok" : "warn");
+    $("aiForget").hidden = !s.capabilities.ai_key_saved;
     const mic = s.microphone || {};
     now("micNow", mic.mode === "pinned" ? (mic.configured_device?.available ? mic.configured_device.name : "Not plugged in")
       : mic.default_device?.name || "None found", mic.mode === "pinned" && !mic.configured_device?.available ? "attention" : "");

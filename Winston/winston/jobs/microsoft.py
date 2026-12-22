@@ -13,7 +13,7 @@ def run(job_id, params, ctx):
     if connector is None:
         from .azores import JobError
         raise JobError("This Windows worker has no authenticated Microsoft 365 component")
-    ctx.step("Read one metadata-only message from the selected mailbox")
+    ctx.step("Checking your inbox")
     result = connector.check_one(mailbox)
     summary = {
         "action": "microsoft365_check_one",

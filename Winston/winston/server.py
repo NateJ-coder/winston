@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote
 
-from . import APP_VERSION, audio, day, fileindex, lookup_answers as lookup, navindex, ocr, paths, practice, sshtools, touch, winutil
+from . import APP_VERSION, audio, browserai, day, fileindex, lookup_answers as lookup, navindex, ocr, paths, practice, screenoverlay, sshtools, touch, winutil
 from .fixtures import create_sample_folder
 from .jobs import azores
 from .outlook import Outlook, ConnectionProblem, MAILBOX
@@ -29,7 +29,7 @@ class App:
     def __init__(self, cfg, worker):
         self.cfg, self.worker = cfg, worker
         self.token = secrets.token_urlsafe(24)
-        self.window_seen = 0.0
+        self.window_seen = self.day_seen = 0.0
         self.quit_requested = threading.Event()
         self.tray = None
         self.server = None
@@ -61,6 +61,14 @@ class App:
         winutil.launch_window(url)
         self.worker.event("Winston Practice opened")
         return "opened"
+
+    def open_day(self):
+        """From a card: bring Today forward if it is already open, instead of opening another window."""
+        hwnds = winutil.find_windows() if time.time() - self.day_seen < 6 else []
+        if not hwnds:
+            return self.show_today()
+        winutil.focus_window(hwnds[0])
+        return "focused"
 
     def show_today(self):
         return self.show_window()
@@ -130,6 +138,8 @@ class App:
                 "ocr": ocr.capability(),
                 "screen_analysis_enabled": bool(cfg.get("screen_analysis_enabled", False)),
                 "vision_provider_configured": bool(cfg.get("vision_provider_url", "")),
+                "screen_ai_enabled": bool(cfg.get("screen_ai_enabled", False)),
+                "ai_key_saved": browserai.key_saved(),
                 "interaction_channels": ["winston_ui", "whatsapp"],
             },
             "events": list(w.events)[-40:],
@@ -281,6 +291,17 @@ class App:
             enabled = bool(body.get("enabled"))
             cfg.set("screen_analysis_enabled", enabled)
             w.event("Screen analysis " + ("enabled" if enabled else "disabled"))
+        elif name == "screen-ai":
+            enabled = bool(body.get("enabled"))
+            cfg.set("screen_ai_enabled", enabled)
+            w.event("Claude may explain what is on the screen" if enabled else "Nothing on the screen is sent to Claude")
+        elif name == "ai-key":
+            # The key is encrypted for this Windows user, and never sent back to the page or logged.
+            try:
+                browserai.save_key(str(body.get("key") or "")) if body.get("key") else browserai.forget_key()
+            except ValueError as exc:
+                return {"error": str(exc)}
+            w.event("Claude key saved" if body.get("key") else "Claude key removed")
         elif name == "mute":
             muted = bool(body.get("muted"))
             cfg.set("winston_muted", muted)
@@ -312,6 +333,7 @@ class App:
             return {"events": events}
         elif name == "approval-confirm":
             approval_id = str(body.get("approval_id", ""))
+            screenoverlay.answered(approval_id)
             if not w.store.approve_request(approval_id):
                 return {"error": "That exact approval is no longer pending"}
             try:
@@ -328,6 +350,7 @@ class App:
             return reply
         elif name == "approval-decline":
             approval_id = str(body.get("approval_id", ""))
+            screenoverlay.answered(approval_id)
             try:
                 reply = w.decline_pending(approval_id)
             except Exception as exc:
@@ -348,6 +371,7 @@ class App:
                 w.troubleshoot_reply(job_id, None if stop else text.strip(), "cancel" if stop else None)
             except Exception as exc:
                 return {"error": str(exc)}
+            screenoverlay.answered(job_id)
             return {"message": "Stopped. Winston will close this problem." if stop
                     else "Sent. Winston will carry on from your answer."}
         elif name == "camera-settings":

@@ -108,6 +108,16 @@ def chromium_path():
     return None
 
 
+def presenting() -> bool:
+    """True while something fills the screen or he is giving a presentation. Nothing should pop up then."""
+    state = ctypes.c_int()
+    try:
+        ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state))
+    except (AttributeError, OSError):
+        return False
+    return state.value in (2, 3, 4)      # full screen, a full-screen game, presentation settings
+
+
 def find_windows(title=WINDOW_TITLE):
     found = []
     EnumProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
