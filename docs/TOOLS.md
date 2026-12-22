@@ -6,7 +6,7 @@ Being on this list does not switch a tool on.
 
 | Status | Meaning | Tools |
 | --- | --- | --- |
-| live | The Windows worker accepts it today. | 15 |
+| live | The Windows worker accepts it today. | 16 |
 | offline | Built and tested on invented data. Nothing calls it yet. | 20 |
 | proposed | A draft script exists for review. Not built. | 15 |
 | idea | Discussed. No script yet. | 3 |
@@ -141,6 +141,7 @@ How it should feel:
 | Tool | What it does | He might say | Runs on | May do | Approval | Status |
 | --- | --- | --- | --- | --- | --- | --- |
 | `lookup` | Opens a website or search on the screen he names. | Pull up WCU on the big screen | PC | create | none | proposed |
+| `browser_task` | Does a task on a website that has been set up, in Winston's own browser window. | Open WeConnectU and find the open complaints for Tarragona | PC | change | ask | live |
 | `pc_check` | Finds out why the PC or Wi-Fi is slow. | Why is my PC slow? | PC | read | none | proposed |
 | `pc_repair` | Carries out one repair from a short fixed list, then checks again. | Yes, fix it | PC | change | ask | proposed |
 | `pi_check` | Checks Winston's own health. | Are you all right, Winston? | Pi | read | none | proposed |
@@ -149,6 +150,7 @@ How it should feel:
 How it should feel:
 
 - `lookup`: Uses the browser he is already signed in to, so there is no second sign-in.
+- `browser_task`: He signs in himself and sees every step. Paying, approving, sending and deleting are always left for him to press.
 - `pc_check`: One cause and one next step, in plain words.
 - `pc_repair`: Never loses unsaved work, drops a call or signs him out.
 - `pi_check`: Says who can fix it: him, or the maintainer.
@@ -216,6 +218,7 @@ How it should feel:
 | `away_mode` | until | `docs/tool-proposals/away.py` |
 | `phone_calls` | nothing | none yet |
 | `lookup` | what, screen (optional) | `docs/tool-proposals/lookup.py` |
+| `browser_task` | site, task, route (optional), details (optional) | `winston.jobs.web:run` |
 | `pc_check` | about (optional) | `docs/tool-proposals/pc_check.py` |
 | `pc_repair` | repair, target (optional) | `docs/tool-proposals/pc_check.py` |
 | `pi_check` | nothing | `docs/tool-proposals/pi_check.py` |

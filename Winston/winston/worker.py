@@ -15,7 +15,7 @@ import uuid
 from pathlib import Path
 
 from . import screenoverlay, touch
-from .jobs import azores, documents, files, microsoft, sendmail, troubleshoot
+from .jobs import azores, documents, files, microsoft, sendmail, troubleshoot, web
 from .store import TERMINAL, Store
 from .transport import (AuthFailed, DemoTransport, IdentityChanged, NotEnrolled, SimulatedPi, SshTransport,
                         TransientError, TransportError)
@@ -33,10 +33,11 @@ JOB_KINDS = {azores.KIND: azores.run, documents.SEARCH_KIND: documents.run_searc
              files.OCR_KIND: files.run_ocr, files.OBSERVE_KIND: files.run_observe,
              files.WATCH_KIND: files.run_watch, files.DESCRIBE_KIND: files.run_describe_latest,
              troubleshoot.KIND: troubleshoot.run, microsoft.KIND: microsoft.run,
-             sendmail.KIND: sendmail.run}
+             sendmail.KIND: sendmail.run, web.KIND: web.run}
 JOB_APPROVALS = {files.OPEN_KIND: "ask", files.EDIT_KIND: "ask", files.OCR_KIND: "ask",
                  files.OBSERVE_KIND: "ask", files.WATCH_KIND: "ask",
-                 files.DESCRIBE_KIND: "ask", troubleshoot.KIND: "ask", sendmail.KIND: "ask"}
+                 files.DESCRIBE_KIND: "ask", troubleshoot.KIND: "ask", sendmail.KIND: "ask",
+                 web.KIND: "ask"}
 
 # What the activity card says when a task starts. Plain words, the way Winston would say it.
 TASK_TITLES = {
@@ -55,6 +56,7 @@ TASK_TITLES = {
     azores.KIND: "Preparing the Azores draft",
     microsoft.KIND: "Checking your mailbox",
     sendmail.KIND: "Sending the email",
+    web.KIND: "Working on a website",
 }
 STOP_CHECK_SECONDS = 3.0   # how often a long step asks the Pi whether his head was tapped
 

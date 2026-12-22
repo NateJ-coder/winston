@@ -1,7 +1,7 @@
 {
   "baseline": {
-    "total": 53,
-    "registered": 15
+    "total": 54,
+    "registered": 16
   },
   "rows": [
     {
@@ -899,6 +899,26 @@
         "what"
       ],
       "code": "docs/tool-proposals/lookup.py"
+    },
+    {
+      "name": "browser_task",
+      "group": "PC, Pi and screens",
+      "catalog_status": "live",
+      "status": "registered",
+      "entry_point": "Pi typed call / local practice demo",
+      "target": "PC",
+      "prerequisite": "ask approval",
+      "test_case": "Open WeConnectU and find the open complaints for Tarragona",
+      "expected": "Does a task on a website that has been set up, in Winston's own browser window.",
+      "actual": "Present in worker JOB_KINDS and release dispatcher.",
+      "remaining": "Physical/signed-in acceptance where applicable",
+      "aliases": [],
+      "approval": "ask",
+      "required_inputs": [
+        "site",
+        "task"
+      ],
+      "code": "winston.jobs.web:run"
     },
     {
       "name": "pc_check",

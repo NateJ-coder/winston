@@ -46,6 +46,7 @@ const TOOL_LIST = {
   "away_mode": {"status": "proposed", "approval": "ask"},
   "phone_calls": {"status": "idea", "approval": "ask"},
   "lookup": {"status": "proposed", "approval": "none"},
+  "browser_task": {"status": "live", "approval": "ask"},
   "pc_check": {"status": "proposed", "approval": "none"},
   "pc_repair": {"status": "proposed", "approval": "ask"},
   "pi_check": {"status": "proposed", "approval": "none"},

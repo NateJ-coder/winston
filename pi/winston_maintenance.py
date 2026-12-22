@@ -17,7 +17,7 @@ GROUPS = {
     "screen_observe": "screen help", "screen_watch": "screen help",
     "screen_describe_latest": "screen help", "troubleshoot": "troubleshooting",
     "file_ocr": "OCR", "microsoft365_check_one": "mail checks",
-    "screen_open_file": "files opened", "screen_summary_note": "notes",
+    "browser_task": "website tasks", "screen_open_file": "files opened", "screen_summary_note": "notes",
 }
 
 

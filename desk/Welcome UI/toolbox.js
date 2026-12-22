@@ -28,6 +28,8 @@ const Toolbox = (() => {
       { name: "Looking at my screen", about: "Explain what's on your screen, when you ask.",
         tools: ["screen_observe", "screen_watch", "screen_describe_latest", "screen_select"] },
       { name: "Opening websites", about: "Put a page on the screen you choose.", tools: ["lookup"] },
+      { name: "Working on websites", about: "Do a task on a site like WeConnectU. You sign in, and you press the final button.", off: true,
+        tools: ["browser_task"] },
       { name: "Checking my PC", about: "Work out what's wrong, one question at a time, and offer to fix it.",
         tools: ["pc_check", "pc_repair", "troubleshoot"] },
     ] },

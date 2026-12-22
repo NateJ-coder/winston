@@ -164,7 +164,7 @@
       }
       if (j.status === "waiting_folder") body += `<div class="row"><button class="button primary" data-goto2="setup">Choose folder again</button></div>`;
       const info = `delivered ${j.deliveries}× · ${j.reported ? "reported to Pi" : "result not yet reported"}`;
-      return `<div class="job"><div class="job-head"><strong>${esc({ azores_financials_draft: "Unit 3 Azores financials", doc_search: "Document search", doc_retrieve: "Retrieve document", troubleshoot: "Troubleshooting" }[j.kind] || j.kind)}</strong><span class="tag ${tagCls}">${esc(j.status.replace("_", " ").toUpperCase())}</span></div>
+      return `<div class="job"><div class="job-head"><strong>${esc({ azores_financials_draft: "Unit 3 Azores financials", doc_search: "Document search", doc_retrieve: "Retrieve document", troubleshoot: "Troubleshooting", browser_task: "Website task" }[j.kind] || j.kind)}</strong><span class="tag ${tagCls}">${esc(j.status.replace("_", " ").toUpperCase())}</span></div>
         <div class="job-id">${esc(j.id)} · ${esc(info)}</div>${body}</div>`;
     }).join("");
   }

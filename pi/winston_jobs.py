@@ -121,6 +121,10 @@ RELEASE_TOOLS["microsoft365_check_one"] = {
     "kind": "microsoft365_check_one", "access": "read", "approval": "none",
     "inputs": {"mailbox": ("text", True)},
 }
+RELEASE_TOOLS["browser_task"] = {
+    "kind": "browser_task", "access": "change", "approval": "ask",
+    "inputs": {"site": ("text", True), "task": ("text", True), "route": ("text", False), "details": ("list", False)},
+}
 RELEASE_TOOLS["outlook_confirmed_send"] = {
     "kind": "outlook_confirmed_send", "access": "contact", "approval": "ask",
     "inputs": {
