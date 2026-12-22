@@ -110,6 +110,7 @@ DODGE_PAUSE = 0.35           # seconds between moves, so it never flickers betwe
 FADE_AFTER = {"done": 8.0, "stopped": 8.0, "problem": 12.0, "waiting": 20.0, "notice": 10.0}
 FADE_SECONDS = 0.6
 APPEAR_SECONDS = 0.18        # a quick fade in, like a projector coming on
+MIC_SECONDS = 2.5            # how long "Mic on" or "Mic off" stays before it fades
 FRAME_SECONDS = 1 / 24       # the rings and clock are redrawn at most this often; slow rings need no more
 
 
@@ -374,6 +375,9 @@ class OverlayRenderer:
         self.gaze = [(0.0, 0.0), (0.0, 0.0)]
         self.next_blink = time.time() + random.uniform(4.5, 7.5)
         self.corner = "top_left"  # outlives hiding for a screenshot, so that doesn't send the card home
+        self.mic = self.mic_image = None   # the microphone tag: its window and picture
+        self.mic_at = self.mic_drawn = 0.0
+        self.mic_bounds = None
         self._forget_card()
         self._forget_hud()
 
@@ -420,16 +424,72 @@ class OverlayRenderer:
             changed = False
             try:
                 while True:
-                    self.state = self.events.get_nowait()
+                    item = self.events.get_nowait()
+                    if isinstance(item, hud.MicTag):
+                        self._show_mic(item)
+                        continue
+                    self.state = item
                     changed = True
+                    if item.painted:   # a capture follows
+                        self._close_mic()
             except queue.Empty:
                 pass
             if changed:
                 self._render()
             self._animate()
             self._animate_hud()
+            self._animate_mic()
         finally:
             self.root.after(16, self._poll)
+
+    # ---- the microphone tag
+
+    def _show_mic(self, tag):
+        if not tag.text:
+            self._close_mic()
+            if tag.painted:
+                self.root.update_idletasks()
+                try:
+                    ctypes.windll.dwmapi.DwmFlush()
+                except (AttributeError, OSError):
+                    pass
+                tag.painted.set()
+            return
+        self.mic_bounds = active_monitor()
+        self.mic_image = hud.mic_tag(tag.text, self.mic_bounds.scale_x)
+        self.mic_at = time.time()
+        if self.mic is None:
+            self.mic = HudWindow(self.root)
+        self._draw_mic(self.mic_at)
+
+    def _draw_mic(self, now):
+        x, y = corner_position(self.mic_bounds, self.mic_image.size)
+        size = self.mic_image.size
+        taken = [self.hud.rect] if self.hud and self.hud.visible else []
+        if self.card:
+            left, top = self.card.winfo_rootx(), self.card.winfo_rooty()
+            taken.append((left, top, left + self.card.winfo_width(), top + self.card.winfo_height()))
+        for rect in taken:   # the corner is in use: sit just under whatever is there
+            if _overlaps((x, y, x + size[0], y + size[1]), rect):
+                y = rect[3] + round(8 * self.mic_bounds.scale_x)
+        age = now - self.mic_at
+        alpha = min(1.0, age / APPEAR_SECONDS, 1 - (age - MIC_SECONDS) / FADE_SECONDS)
+        self.mic.draw(self.mic_image, (x, y), max(0.02, alpha))
+        self.mic_drawn = now
+
+    def _animate_mic(self):
+        if self.mic is None:
+            return
+        now = time.time()
+        if now - self.mic_at >= MIC_SECONDS + FADE_SECONDS:
+            self._close_mic()
+        elif now - self.mic_drawn >= FRAME_SECONDS:
+            self._draw_mic(now)
+
+    def _close_mic(self):
+        if self.mic:
+            self.mic.destroy()
+        self.mic = self.mic_image = None
 
     def _px(self, value) -> int:
         return round(value * self.scale)

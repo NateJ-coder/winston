@@ -491,10 +491,8 @@ def mute_checks():
         App.action(SimpleNamespace(worker=worker, cfg=cfg), "mute", {"muted": True})
         check("Mute Winston is saved and logged", cfg.get("winston_muted") is True and "muted" in events[-1])
         helper._execute({"kind": "desktop_notification", "payload": {"title": "Mail", "message": "Antonio replied."}})
-        cfg.set("listening_available", True)
-        helper._execute({"kind": "listening_notification", "payload": {"active": True}})
         check("muted, his notifications show on the card instead",
-              noticed == [("Mail", "Antonio replied."), ("Microphone", "Listening.")] and len(toasts) == 1, str(noticed))
+              noticed == [("Mail", "Antonio replied.")] and len(toasts) == 1, str(noticed))
     with patch("winston.screenoverlay.notice", return_value=None):
         helper._execute({"kind": "desktop_notification", "payload": {"title": "Mail", "message": "Second."}})
         check("if the card cannot show it (screen analysis has the overlay), the toast still goes out",

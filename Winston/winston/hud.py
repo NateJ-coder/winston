@@ -54,6 +54,18 @@ _FACES = {"label": ("bahnschrift.ttf", "SemiBold"), "strong": ("bahnschrift.ttf"
           "body": ("segoeui.ttf", None), "code": ("consola.ttf", None)}
 
 
+MIC_SIZE = (96, 34)              # the microphone tag's smallest size
+MIC_GLASS = 51                  # its glass is 20% opaque, so the screen behind stays readable
+
+
+@dataclass(frozen=True)
+class MicTag:
+    """A word or two about the microphone for the renderer to flash. No text clears it at once."""
+
+    text: str = ""
+    painted: object = None       # an Event the renderer sets once the tag is off the screen
+
+
 @dataclass(frozen=True)
 class View:
     """What one frame of the card shows, taken from the overlay state."""
@@ -449,6 +461,30 @@ def _notice_static(view: View, scale: float):
     if hint:
         cv.write(PAD, height - 19, hint, "label", 9.5, DIM, tracking=1.3)
     return cv.finish(), None, (cv.px(PAD), cv.px(8))
+
+
+def mic_tag(text: str, scale: float = 1.0) -> Image.Image:
+    """The microphone tag: white words on nearly clear glass, with a soft shadow so they read on white too."""
+    fnt = font("body", round(15 * scale))
+    width = max(round(MIC_SIZE[0] * scale), round(fnt.getlength(text) + 28 * scale))
+    size = (width, round(MIC_SIZE[1] * scale))
+    radius = 10 * scale
+    out = Image.new("RGBA", size, GLASS + (0,))
+    out.putalpha(_smooth_mask(size, lambda d, k: d.rounded_rectangle(
+        (0, 0, size[0] * k - 1, size[1] * k - 1), radius=radius * k, fill=MIC_GLASS)))
+    edge = Image.new("RGBA", size, (255, 255, 255, 0))
+    edge.putalpha(_smooth_mask(size, lambda d, k: d.rounded_rectangle(
+        (0, 0, size[0] * k - 1, size[1] * k - 1), radius=radius * k, outline=70, width=max(1, round(scale * k)))))
+    out.alpha_composite(edge)
+    middle = (size[0] / 2, size[1] / 2)
+    shade = Image.new("RGBA", size, HALO + (0,))
+    ImageDraw.Draw(shade).text(middle, text, font=fnt, fill=HALO + (210,), anchor="mm",
+                               stroke_width=max(1, round(1.5 * scale)), stroke_fill=HALO + (210,))
+    out.alpha_composite(shade.filter(ImageFilter.GaussianBlur(1.6 * scale)))
+    ImageDraw.Draw(ink := Image.new("RGBA", size, (255, 255, 255, 0))).text(
+        middle, text, font=fnt, fill=(255, 255, 255, 255), anchor="mm")
+    out.alpha_composite(ink)
+    return out
 
 
 class Hud:

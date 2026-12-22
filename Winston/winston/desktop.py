@@ -33,6 +33,7 @@ class DesktopHelper:
         self.started = False
         self.last_error = None
         self.voice = DeskVoice(app)
+        self._speech_cut_at = float("-inf")
 
     def start(self):
         if self.started:
@@ -83,6 +84,14 @@ class DesktopHelper:
         from . import screenoverlay
         return screenoverlay.notice(title, message) is not None
 
+    def _cut_off_speech(self) -> bool:
+        """Stop Winston if he is talking. True when he was."""
+        from . import screenoverlay
+        if screenoverlay.state().phase != "talking":
+            return False
+        self.worker.stop_speaking("tap")
+        return True
+
     def _run(self):
         while not self._stop.is_set():
             request = self.worker.store.next_desktop_request()
@@ -125,14 +134,25 @@ class DesktopHelper:
                 "the gesture tutorial shows the supported actions"
             )
         if kind == "touch_interrupt":
+            if self._cut_off_speech():
+                self._speech_cut_at = time.monotonic()
             self.voice.interrupt()
             self.worker.event("First contact requested speech interruption; it does not toggle listening")
             return
-        if kind in ("touch_listen_toggle", "touch_listen_wake"):
+        if kind in ("touch_listen_toggle", "touch_listen_wake", "touch_listen_off"):
             with self.app.microphone_lock:
-                if self.voice.active() and kind == "touch_listen_toggle":
+                # A tap that cuts him off also closes the microphone; it never opens it. The first-contact
+                # notice and the finished tap can arrive in either order, so both are looked at.
+                cut_off = kind == "touch_listen_toggle" and (
+                    self._cut_off_speech() or time.monotonic() - self._speech_cut_at < 5)
+                self._speech_cut_at = float("-inf")
+                if self.voice.active() and kind != "touch_listen_wake":
                     self.voice.stop()
                     self.notify_listening(False)
+                elif cut_off:
+                    self.notify_listening(False)
+                elif kind == "touch_listen_off":
+                    return
                 elif not self.voice.active():
                     if (self.app.cfg.get("meeting_recording", False)
                             or self.app.cfg.get("meeting_prompt_pending", False)):
@@ -152,8 +172,10 @@ class DesktopHelper:
             active = False if unavailable else payload["active"]
             if bool(self.app.cfg.get("listening_available", False)) != active:
                 return
-            if self._on_card("Microphone", "Microphone unavailable. Check your input and meeting settings."
-                             if unavailable else "Listening." if active else "Not listening."):
+            from . import screenoverlay
+            if screenoverlay.mic("Mic not available" if unavailable else "Mic on" if active else "Mic off"):
+                if unavailable:
+                    self.worker.event("Microphone unavailable. Check your input and meeting settings.", "warn")
                 return
             tray = self.app.tray
             icon = getattr(tray, "icon", None)

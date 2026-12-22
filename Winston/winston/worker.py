@@ -523,7 +523,9 @@ class Worker:
             if self.touch_practice_active():
                 desktop_kind = "touch_practice"
             elif not presence_ok:
-                desktop_kind = "touch_noop"
+                # Opening the microphone may need his face; closing it never does.
+                desktop_kind = ("touch_listen_off" if payload.get("wake_gesture") == "one"
+                                and self.cfg.get("listening_available", False) else "touch_noop")
             elif payload.get("wake_gesture") == "one":
                 desktop_kind = "touch_listen_toggle"
             else:
@@ -538,7 +540,8 @@ class Worker:
             transport.request({"op": "event_ack", "id": event_id}, timeout=10)
             wake_outcome = (
                 "recorded tutorial gesture" if desktop_kind == "touch_practice"
-                else "woke Winston" if presence_ok else "stayed quiet"
+                else "woke Winston" if presence_ok
+                else "closed the microphone" if desktop_kind == "touch_listen_off" else "stayed quiet"
             )
             self.event(
                 f"Wake event {event_id}: {wake_outcome}"

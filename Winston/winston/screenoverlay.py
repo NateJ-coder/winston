@@ -12,6 +12,8 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 
+from .hud import MicTag
+
 SCREEN_PHASES = {"selecting", "watching", "analyzing", "speaking", "ready"}
 ACTIVITY_PHASES = {"working", "waiting", "talking", "notice", "done", "stopped", "problem"}
 STOPPABLE = {"working", "talking"}
@@ -57,6 +59,7 @@ class OverlayController:
         self._lock = threading.Lock()
         self._thread = None
         self._stop_handlers = []
+        self._mic_until = 0.0
 
     @property
     def state(self) -> OverlayState:
@@ -79,11 +82,15 @@ class OverlayController:
             changes.setdefault("hidden", False)
             self._state = replace(self._state, **changes)
             snapshot = self._state
-        if self._thread is None or not self._thread.is_alive():
-            from .screenui import start_overlay
-            self._thread = start_overlay(self._events)
-        self._events.put(snapshot)
+        self._send(snapshot)
         return snapshot
+
+    def _send(self, item):
+        with self._lock:
+            if self._thread is None or not self._thread.is_alive():
+                from .screenui import start_overlay
+                self._thread = start_overlay(self._events)
+        self._events.put(item)
 
     def selecting(self):
         self._publish(
@@ -229,9 +236,27 @@ class OverlayController:
             return self.activity("working", f"{title}: {text}" if title else text, note="**")
         return self.activity("notice", text, task={"title": title})
 
+    def mic(self, text: str) -> bool:
+        """Flash "Mic on" or "Mic off" in the corner. It has its own small window, so it never replaces
+        the card or a task. False when nothing can be shown."""
+        if not self.activity_enabled:
+            return False
+        from .screenui import MIC_SECONDS
+        self._mic_until = time.time() + MIC_SECONDS + 1
+        self._send(MicTag(text))
+        return True
+
+    def _clear_mic(self, timeout: float):
+        if time.time() < self._mic_until:
+            self._mic_until = 0.0
+            painted = threading.Event()
+            self._send(MicTag("", painted))
+            painted.wait(timeout)
+
     @contextmanager
     def out_of_sight(self, timeout: float = 2.0):
-        """Keep the activity card out of a screenshot: gone before the capture, back afterwards."""
+        """Keep the activity card and the mic tag out of a screenshot. The card comes back afterwards."""
+        self._clear_mic(timeout)
         current = self.state
         if current.phase not in ACTIVITY_PHASES or current.hidden:
             yield
@@ -274,6 +299,11 @@ def activity(phase: str, text: str = "", *, fresh: bool = False, task: dict | No
 def notice(title: str, text: str):
     """Show one of Winston's notifications on the card (he is muted). None when it could not be shown."""
     return _controller.notice(title, text)
+
+
+def mic(text: str) -> bool:
+    """Flash the microphone tag. False when it could not be shown."""
+    return _controller.mic(text)
 
 
 def subtitle(text: str):
