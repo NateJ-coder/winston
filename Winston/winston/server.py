@@ -298,6 +298,17 @@ class App:
             enabled = bool(body.get("enabled"))
             cfg.set("screen_ai_enabled", enabled)
             w.event("Claude may explain what is on the screen" if enabled else "Nothing on the screen is sent to Claude")
+        elif name == "show-me":
+            question = body.get("question")
+            if not isinstance(question, str) or not question.strip() or len(question) > 500:
+                return {"error": "Tell me what you're trying to do, in a sentence."}
+            if not cfg.get("screen_analysis_enabled", False):
+                return {"error": "Looking at your screen is switched off. You can turn it on in Settings."}
+            if getattr(self, "_showing", None) and self._showing.is_alive():
+                return {"error": "I'm still looking. One moment."}
+            from . import showme
+            self._showing = threading.Thread(target=showme.answer, args=(question.strip(), self), name="winston-show-me", daemon=True)
+            self._showing.start()
         elif name == "helper":
             enabled = bool(body.get("enabled"))
             cfg.set("helper_enabled", enabled)

@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from .. import fileindex, filetools, navindex, notebook, ocr, paths, screenbundle, screenoverlay, screenvision
+from .. import fileindex, filetools, navindex, notebook, ocr, paths, screenbundle, screenoverlay, screenvision, showme
 from .. import docsearch
 from ..docsearch import winsearch
 from .azores import JobError
@@ -18,6 +18,7 @@ OCR_KIND = "file_ocr"
 OBSERVE_KIND = "screen_observe"
 WATCH_KIND = "screen_watch"
 DESCRIBE_KIND = "screen_describe_latest"
+POINT_KIND = "screen_point"
 
 
 def _request_id(job_id, operation):
@@ -398,6 +399,19 @@ def run_observe(job_id, params, ctx):
     return {"job_id": job_id, "kind": OBSERVE_KIND, "job_status": "completed",
             "headline": "Screen captured and locally analysed; no image was retained.",
             "summary": summary}
+
+
+def run_point(job_id, params, ctx):
+    question = params.get("question")
+    if not isinstance(question, str) or not question.strip() or len(question) > 500:
+        raise JobError("Invalid 'question'")
+    ctx.step("Looking for the right spot")
+    try:
+        found = showme.show(question, ctx.w.cfg)
+    except showme.CantShow as exc:
+        raise JobError(str(exc)) from None
+    return {"job_id": job_id, "kind": POINT_KIND, "job_status": "completed", "headline": found["say"],
+            "summary": {"action": POINT_KIND, "question": question.strip(), "said": found["say"], "shown": found["shown"], "source": found["source"]}}
 
 
 def _describe_latest(question, ctx):

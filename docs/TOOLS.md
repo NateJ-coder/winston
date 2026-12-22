@@ -6,7 +6,7 @@ Being on this list does not switch a tool on.
 
 | Status | Meaning | Tools |
 | --- | --- | --- |
-| live | The Windows worker accepts it today. | 16 |
+| live | The Windows worker accepts it today. | 17 |
 | offline | Built and tested on invented data. Nothing calls it yet. | 20 |
 | proposed | A draft script exists for review. Not built. | 15 |
 | idea | Discussed. No script yet. | 3 |
@@ -75,12 +75,14 @@ How it should feel:
 | `screen_observe` | Captures and locally analyses the current signed-in display once. | Look at what is on my second screen | PC | read | ask | live |
 | `screen_watch` | Watches a bounded interaction, pausing Winston's own index load. | Watch what I do on screen for ten seconds | PC | read | ask | live |
 | `screen_describe_latest` | Describes the latest full-screen and selected-area bundle. | Describe what I selected | PC | read | ask | live |
+| `screen_point` | Dims the screen and puts a box around the one thing to click or type in next. | I can't log in here. Where do I click? | PC | read | ask | live |
 
 How it should feel:
 
 - `screen_observe`: One explicit capture. No image is retained or sent outside the local private stack.
 - `screen_watch`: Explicit, bounded and at most twelve changed frames. Never kills unrelated programs.
 - `screen_describe_latest`: Uses two screenshots plus preloaded OCR; the bundle expires after fifteen minutes.
+- `screen_point`: One look at the window in front. The box goes at his first click. Nothing is clicked or typed for him.
 
 ## Troubleshooting
 
@@ -188,6 +190,7 @@ How it should feel:
 | `screen_observe` | question, display (optional), foreground (optional) | `winston.jobs.files:run_observe` |
 | `screen_watch` | question, duration (optional), interval (optional) | `winston.jobs.files:run_watch` |
 | `screen_describe_latest` | question (optional) | `winston.jobs.files:run_describe_latest` |
+| `screen_point` | question | `winston.jobs.files:run_point` |
 | `troubleshoot` | symptom, device (optional), app (optional), goal (optional), service (optional), bandwidth_url (optional) | `winston.jobs.troubleshoot:run` |
 | `azores_financials_draft` | nothing | `winston.jobs.azores:run` |
 | `microsoft365_check_one` | mailbox | `winston.jobs.microsoft:run` |

@@ -16,6 +16,7 @@ const TOOL_LIST = {
   "screen_observe": {"status": "live", "approval": "ask"},
   "screen_watch": {"status": "live", "approval": "ask"},
   "screen_describe_latest": {"status": "live", "approval": "ask"},
+  "screen_point": {"status": "live", "approval": "ask"},
   "troubleshoot": {"status": "live", "approval": "ask"},
   "azores_financials_draft": {"status": "live", "approval": "none"},
   "microsoft365_check_one": {"status": "live", "approval": "none"},

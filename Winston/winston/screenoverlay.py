@@ -14,8 +14,8 @@ from dataclasses import dataclass, field, replace
 
 from .hud import Ask, MicTag
 
-SCREEN_PHASES = {"selecting", "watching", "analyzing", "speaking", "ready", "not_captured"}
-FINISHED_SCREEN = {"ready", "not_captured"}
+SCREEN_PHASES = {"selecting", "watching", "analyzing", "speaking", "ready", "not_captured", "pointing"}
+FINISHED_SCREEN = {"ready", "not_captured", "pointing"}
 ACTIVITY_PHASES = {"working", "waiting", "talking", "notice", "done", "stopped", "problem"}
 ENDINGS = {"done", "stopped", "problem", "waiting"}
 STOPPABLE = {"working", "talking", "watching"}
@@ -33,6 +33,10 @@ class OverlayState:
     hidden: bool = False  # the card steps aside while Winston takes a screenshot
     painted: threading.Event | None = field(default=None, compare=False)
     source: str = ""      # under an answer about the screen: who worked it out, and whether anything was sent
+    # Pointing at one thing: where it is, on which monitor, and the window it belongs to. All in real pixels.
+    target: tuple | None = None
+    screen: tuple | None = None
+    window: int = 0
     # What Winston is doing or saying.
     look: str = ""        # "task" or "notice"
     title: str = ""
@@ -43,7 +47,8 @@ class OverlayState:
     ended: float = 0.0
 
 
-BLANK = dict(dialogue="", whole_path=None, selection_path=None, watch_seconds=0.0, selection_bounds=None, source="")
+BLANK = dict(dialogue="", whole_path=None, selection_path=None, watch_seconds=0.0, selection_bounds=None, source="",
+             target=None, screen=None, window=0)
 
 
 class OverlayController:
@@ -132,6 +137,15 @@ class OverlayController:
         """The answer to what he showed. Dropped when he has closed the card or shown something else since."""
         return self._apply(lambda current: None if current.phase != "analyzing" or current.selection_path != about
                            else dict(phase="ready", dialogue=text.strip(), source=source))
+
+    def point(self, text: str, target: tuple, screen: tuple, window: int = 0):
+        """Dim the screen and put a box around `target`, until he clicks, presses Esc or the window changes."""
+        return self._publish(phase="pointing", started=time.time(), ended=0.0, **{
+            **BLANK, "dialogue": text.strip(), "target": tuple(target), "screen": tuple(screen), "window": window})
+
+    def stop_pointing(self, started: float):
+        """`started` says which one, so a click on the last box can't take away the next."""
+        return self._apply(lambda current: {"phase": "idle", **BLANK} if current.phase == "pointing" and current.started == started else None)
 
     def append(self, text: str, phase="speaking", source=""):
         text = text.strip()
@@ -241,6 +255,9 @@ class OverlayController:
         """Keep the card and the mic tag out of a screenshot. The card comes back afterwards."""
         self._clear_mic(timeout)
         current = self.state
+        if current.phase == "pointing":        # an old box would be in the way of the next look
+            self.stop_selecting(timeout)
+            current = self.state
         if current.phase not in ACTIVITY_PHASES or current.hidden:
             yield
             return
@@ -355,6 +372,14 @@ def observation(dialogue: str, bundle: dict | None = None, phase="analyzing"):
     whole = (bundle or {}).get("whole_screen") or {}
     selected = (bundle or {}).get("selection") or {}
     return _controller.observation(dialogue, whole.get("path"), selected.get("path"), phase)
+
+
+def point(text: str, target: tuple, screen: tuple, window: int = 0):
+    return _controller.point(text, target, screen, window)
+
+
+def stop_pointing(started: float):
+    return _controller.stop_pointing(started)
 
 
 def close():

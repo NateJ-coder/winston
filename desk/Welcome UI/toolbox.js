@@ -26,7 +26,7 @@ const Toolbox = (() => {
     ] },
     { name: "My PC", help: [
       { name: "Looking at my screen", about: "Explain what's on your screen, when you ask.",
-        tools: ["screen_observe", "screen_watch", "screen_describe_latest", "screen_select"] },
+        tools: ["screen_observe", "screen_watch", "screen_describe_latest", "screen_point", "screen_select"] },
       { name: "Opening websites", about: "Put a page on the screen you choose.", tools: ["lookup"] },
       { name: "Working on websites", about: "Do a task on a site like WeConnectU. You sign in, and you press the final button.", off: true,
         tools: ["browser_task"] },

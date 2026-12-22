@@ -57,6 +57,7 @@ OCR_KIND = "file_ocr"
 OBSERVE_KIND = "screen_observe"
 WATCH_KIND = "screen_watch"
 DESCRIBE_KIND = "screen_describe_latest"
+POINT_KIND = "screen_point"
 TROUBLESHOOT_KIND = "troubleshoot"
 MAX_DESCRIPTION = 500           # same limits the worker enforces (winston/jobs/documents.py)
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
@@ -93,6 +94,8 @@ RELEASE_TOOLS = {
                                 "interval": ("number", False)}},
     "screen_describe_latest": {"kind": DESCRIBE_KIND, "access": "read", "approval": "ask",
                                "inputs": {"question": ("text", False)}},
+    "screen_point": {"kind": POINT_KIND, "access": "read", "approval": "ask",
+                     "inputs": {"question": ("text", True)}},
     "troubleshoot": {"kind": TROUBLESHOOT_KIND, "access": "read", "approval": "ask",
                      "inputs": {"symptom": ("text", True), "goal": ("text", False),
                                 "app": ("text", False), "service": ("text", False),
@@ -360,7 +363,7 @@ def _permission_payload(tool_name, device, inputs, *, approval_id, approval_vers
     ).encode("utf-8")).hexdigest()
     now = time.time()
     lifetime = 60 if tool_name in {
-        "screen_open_file", "screen_observe", "screen_watch", "screen_describe_latest", "file_ocr"
+        "screen_open_file", "screen_observe", "screen_watch", "screen_describe_latest", "screen_point", "file_ocr"
     } else 600
     return {
         "rule": RELEASE_TOOLS[tool_name]["approval"],
@@ -467,7 +470,7 @@ def submit_call(state_dir, device, tool_name, inputs, *, request_id=None,
                 time.time()
                 + (60 if tool_name in {
                     "screen_open_file", "screen_observe", "screen_watch",
-                    "screen_describe_latest", "file_ocr",
+                    "screen_describe_latest", "screen_point", "file_ocr",
                 } else 600)
             ),
         }

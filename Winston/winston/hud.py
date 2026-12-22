@@ -5,6 +5,7 @@ One look for everything he shows over other programs, in Winston's own colours (
 * task: what he is doing, the step he is on, and the result.
 * notice: what he is saying, and his notifications. His picture is on it, so it's clear who is talking.
 * status: one line while he waits for a selection or watches the screen.
+* point: the screen dimmed, with a clear box around the one thing he needs and a sentence beside it.
 * ask: something he can't do without an answer. The only card that takes a click.
 
 Rules: the first words say what is happening. Plain sentences, nothing under 14 px, a solid background so it
@@ -39,6 +40,8 @@ CORAL = (246, 168, 144)
 SADDLE = (133, 84, 54)
 HALO = (2, 8, 12)               # the microphone tag's shadow
 GLASS = (8, 22, 32)             # and its glass
+DIM = (6, 14, 20, 150)          # over everything he doesn't need just now
+BOX_ROOM, BOX_LINE = 7, 4       # clear space around the thing, and the box's line
 
 PHASES = ("working", "waiting", "talking", "notice", "done", "stopped", "problem")
 STATUS_PHASES = ("selecting", "watching")
@@ -355,6 +358,48 @@ def ask_card(ask: Ask, more: int = 0, scale: float = 1.0) -> tuple[Image.Image, 
     sheet.jobs.append(("text", later, sheet.px(top + 7), "Later", fnt, SOFT))
     room = sheet.px(12)
     return sheet.finish(top + 36 + 17), (later - room, sheet.px(top) - room, later + round(fnt.getlength("Later")) + room, sheet.px(top + 36) + room)
+
+
+def beside(screen, box, size, gap) -> tuple:
+    """Where the words go: under the box, or above, right or left of it; never over it. All in screen pixels."""
+    width, height = size
+    left, top, right, bottom = screen
+    across = min(max(box[0], left + gap), right - gap - width)
+    down = min(max(box[1], top + gap), bottom - gap - height)
+    for x, y in ((across, box[3] + gap), (across, box[1] - gap - height), (box[2] + gap, down), (box[0] - gap - width, down)):
+        if left <= x and top <= y and x + width <= right and y + height <= bottom:
+            return x, y
+    return right - gap - width, bottom - gap - height       # the thing fills the screen, so the words sit on its corner
+
+
+def point_image(screen, target, text: str, scale: float = 1.0) -> Image.Image:
+    """One monitor's worth: dimmed, except for `target`, which has a box around it and the words next to it."""
+    left, top, right, bottom = screen
+    size = (right - left, bottom - top)
+    room, line, radius = round(BOX_ROOM * scale), max(2, round(BOX_LINE * scale)), round(10 * scale)
+    box = (max(left, target[0] - room), max(top, target[1] - room), min(right, target[2] + room), min(bottom, target[3] + room))
+    spot = (box[0] - left, box[1] - top, box[2] - left, box[3] - top)
+    out = Image.new("RGBA", size, DIM)
+    wide, high = spot[2] - spot[0], spot[3] - spot[1]
+    radius = min(radius, wide // 2, high // 2)
+    hole = _smooth_mask((wide, high), lambda d, k: d.rounded_rectangle((0, 0, wide * k - 1, high * k - 1), radius=radius * k, fill=255))
+    out.paste(Image.new("RGBA", (wide, high), (0, 0, 0, 0)), spot[:2], hole)
+    ring = Image.new("RGBA", (wide, high), AMBER + (0,))
+    ring.putalpha(_smooth_mask((wide, high), lambda d, k: d.rounded_rectangle(
+        (0, 0, wide * k - 1, high * k - 1), radius=radius * k, outline=255, width=line * k)))
+    out.alpha_composite(ring, spot[:2])
+
+    sheet = _Sheet(scale, left=PAD + AVATAR[0] + 15)
+    face = avatar(sheet.px(AVATAR[0]), sheet.px(AVATAR[1]))
+    if face:
+        sheet.paste(face, PAD, 17)
+    sheet.y = 15
+    sheet.text(text, "strong", 17, IVORY, max_lines=7, leading=1.36)
+    sheet.text("This goes away when you click, or press Esc.", "body", 14, SOFT, gap=8, max_lines=2)
+    card = sheet.finish(max(sheet.y + 15, AVATAR[1] + 34))
+    x, y = beside(screen, box, card.size, round(14 * scale))
+    out.alpha_composite(card, (max(0, x - left), max(0, y - top)))
+    return out
 
 
 def mic_tag(text: str, scale: float = 1.0) -> Image.Image:

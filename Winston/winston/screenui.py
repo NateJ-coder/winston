@@ -2,6 +2,7 @@
 
 hud.py draws them; HudWindow shows them. They never take a click or the keyboard, and move to another corner
 when the pointer comes near. Two exceptions: what waits for his answer sits bottom right and takes a click, and the answer about something he showed (AnswerCard) is a small window he can scroll, copy and close.
+Pointing dims a whole monitor around one clear box; clicks pass through it, and the first one takes it away.
 
 Windows leaves all of them out of screenshots and shared screens, so Winston never sees himself and a client on
 a call never sees what Winston says. Windows older than 10 version 2004 can't do that; there, captures still
@@ -42,6 +43,7 @@ FADE_SECONDS = 0.4
 APPEAR_SECONDS = 0.15
 MIC_SECONDS = 2.5            # how long "Mic on" or "Mic off" stays before it fades
 FRAME_SECONDS = 1 / 24
+POINT_SECONDS = 60.0         # the longest a box stays up
 
 COLOUR = {name: "#%02x%02x%02x" % getattr(hud, name) for name in ("SURFACE", "EDGE", "IVORY", "SOFT", "SKY", "AMBER", "TRACK", "SADDLE")}
 ANSWER_LABELS = {"analyzing": ("Looking at it", "SKY"), "speaking": ("What I see", "SKY"), "ready": ("What I see", "SKY"),
@@ -470,6 +472,8 @@ class OverlayRenderer:
         self.mic_bounds = None
         self.asks = {}                     # what waits for him, by id, oldest first
         self.ask = self.ask_later = None
+        self.pointer = self.pointed = None      # the dimmed screen's window, and the state it shows
+        self.point_down = True
         self._forget_hud()
 
     def _forget_hud(self):
@@ -522,6 +526,7 @@ class OverlayRenderer:
             self._animate_hud()
             self._animate_ask()
             self._animate_mic()
+            self._watch_pointing()
         finally:
             self.root.after(16, self._poll)
 
@@ -610,10 +615,59 @@ class OverlayRenderer:
             self.mic.destroy()
         self.mic = self.mic_image = None
 
+    # ---- pointing at one thing
+
+    def _show_pointing(self, state):
+        import win32gui
+        bounds = active_monitor()
+        image = hud.point_image(state.screen, state.target, state.dialogue, bounds.scale_x)
+        if self.pointer is None:
+            self.pointer = HudWindow(self.root)
+        self.pointer.draw(image, state.screen[:2])
+        self.pointer.raise_up()
+        self.pointed, self.point_down = state, True     # a button still held from before doesn't count
+        try:
+            self.point_place = win32gui.GetWindowRect(state.window) if state.window else None
+        except win32gui.error:
+            self.point_place = None
+
+    def _hide_pointing(self):
+        if self.pointer:
+            self.pointer.destroy()
+        self.pointer = self.pointed = None
+
+    def _watch_pointing(self):
+        """The box marks a place, so it goes at his first click, at Esc, or when that window moves, closes or is covered."""
+        if self.pointed is None:
+            return
+        import win32api
+        import win32gui
+        state, gone = self.pointed, time.time() - self.pointed.started > POINT_SECONDS
+        down = win32api.GetAsyncKeyState(0x01) < 0 or win32api.GetAsyncKeyState(0x02) < 0
+        if down and not self.point_down:
+            gone = True
+        self.point_down = down
+        if win32api.GetAsyncKeyState(0x1B) < 0:
+            gone = True
+        if state.window and not gone:
+            try:
+                gone = win32gui.IsIconic(state.window) or win32gui.GetWindowRect(state.window) != self.point_place
+                front = win32gui.GetForegroundWindow()
+                gone = gone or (time.time() - state.started > 1.5 and front not in (0, state.window)
+                                and win32gui.GetWindowText(front) != "")
+            except win32gui.error:
+                gone = True
+        if gone:
+            self._hide_pointing()
+            from . import screenoverlay
+            screenoverlay.stop_pointing(state.started)
+
     # ---- the card
 
     def _render(self):
         state = self.state
+        if self.pointed and state is not self.pointed:
+            self._hide_pointing()
         if state.phase in ANSWER_LABELS:
             self._close_hud()
             if self.answer is None:
@@ -623,8 +677,10 @@ class OverlayRenderer:
             if self.answer:
                 self.answer.destroy()
                 self.answer = None
-            if state.phase == "idle":
+            if state.phase in ("idle", "pointing"):
                 self._close_hud()
+                if state.phase == "pointing":
+                    self._show_pointing(state)
             else:
                 self._render_hud(state)
         if state.painted:

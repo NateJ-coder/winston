@@ -524,6 +524,11 @@ $("ask").onsubmit = async event => {
     return;
   }
   if (LIVE) {
+    // Stuck in another program: Winston steps aside, looks at it once and puts a box around the right spot.
+    if (/^(?:please )?(?:show me (?:where|how|which)|point (?:to|at|me)|where (?:do|can|must|should) i|which button|i can'?t (?:log|sign|find|see|get|work|open|send|print|save)|i'?m (?:stuck|struggling|lost)|i don'?t know (?:where|how|what)|help me (?:log|sign|find|with this))/i.test(question.value.trim())) {
+      try { await api("show-me", { question: question.value.trim() }); question.value = ""; } catch (error) { tell(error.message); }
+      return;
+    }
     const said = question.value.trim(), wanted = said.match(/^(?:please )?(?:find|open|search for|look for|where is|where's)\s+(?:me\s+)?(?:the\s+|my\s+)?(.+?)\??$/i);
     if (wanted) { search.query = wanted[1]; question.value = ""; go("find"); find(); return; }
     // "No, I meant the other Azores" is about what Winston did last.

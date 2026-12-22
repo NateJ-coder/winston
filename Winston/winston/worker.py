@@ -32,11 +32,12 @@ JOB_KINDS = {azores.KIND: azores.run, documents.SEARCH_KIND: documents.run_searc
              files.EDIT_KIND: files.run_edit_copy, files.NOTE_KIND: files.run_summary_note,
              files.OCR_KIND: files.run_ocr, files.OBSERVE_KIND: files.run_observe,
              files.WATCH_KIND: files.run_watch, files.DESCRIBE_KIND: files.run_describe_latest,
+             files.POINT_KIND: files.run_point,
              troubleshoot.KIND: troubleshoot.run, microsoft.KIND: microsoft.run,
              sendmail.KIND: sendmail.run, web.KIND: web.run}
 JOB_APPROVALS = {files.OPEN_KIND: "ask", files.EDIT_KIND: "ask", files.OCR_KIND: "ask",
                  files.OBSERVE_KIND: "ask", files.WATCH_KIND: "ask",
-                 files.DESCRIBE_KIND: "ask", troubleshoot.KIND: "ask", sendmail.KIND: "ask",
+                 files.POINT_KIND: "ask", files.DESCRIBE_KIND: "ask", troubleshoot.KIND: "ask", sendmail.KIND: "ask",
                  web.KIND: "ask"}
 
 # What the activity card says when a task starts. Plain words, the way Winston would say it.
@@ -51,6 +52,7 @@ TASK_TITLES = {
     files.OBSERVE_KIND: "Looking at your screen",
     files.WATCH_KIND: "Watching your screen",
     files.DESCRIBE_KIND: "Looking at what you selected",
+    files.POINT_KIND: "Finding the right spot",
     files.STATUS_KIND: "Checking the file index",
     troubleshoot.KIND: "Troubleshooting",
     azores.KIND: "Preparing the Azores draft",

@@ -1,7 +1,7 @@
 {
   "baseline": {
-    "total": 54,
-    "registered": 16
+    "total": 55,
+    "registered": 17
   },
   "rows": [
     {
@@ -307,6 +307,25 @@
       "approval": "ask",
       "required_inputs": [],
       "code": "winston.jobs.files:run_describe_latest"
+    },
+    {
+      "name": "screen_point",
+      "group": "Desktop",
+      "catalog_status": "live",
+      "status": "registered",
+      "entry_point": "Pi typed call / local practice demo",
+      "target": "PC",
+      "prerequisite": "ask approval",
+      "test_case": "I can't log in here. Where do I click?",
+      "expected": "Dims the screen and puts a box around the one thing to click or type in next.",
+      "actual": "Present in worker JOB_KINDS and release dispatcher.",
+      "remaining": "Physical/signed-in acceptance where applicable",
+      "aliases": [],
+      "approval": "ask",
+      "required_inputs": [
+        "question"
+      ],
+      "code": "winston.jobs.files:run_point"
     },
     {
       "name": "troubleshoot",

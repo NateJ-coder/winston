@@ -72,7 +72,7 @@ def understand(text: str, today: date) -> tuple[str, str | None]:
 
 
 # ------------------------------------------------------------------ what Winston asks, in plain words
-QUICK = {"screen_open_file", "screen_observe", "screen_watch", "screen_describe_latest", "file_ocr"}   # the Pi gives these a minute
+QUICK = {"screen_open_file", "screen_point", "screen_observe", "screen_watch", "screen_describe_latest", "file_ocr"}   # the Pi gives these a minute
 LABELS = {
     "site": "Website", "task": "Task", "mailbox": "From", "to": "To", "cc": "Copy to", "bcc": "Hidden copy to", "subject": "Subject",
     "body": "Message", "attachments": "Attached", "ref": "File", "name": "New name", "changes": "Changes", "screen": "Screen",
@@ -88,6 +88,7 @@ ASKS = {
     "file_ocr": ("Read the scan {file}?", "I read it here on this PC."),
     "screen_observe": ("Look at your screen once?", "I take one picture of the screen to answer the question."),
     "screen_watch": ("Watch your screen for a short while?", "I stop by myself when the time is up."),
+    "screen_point": ("Show you where to click?", "I look at the window in front once, then dim the screen and put a box around the right spot. I don't click anything."),
     "screen_describe_latest": ("Look at the part of the screen you chose?", "I only look at the part you selected."),
     "troubleshoot": ("Look into this problem?", "I only check things. I don't change anything."),
 }
@@ -117,7 +118,7 @@ def approval_view(row: dict, now: float, sends: bool = False) -> dict:
     tool, inputs = row["tool"], (row.get("action") or {}).get("inputs") or {}
     title, about = ASKS.get(tool, (tool.replace("_", " ").capitalize() + "?", ""))
     words = {"task": _plain(inputs.get("task", "")), "site": _plain(inputs.get("site", "the website")), "file": _file(inputs.get("ref", ""))}
-    if sends and tool in ("screen_observe", "screen_watch", "screen_describe_latest"):
+    if sends and tool in ("screen_observe", "screen_watch", "screen_describe_latest", "screen_point"):
         about += " The picture is sent to Claude to work out the answer."
     rows = []
     for key, value in inputs.items():
@@ -162,7 +163,7 @@ def job_view(job: dict) -> dict:
     title = {
         "doc_search": lambda: f"Looked for “{p['description']}”", "filepath_search": lambda: f"Looked for “{p['query']}”",
         "browser_task": lambda: p["task"], "outlook_confirmed_send": lambda: f"Email: {p['subject']}",
-        "troubleshoot": lambda: p["symptom"], "screen_summary_note": lambda: f"Note: {p['title']}",
+        "screen_point": lambda: f"Showed you: {p['question']}", "troubleshoot": lambda: p["symptom"], "screen_summary_note": lambda: f"Note: {p['title']}",
         "azores_financials_draft": lambda: f"Email draft for unit {p['unit']}, {p['building']}",
     }.get(kind, lambda: TASK_TITLES.get(kind, kind.replace("_", " ").capitalize()))
     try:

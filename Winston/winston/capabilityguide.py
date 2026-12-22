@@ -25,6 +25,8 @@ WALKS = {
                      "Ask for a screen watch, give the duration, then approve the watch for that session.", ""),
     "screen_observe": ("screenshot|screen shot|look at my screen",
                        "Ask for one screen capture and specify which display to use. Approve the capture when prompted.", ""),
+    "screen_point": ("show me where|where to click|find a button|point at something|point to something",
+                     "Leave the program you're stuck in open, then type what you're trying to do in Ask Winston, starting with “Show me where”. I dim the screen and put a box around the right spot.", "desk"),
     "outlook_confirmed_send": ("send an email|send email|send mail|send a draft|send an attachment|send an e mail|send emails",
                                "Connect the sending mailbox in Settings → Microsoft 365. Prepare the draft, review the sender, recipients, text and attachments, then confirm the exact version in Winston.", ""),
     "azores_financials_draft": ("attach a report|attach a file|draft an email|email draft|financial statements|azores report",
