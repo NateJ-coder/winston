@@ -1,7 +1,7 @@
 {
   "baseline": {
-    "total": 55,
-    "registered": 17
+    "total": 56,
+    "registered": 18
   },
   "rows": [
     {
@@ -1047,6 +1047,25 @@
       "approval": "none",
       "required_inputs": [],
       "code": "docs/tool-proposals/voice.py"
+    },
+    {
+      "name": "preference_change",
+      "group": "Talking to Winston",
+      "catalog_status": "live",
+      "status": "registered",
+      "entry_point": "Pi typed call / local practice demo",
+      "target": "PC",
+      "prerequisite": "typed inputs",
+      "test_case": "I don't like your cards there, move them to the right",
+      "expected": "Changes how Winston speaks, looks, keeps quiet or answers a tap, from one sentence.",
+      "actual": "Present in worker JOB_KINDS and release dispatcher.",
+      "remaining": "Physical/signed-in acceptance where applicable",
+      "aliases": [],
+      "approval": "none",
+      "required_inputs": [
+        "request"
+      ],
+      "code": "winston.jobs.preference:run"
     },
     {
       "name": "setup_chat",

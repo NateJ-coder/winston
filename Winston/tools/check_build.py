@@ -51,6 +51,11 @@ r = api("demo-submit-job", {"kind": "browser_task", "params": {"site": "wcu", "t
 j = next((x for x in status()["jobs"] if x["id"] == r.get("job_id")), None); check("a website task without his OK is refused", j and j["status"] == "rejected", j and j["status"])
 n = api("notebook"); check("notebook", "week" in n, str(n)[:200] if "week" not in n else "")
 check("switches save", api("screen-analysis", {"enabled": True}).get("ok") and api("helper", {"enabled": True}).get("ok") and api("mute", {"muted": True}).get("ok"))
+r = api("preference-say", {"text": "I don't like your cards there, move them to the right"}); check("changes a preference from a sentence", r.get("undo") and "right" in r.get("said", ""), r.get("said", str(r)[:150]))
+check("and changes it back", "left" in api("preference-undo").get("said", ""))
+r = api("command", {"text": "quiet for 10 minutes"}); check("one line keeps him quiet", str(r.get("said", "")).startswith("Quiet until") and status()["quiet"] in ("asked", "muted"), str(r)[:150])
+check("and lets him talk", "speak" in str(api("command", {"text": "talk"}).get("said")))
+check("his keys are free on this PC", not status()["keys_taken"], ", ".join(status()["keys_taken"]))
 check("a bad Claude key is refused", "error" in api("ai-key", {"key": "nonsense"}))
 pages = ["/", "/Desk/index.html", "/Desk/index.html?page=tasks", "/Desk/index.html?page=find", "/Desk/index.html?page=work", "/Welcome%20UI/welcome.html", "/Welcome%20UI/personalise.html?shortcuts", "/Lookup%20UI/lookup.html", "/Practice/practice.html"]
 from playwright.sync_api import sync_playwright

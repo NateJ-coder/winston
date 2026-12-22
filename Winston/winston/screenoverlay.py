@@ -233,11 +233,15 @@ class OverlayController:
         if self.activity_enabled:
             self._send(Ask(key))
 
-    def mic(self, text: str) -> bool:
+    def mic(self, text: str, always: bool = False) -> bool:
         """Flash "Mic on" or "Mic off" in the corner. It has its own small window, so it never replaces
-        the card or a task. False when nothing can be shown."""
+        the card or a task. False when nothing can be shown. `always` is for the answer to something he asked for;
+        without it, his choice about the tag decides."""
         if not self.activity_enabled:
             return False
+        from . import hud
+        if not (always or hud.LOOK.mic):
+            return True                    # he doesn't want it, so nothing should take its place either
         from .screenui import MIC_SECONDS
         self._mic_until = time.time() + MIC_SECONDS + 1
         self._send(MicTag(text))
@@ -319,9 +323,14 @@ def answered(key: str):
     _controller.answered(key)
 
 
-def mic(text: str) -> bool:
+def mic(text: str, always: bool = False) -> bool:
     """Flash the microphone tag. False when it could not be shown."""
-    return _controller.mic(text)
+    return _controller.mic(text, always)
+
+
+def show_bar(bar):
+    """Open the line he types to Winston on (commandbar.py). He asked for it, so it always opens."""
+    _controller._send(bar)
 
 
 def out_of_sight(timeout: float = 2.0):

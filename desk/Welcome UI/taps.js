@@ -1,4 +1,4 @@
-// The tap tutorial: feel the four fixed controls, then practise without running them.
+// The tap tutorial: feel the four taps, choose what each one does, then practise without running them.
 // Gestures and actions are listed in toolbox.js. Nothing here runs a tool.
 const Taps = (() => {
   const BETWEEN = 500, HOLD = 800;        // Keep in step with pi/winston_touch.py.
@@ -31,7 +31,7 @@ const Taps = (() => {
 
   function clean(saved) {
     return Object.fromEntries(Toolbox.GESTURES.map(g => {
-      return [g.id, g.start];
+      return [g.id, Toolbox.actions().some(a => a.id === saved?.[g.id]) ? saved[g.id] : g.start];
     }));
   }
 
@@ -81,11 +81,13 @@ const Taps = (() => {
 
     function drawChoices() {
       part("choices").replaceChildren(...Toolbox.GESTURES.map(g => {
-        const row = make("div"), label = make("label"), actionText = make("strong"), hint = make("small");
+        const row = make("div"), label = make("label", "", { htmlFor: "tap-" + g.id }), hint = make("small", current(g.id).would);
+        const pick = make("select", "", { id: "tap-" + g.id });
+        pick.append(...Toolbox.actions().map(a => make("option", a.name, { value: a.id })));
+        pick.value = chosen[g.id];
+        pick.onchange = () => { chosen[g.id] = pick.value; hint.textContent = current(g.id).would; tried.delete(g.id); drawTried(); changed(); };
         label.append(mark(g.id), g.name);
-        actionText.textContent = current(g.id).name;
-        hint.textContent = current(g.id).would;
-        row.append(label, actionText, hint);
+        row.append(label, pick, hint);
         return row;
       }));
     }

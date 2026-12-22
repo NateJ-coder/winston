@@ -151,6 +151,10 @@ class DesktopHelper:
                 f"Touch shortcut '{payload.get('action', '')}' is unavailable in this build; "
                 "the gesture tutorial shows the supported actions"
             )
+        if kind in ("touch_quiet", "touch_stop", "touch_bar"):
+            from . import commands
+            commands.run(self.app, {"touch_quiet": "quiet_toggle", "touch_stop": "stop", "touch_bar": "bar"}[kind])
+            return
         if kind == "touch_interrupt":
             if self._cut_off_speech():
                 self._speech_cut_at = time.monotonic()
@@ -166,7 +170,8 @@ class DesktopHelper:
                 self._speech_cut_at = float("-inf")
                 if self.voice.active() and kind != "touch_listen_wake":
                     self.voice.stop()
-                    self.notify_listening(False)
+                    if not payload.get("quietly"):          # "Quiet until 14:30" is already on the screen
+                        self.notify_listening(False)
                 elif cut_off:
                     self.notify_listening(False)
                 elif kind == "touch_listen_off":
@@ -210,6 +215,11 @@ class DesktopHelper:
             if cfg is not None and not cfg.get("desktop_notifications", True):
                 self.worker.event("Desktop notification suppressed by user preference")
                 return
+            if cfg is not None and not payload.get("needs_him"):
+                from . import quiet
+                if quiet.hold_back(cfg):
+                    self.worker.event("Kept a notification for later: " + str(payload.get("message", ""))[:120])
+                    return
             title = str(payload.get("title", "Winston"))
             if self._on_card("" if title == "Winston" else title,
                              str(payload.get("message", "Winston received a touch event."))):

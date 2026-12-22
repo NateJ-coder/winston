@@ -54,5 +54,6 @@ const TOOL_LIST = {
   "screen_select": {"status": "idea", "approval": "none"},
   "conversation": {"status": "proposed", "approval": "none"},
   "voice": {"status": "proposed", "approval": "none"},
+  "preference_change": {"status": "live", "approval": "none"},
   "setup_chat": {"status": "idea", "approval": "none"},
 };

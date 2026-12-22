@@ -62,7 +62,7 @@ TROUBLESHOOT_KIND = "troubleshoot"
 MAX_DESCRIPTION = 500           # same limits the worker enforces (winston/jobs/documents.py)
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
 TERMINAL = {"completed", "partial", "failed", "rejected", "cancelled"}   # cancelled: stopped at the desk
-CATALOG_VERSION = "winston-release-2026-12-07.1"
+CATALOG_VERSION = "winston-release-2026-12-23.1"
 RELEASE_TOOLS = {
     "doc_search": {"kind": SEARCH_KIND, "access": "read", "approval": "none",
                    "inputs": {"description": ("text", True), "folder": ("text", True),
@@ -127,6 +127,10 @@ RELEASE_TOOLS["microsoft365_check_one"] = {
 RELEASE_TOOLS["browser_task"] = {
     "kind": "browser_task", "access": "change", "approval": "ask",
     "inputs": {"site": ("text", True), "task": ("text", True), "route": ("text", False), "details": ("list", False)},
+}
+RELEASE_TOOLS["preference_change"] = {
+    "kind": "preference_change", "access": "note", "approval": "none",
+    "inputs": {"request": ("text", True)},
 }
 RELEASE_TOOLS["outlook_confirmed_send"] = {
     "kind": "outlook_confirmed_send", "access": "contact", "approval": "ask",

@@ -6,7 +6,7 @@ Being on this list does not switch a tool on.
 
 | Status | Meaning | Tools |
 | --- | --- | --- |
-| live | The Windows worker accepts it today. | 17 |
+| live | The Windows worker accepts it today. | 18 |
 | offline | Built and tested on invented data. Nothing calls it yet. | 20 |
 | proposed | A draft script exists for review. Not built. | 15 |
 | idea | Discussed. No script yet. | 3 |
@@ -163,12 +163,14 @@ How it should feel:
 | --- | --- | --- | --- | --- | --- | --- |
 | `conversation` | Understands a request and chooses from the enabled tools. | Anything | Pi | note | none | proposed |
 | `voice` | Listens after a touch, and speaks the answer. | (touch) What's next? | Pi | note | none | proposed |
+| `preference_change` | Changes how Winston speaks, looks, keeps quiet or answers a tap, from one sentence. | I don't like your cards there, move them to the right | PC | note | none | live |
 | `setup_chat` | Asks for his preferences: screens, voice, quiet hours, shortcuts. | Change your settings | Pi | note | none | idea |
 
 How it should feel:
 
 - `conversation`: The same conversation on the desk, by voice and on WhatsApp.
 - `voice`: It is always clear when he is being heard. A touch stops the speech.
+- `preference_change`: Done at once, said back in one line, and undone just as easily. A sentence never switches on more access.
 
 ## Where the code is
 
@@ -228,4 +230,5 @@ How it should feel:
 | `screen_select` | nothing | none yet |
 | `conversation` | text | `docs/tool-proposals/conversation.py` |
 | `voice` | nothing | `docs/tool-proposals/voice.py` |
+| `preference_change` | request | `winston.jobs.preference:run` |
 | `setup_chat` | nothing | none yet |

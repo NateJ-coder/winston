@@ -461,9 +461,10 @@ async function load(changed) {
   done = new Set(); later = new Set(data.later); urgent = false;
   choose();
   const date = data.brief.date, when = data.now >= data.evening ? "evening" : data.now < "12:00" ? "morning" : "day";
+  document.documentElement.style.zoom = { large: 1.15, larger: 1.3 }[data.text_size] || "";
   if (first || when !== moment) {
     moment = when;
-    scene = when === "evening" && data.done.length && keep.get("evening") !== date ? "evening" : when === "morning" && keep.get("brief") !== date && planned().length ? "brief" : "home";
+    scene = when === "evening" && data.done.length && keep.get("evening") !== date ? "evening" : when === "morning" && data.now >= data.morning && keep.get("brief") !== date && planned().length ? "brief" : "home";
     if (scene === "brief") card = 0;
   }
   if (opened) opened = all().find(i => i.id === opened.id) || null;
@@ -524,6 +525,11 @@ $("ask").onsubmit = async event => {
     return;
   }
   if (LIVE) {
+    // One line for everything a tap can do, for when the tap isn’t felt.
+    try {
+      const result = await api("command", { text: question.value.trim() });
+      if (result.handled) { question.value = ""; if (result.said) tell(result.said + "."); return; }
+    } catch (error) { return tell(error.message); }
     // Stuck in another program: Winston steps aside, looks at it once and puts a box around the right spot.
     if (/^(?:please )?(?:show me (?:where|how|which)|point (?:to|at|me)|where (?:do|can|must|should) i|which button|i can'?t (?:log|sign|find|see|get|work|open|send|print|save)|i'?m (?:stuck|struggling|lost)|i don'?t know (?:where|how|what)|help me (?:log|sign|find|with this))/i.test(question.value.trim())) {
       try { await api("show-me", { question: question.value.trim() }); question.value = ""; } catch (error) { tell(error.message); }
@@ -538,6 +544,20 @@ $("ask").onsubmit = async event => {
         if (result.handled) { question.value = ""; await load(true); return tell(`Thank you. I've written that down about “${result.asked}”.`); }
       } catch (error) { return tell(error.message); }
     }
+    // "I don’t like your cards there, move them to the right"
+    try {
+      const result = await api("preference-say", { text: said });
+      if (result.handled) {
+        question.value = "";
+        if (!result.choices) { await load(true); return tell(result.said, result.undo && (async () => tell((await api("preference-undo")).said))); }
+        if (page !== "today" || opened) go("today");
+        hush();                                      // nothing may cover the choices
+        const done = async pick => { offer = null; draw(); try { tell("Done. " + (await api("preference-set", { key: pick.key, value: pick.value })).said, async () => tell((await api("preference-undo")).said)); } catch (error) { tell(error.message); } };
+        offer = [h("p", {}, result.said), ...result.choices.map(pick => button(pick.label, () => done(pick), "link")), button("Leave it", () => { offer = null; draw(); }, "link")];
+        $("says").setAttribute("role", "status");
+        return $("says").replaceChildren(...offer);
+      }
+    } catch (error) { return tell(error.message); }
     try {
       const result = await api("day-say", { text: said });
       if (result.handled) {

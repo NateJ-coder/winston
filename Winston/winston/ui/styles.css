@@ -62,6 +62,22 @@ h1 { margin: 0 0 4px; color: var(--ivory); font: 400 46px/1.12 var(--serif); let
 .taps dt { font-weight: 600; }
 .taps dd { margin: 0; }
 .muted { color: var(--muted); }
+/* How he likes things: the words left, the choice right. */
+.like { display: grid; grid-template-columns: minmax(0, 1fr) minmax(200px, 300px); align-items: center; gap: 4px 24px; min-height: 60px; padding: 8px 0; border-top: 1px solid var(--line); color: var(--ink); font-size: 18px; }
+.like small { display: block; color: var(--muted); font-size: 16px; line-height: 1.4; }
+.like em { color: var(--muted); font-style: normal; }
+.switch.like { display: flex; flex-direction: row-reverse; justify-content: space-between; }
+.switch.like > span:last-child { width: auto; height: auto; flex: 1; border-radius: 0; background: none; }
+.switch.like > span:last-child::after { display: none; }
+#likeForm input { flex: 1 1 300px; width: auto; min-height: 50px; }
+.said { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.said:empty { display: none; }
+.said p { flex-basis: 100%; margin: 0; }
+#tapRows { margin-bottom: 12px; }
+#likeRows { margin-top: 14px; }
+#likeRows .inner { margin: 0; border-top: 1px solid var(--line); }
+#likeRows .inner > summary { min-height: 52px; font-weight: 600; list-style: none; }
+#likeRows .inner[open] { padding-bottom: 12px; }
 #technical { font-size: 16px; }
 #technical > summary { font-size: 18px; }
 #technical section { padding: 16px 0 8px; border-top: 1px solid var(--line); }
@@ -166,11 +182,12 @@ textarea { min-height: 0; font: 12.5px/1.4 var(--mono); resize: vertical; }
   .top, main, .foot { padding-left: 20px; padding-right: 20px; }
   .tabs { justify-content: space-between; margin: 0 -10px; gap: 2px; }
   .tab { padding: 0 11px; }
-  main { grid-template-columns: 1fr; }
+  main { grid-template-columns: minmax(0, 1fr); }
   .avatar { display: none; }
   h1 { font-size: 36px; }
   .card { padding-left: 16px; padding-right: 16px; }
   .taps div { grid-template-columns: 1fr; }
+  .like:not(.switch) { grid-template-columns: 1fr; }
 }
 @media (forced-colors: active) {
   .tag, .card { border: 1px solid CanvasText; }

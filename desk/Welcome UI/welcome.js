@@ -680,7 +680,7 @@
   }
 
   // ------------------------------------------------------------ the summary, and Finish
-  const DESK_DEFAULTS = { idleMinutes: 15, briefingMorning: "09:00", briefingEvening: "17:30", display: "ask" };
+  const DESK_DEFAULTS = { idleMinutes: 15, briefingMorning: "07:00", briefingEvening: "17:30", display: "ask" };
   function settingsToSave() {
     const s = F.style(state.style);
     const personality = Toolbox.PERSONALITIES.find(p => p.id === s.id) || Toolbox.PERSONALITIES[0];

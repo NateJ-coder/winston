@@ -32,7 +32,7 @@ class DeskVoiceSafetyTest
         int speech = 0;
         var notices = new List<string>();
         var commands = new Queue<string>(new[] {
-            "Winston open Today", "Winston what can you do", "Winston go quiet"
+            "Winston open Today", "Winston what can you do", "Winston be quiet", "Winston stop", "Winston go quiet"
         });
         DeskVoice.RunCommands(
             () => {
@@ -47,7 +47,7 @@ class DeskVoiceSafetyTest
             },
             notice => notices.Add(notice));
         if (microphoneOpen || opens != 2 || speech != 2 ||
-            notices.Count != 2 || notices[0] != "ready" || notices[1] != "today")
+            string.Join(",", notices) != "ready,today,do quiet,do stop")
             throw new Exception("unexpected desk voice lifecycle");
         try
         {

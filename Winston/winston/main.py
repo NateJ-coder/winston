@@ -93,7 +93,7 @@ def main(argv=None):
     app.desktop = desktop
 
     def stop_winston(how):
-        """Esc pressed twice while the activity card shows work or speech. (A head tap reaches the job directly.)"""
+        """Esc pressed twice, or "stop", while the card shows work or speech. (A head tap reaches the job directly.)"""
         if worker.cancel_current(how):
             return
         desktop.voice.interrupt()
@@ -105,6 +105,9 @@ def main(argv=None):
     screenbundle.cleanup_expired()      # anything left from before a restart
     screenoverlay.on_open(app.open_day)
     screenoverlay.enable_activity()
+    from . import commands, preferences, quiet
+    preferences.look(cfg)
+    app.keys, app.quiet_watch = commands.Keys(app), quiet.Watch(app)
     from .notebook import DayWatcher
     watcher = DayWatcher(cfg)
     indexer = IndexWorker(cfg, worker.event)
@@ -115,12 +118,16 @@ def main(argv=None):
         desktop.start()
         indexer.start()
         watcher.start()
+        app.keys.start()
+        app.quiet_watch.start()
         if not background:
             app.show_practice() if practice else app.show_window()
 
     def wait_for_quit():
         app.quit_requested.wait()
         app.outlook.stop_warmup()
+        app.keys.stop()
+        app.quiet_watch.stop()
         try:
             app.audio.shutdown()
         except CaptureError as exc:

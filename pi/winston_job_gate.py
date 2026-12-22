@@ -244,6 +244,18 @@ class Gate:
                 return result
             except (OSError, ValueError):
                 return {"ok": False, "error": "Pi voice service is unavailable"}
+        if op == "preferences_sync":
+            # What he chose on the PC, for everything here that speaks, writes to him or waits for a tap.
+            wanted = msg.get("preferences")
+            rules = {"name": str, "manner": str, "manner_prompt": str, "voice": str, "quiet": bool, "idle_minutes": int}
+            if not isinstance(wanted, dict) or set(wanted) != set(rules) or any(type(wanted[k]) is not kind for k, kind in rules.items()):
+                return {"ok": False, "error": "invalid preferences"}
+            if any(len(v) > 300 for v in wanted.values() if isinstance(v, str)) or not 2 <= wanted["idle_minutes"] <= 120:
+                return {"ok": False, "error": "invalid preferences"}
+            folder = self.dir / "preferences"
+            folder.mkdir(mode=0o770, parents=True, exist_ok=True)
+            self._write(folder / f"{self.device}.json", {**wanted, "at": time.time()})
+            return {"ok": True}
         if op == "maintenance_feedback":
             try:
                 key = uuid.UUID(str(msg.get("id")))

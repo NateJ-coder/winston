@@ -109,8 +109,8 @@ def main():
             check("Setup stores its token before loading the Microsoft 365 component",
                   setup.index('src="app.js"') < setup.index('src="/Welcome%20UI/m365.js"')
                   and "data-m365-account" in setup and "data-m365-connect" in setup)
-            check("old ?shortcuts links forward to the fixed-control tutorial",
-                  "shortcuts" in welcome and "Winston's four touch controls" in personalise
+            check("old ?shortcuts links forward to choosing and trying the taps",
+                  "shortcuts" in welcome and "What should each tap do?" in personalise
                   and "winston-bridge.js" in personalise)
             check("Welcome only marks completion through welcome-finish",
                   "welcome-finish" in get("/Welcome%20UI/welcome-runtime.js")

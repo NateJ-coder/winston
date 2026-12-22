@@ -46,6 +46,10 @@ DEFAULTS = {
     "welcome_settings": {},
     "day_later": {},              # task ID -> the day it comes back to Today
     "touch_shortcuts": deepcopy(DEFAULT_SHORTCUTS),
+    "preferences": {},            # preferences.py: key -> his choice, where it isn't one of the keys above
+    "preference_changes": [],     # the last few, so a change can be undone
+    "quiet_until": 0,             # he asked for quiet until this time
+    "speak_until": 0,             # he asked Winston to speak although it's evening
     "pi": {                       # filled in during enrollment
         "host": "",
         "port": 22,
@@ -78,7 +82,7 @@ class Config:
                 except (OSError, ValueError):
                     stored = {}
                 _merge(self._data, stored)
-            self._data["touch_shortcuts"] = normalize_shortcuts(None)
+            self._data["touch_shortcuts"] = normalize_shortcuts(self._data.get("touch_shortcuts"))
             if not self._data.get("device_id"):
                 self._data["device_id"] = "win-" + uuid.uuid4().hex[:12]
             if not self._data.get("drafts_dir"):
@@ -99,27 +103,34 @@ class Config:
     def set(self, key, value):
         with self._lock:
             self.load()  # another process (CLI tool / app) may have changed the file
-            self._data[key] = normalize_shortcuts(None) if key == "touch_shortcuts" else value
+            self._data[key] = normalize_shortcuts(value) if key == "touch_shortcuts" else value
             self.save()
 
     def save_welcome(self, settings: dict, complete=False):
-        """Atomically save Welcome choices and the authoritative gesture mapping."""
+        """Atomically save Welcome's choices. What this page didn't ask about stays as it was."""
         if not isinstance(settings, dict):
             raise ValueError("Welcome settings must be an object")
         with self._lock:
             self.load()
-            shortcuts = normalize_shortcuts(None)
-            welcome = {key: value for key, value in settings.items() if key != "taps"}
+            shortcuts = self._data["touch_shortcuts"]
+            if isinstance(settings.get("taps"), dict):
+                shortcuts = normalize_shortcuts({**shortcuts, **{gesture: choice.get("action") if isinstance(choice, dict) else choice
+                                                                for gesture, choice in settings["taps"].items()}})
+            welcome = {**self._data["welcome_settings"], **{key: value for key, value in settings.items() if key not in ("taps", "help")}}
+            if isinstance(settings.get("tools"), list):        # "Help me with" switches off the jobs behind it
+                from .preferences import JOBS
+                self._data["preferences"].update({key: "on" if jobs & set(settings["tools"]) else "off" for key, jobs in JOBS.items()})
             self._data["touch_shortcuts"] = shortcuts
             self._data["welcome_settings"] = welcome
             privacy = settings.get("privacy") or {}
-            self._data["camera_checks_enabled"] = privacy.get("cameraChecks") is True
-            self._data["camera_pi_status"] = (
-                "pending_enable" if self._data["camera_checks_enabled"] else "pending_disable"
-            )
-            self._data["camera_choice_revision"] = (
-                int(self._data.get("camera_choice_revision") or 0) + 1
-            )
+            if "privacy" in settings:             # a page that didn't ask about the camera leaves it alone
+                self._data["camera_checks_enabled"] = privacy.get("cameraChecks") is True
+                self._data["camera_pi_status"] = (
+                    "pending_enable" if self._data["camera_checks_enabled"] else "pending_disable"
+                )
+                self._data["camera_choice_revision"] = (
+                    int(self._data.get("camera_choice_revision") or 0) + 1
+                )
             wake = settings.get("wake") or {}
             idle = wake.get("idleMinutes")
             if isinstance(idle, int) and 2 <= idle <= 120:

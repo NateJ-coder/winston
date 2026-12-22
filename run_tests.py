@@ -22,7 +22,8 @@ TESTS = sorted((ROOT / "core" / "tests").glob("test_*.py")) + sorted((ROOT / "Wi
 
 def main() -> int:
     env = {k: v for k, v in os.environ.items() if not k.startswith("WINSTON_")}
-    env.update(PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1")
+    env.update(PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1",
+               WINSTON_IGNORE_CALLS="1")      # a call on this PC must not change what the tests see
     failed = 0
     for test in TESTS:
         started = time.monotonic()

@@ -4,7 +4,7 @@ from __future__ import annotations
 import subprocess
 import threading
 
-from . import paths
+from . import commands, paths, quiet
 
 
 class DeskVoiceStopError(RuntimeError):
@@ -16,6 +16,7 @@ class DeskVoice:
         self.app = app
         self.process = None
         self.lock = threading.RLock()
+        self.quiet = False
 
     def start(self):
         with self.lock:
@@ -39,6 +40,8 @@ class DeskVoice:
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
             )
             self.process = process
+            self.quiet = bool(quiet.reason(cfg))
+            self._send("quiet" if self.quiet else "speak")
             threading.Thread(target=self._read, args=(process,), daemon=True).start()
 
     def _read(self, process):
@@ -54,6 +57,9 @@ class DeskVoice:
                         self.app.desktop.notify_listening(True)
                     elif command == "today":
                         self.app.show_today()
+                    elif command.startswith("do ") and command[3:] in commands.PATTERNS:
+                        self.app.worker.event(f"Heard: {command[3:]}")
+                        threading.Thread(target=commands.run, args=(self.app, command[3:]), name="winston-heard", daemon=True).start()
                     elif command == "unavailable":
                         self.app.worker.event("Windows local speech or microphone unavailable", "warn")
         finally:
@@ -76,14 +82,24 @@ class DeskVoice:
         with self.lock:
             return self.process is not None and self.process.poll() is None
 
+    def _send(self, line):
+        try:
+            self.process.stdin.write(line + "\n")
+            self.process.stdin.flush()
+        except (AttributeError, OSError, ValueError):
+            pass
+
     def interrupt(self):
         with self.lock:
             if self.active():
-                try:
-                    self.process.stdin.write("interrupt\n")
-                    self.process.stdin.flush()
-                except OSError:
-                    pass
+                self._send("interrupt")
+
+    def set_quiet(self, on: bool):
+        """While quiet, he still listens for his commands but answers without speaking."""
+        with self.lock:
+            self.quiet = on
+            if self.active():
+                self._send("quiet" if on else "speak")
 
     def stop(self):
         with self.lock:

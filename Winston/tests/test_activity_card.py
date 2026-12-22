@@ -462,7 +462,7 @@ def worker_checks():
         w._on_approval_request({**item, "id": "approval-8", "tool": "browser_task",
                                 "action": {"inputs": {"site": "WeConnectU", "task": "Open the complaints"}}})
         check("while he presents, Windows holds it instead of a card on the big screen",
-              len(asked) == 1 and queued[0][1:] == ("desktop_notification", {"title": "I need your OK", "message": "Open the complaints"}))
+              len(asked) == 1 and queued[0][1:] == ("desktop_notification", {"title": "I need your OK", "message": "Open the complaints", "needs_him": True}))
 
     noticed = []
     w.cfg.set("winston_muted", True)

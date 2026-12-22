@@ -14,8 +14,8 @@ import time
 import uuid
 from pathlib import Path
 
-from . import helper, notebook, screenoverlay, touch, winutil
-from .jobs import azores, documents, files, microsoft, sendmail, troubleshoot, web
+from . import helper, notebook, preferences, quiet, screenoverlay, touch, winutil
+from .jobs import azores, documents, files, microsoft, preference, sendmail, troubleshoot, web
 from .store import TERMINAL, Store
 from .transport import (AuthFailed, DemoTransport, IdentityChanged, NotEnrolled, SimulatedPi, SshTransport,
                         TransientError, TransportError)
@@ -34,7 +34,7 @@ JOB_KINDS = {azores.KIND: azores.run, documents.SEARCH_KIND: documents.run_searc
              files.WATCH_KIND: files.run_watch, files.DESCRIBE_KIND: files.run_describe_latest,
              files.POINT_KIND: files.run_point,
              troubleshoot.KIND: troubleshoot.run, microsoft.KIND: microsoft.run,
-             sendmail.KIND: sendmail.run, web.KIND: web.run}
+             sendmail.KIND: sendmail.run, web.KIND: web.run, preference.KIND: preference.run}
 JOB_APPROVALS = {files.OPEN_KIND: "ask", files.EDIT_KIND: "ask", files.OCR_KIND: "ask",
                  files.OBSERVE_KIND: "ask", files.WATCH_KIND: "ask",
                  files.POINT_KIND: "ask", files.DESCRIBE_KIND: "ask", troubleshoot.KIND: "ask", sendmail.KIND: "ask",
@@ -59,6 +59,7 @@ TASK_TITLES = {
     microsoft.KIND: "Checking your mailbox",
     sendmail.KIND: "Sending the email",
     web.KIND: "Working on a website",
+    preference.KIND: "Changing how I do things",
 }
 STOP_CHECK_SECONDS = 3.0   # how often a long step asks the Pi whether his head was tapped
 
@@ -109,6 +110,7 @@ class Worker:
         self._touch_practice_until = 0.0
         self._camera_retry_after = 0.0
         self._voice_retry_after = 0.0
+        self._shared, self._share_retry_after = None, 0.0
         self._voice_status = {
             "say": False, "preview": False, "catalog": [],
             "reason": "The Pi voice service is not connected; captions remain available.",
@@ -241,12 +243,46 @@ class Worker:
                 return True
             current["cancel"] = how
         self.event(f"Stopping job {current['id']}: "
-                   + ("you pressed Esc twice" if how == "esc" else "you tapped Winston's head"))
+                   + {"esc": "you pressed Esc twice", "command": "you told Winston to stop"}.get(how, "you tapped Winston's head"))
         screenoverlay.activity("working", "Stopping as soon as this step ends.", note=True)
         return True
 
     def muted(self) -> bool:
-        return bool(self.cfg.get("winston_muted", False))
+        """True while he should show his words instead of speaking them, whatever the reason (quiet.py)."""
+        return bool(quiet.reason(self.cfg))
+
+    def share_preferences(self):
+        """Tell the desk unit what changed, aside, so nothing here waits for the network."""
+        self._share_retry_after = 0.0
+        transport = getattr(self, "transport", None)
+        if transport is None or transport.simulated or self.state.get("code") != "connected":
+            return                                   # the next connection does it
+
+        def run():
+            try:
+                self._sync_preferences(transport)
+            except TransportError:
+                pass                                 # the poll loop tries again
+
+        threading.Thread(target=run, name="winston-share-preferences", daemon=True).start()
+
+    def _sync_preferences(self, transport):
+        """His name, manner, voice, quiet and resting time, for what the desk unit says and when."""
+        if transport.simulated or time.monotonic() < self._share_retry_after:
+            return
+        wanted = preferences.for_pi(self)
+        if wanted == self._shared:
+            return
+        try:
+            reply = transport.request({"op": "preferences_sync", "preferences": wanted}, timeout=10)
+        except TransientError:
+            raise
+        except TransportError as exc:
+            reply = {"ok": False, "error": str(exc)}
+        if reply.get("ok"):
+            self._shared = wanted
+        else:                                        # an older desk unit doesn't know this yet
+            self._share_retry_after = time.monotonic() + 60
 
     def _typical_steps(self, kind: str) -> int:
         """How many steps this kind of task took last time, for the progress bar."""
@@ -275,7 +311,8 @@ class Worker:
                 self.event(f"Winston could not be stopped mid-sentence: {exc}", "warn")
 
         threading.Thread(target=run, name="winston-stop-speaking", daemon=True).start()
-        self.event("You asked Winston to stop speaking" + (" (Esc twice)" if how == "esc" else ""))
+        self.event({"call": "A call started, so Winston stopped speaking", "evening": "It's evening, so Winston stopped speaking"}.get(
+            how, "You asked Winston to stop speaking" + (" (Esc twice)" if how == "esc" else "")))
         screenoverlay.activity("stopped", "I'll be quiet.")
 
     def set_touch_practice(self, enabled: bool):
@@ -400,6 +437,7 @@ class Worker:
             self.transport.close()
             self.transport = None
         self._voice_retry_after = 0.0
+        self._shared = None
         with self._lock:
             self._voice_status = {
                 "say": False, "preview": False, "catalog": [],
@@ -425,6 +463,7 @@ class Worker:
             self._sync_camera(transport)
             self._reconcile_approvals(transport)
             self._sync_voice(transport)
+            self._sync_preferences(transport)
             # 3) ask the Pi for new work
             reply = transport.request({"op": "poll", "wait": 20}, timeout=40)
             for approval in reply.get("approvals") or []:
@@ -451,7 +490,7 @@ class Worker:
         if winutil.presenting() or not screenoverlay.ask(key, title, label, seconds):
             try:
                 self.store.enqueue_desktop_request(f"needs-him:{key}:{int(time.time())}", "desktop_notification",
-                                                   {"title": label, "message": title})
+                                                   {"title": label, "message": title, "needs_him": True})
             except Exception as exc:
                 self.event(f"Could not show that something needs an answer: {exc}", "warn")
 
@@ -521,8 +560,10 @@ class Worker:
             payload = event.get("payload") or {}
             text = " ".join(str(payload.get("text") or "").split())[:600]
             if self.muted():
-                if text:
+                if text and not quiet.hold_back(self.cfg):
                     screenoverlay.notice("", text)
+                elif text:
+                    self.event("Kept quiet: " + text[:120])
             elif payload.get("done"):
                 screenoverlay.activity("done", text)
             elif text:
@@ -543,7 +584,7 @@ class Worker:
                 desktop_kind = ("touch_listen_off" if payload.get("wake_gesture") == "one"
                                 and self.cfg.get("listening_available", False) else "touch_noop")
             elif payload.get("wake_gesture") == "one":
-                desktop_kind = "touch_listen_toggle"
+                desktop_kind = touch.ACTION_KINDS[touch.normalize_shortcuts(self.cfg.get("touch_shortcuts"))["one"]]
             else:
                 desktop_kind = "touch_listen_wake"
             request_id = f"pi-event:{event_id}"
@@ -624,6 +665,12 @@ class Worker:
         ):
             self.store.update(j["id"], status="rejected", message=permission_error)
             self.event(f"Rejected job {j['id']}: {permission_error}", "warn")
+            self._report(transport, self.store.get(j["id"]))
+            return
+        if off := preferences.switched_off(self.cfg, j["kind"]):
+            self.store.update(j["id"], status="rejected", message=off)
+            self.event(f"Job {j['id']} not started: {off}")
+            screenoverlay.notice("", off)
             self._report(transport, self.store.get(j["id"]))
             return
         self._execute(transport, self.store.get(j["id"]))

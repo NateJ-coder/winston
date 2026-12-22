@@ -327,6 +327,14 @@ class WhatsappGateway:
                     db.execute("UPDATE technical_incidents SET last_notice=? WHERE key=?",
                                (state, incident["key"]))
 
+    def _preferences(self):
+        """What he chose on the PC. Empty until the PC has sent it."""
+        try:
+            chosen = json.loads((Path(self.state_dir) / "preferences" / f"{self.device}.json").read_text(encoding="utf-8"))
+            return chosen if isinstance(chosen, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
     def _plan_dialogue(self):
         if self.dialogue is None:
             return None, None
@@ -357,6 +365,7 @@ class WhatsappGateway:
                 AND state IN ('sent','submitted','delivered','read')
                 ) ORDER BY created DESC LIMIT 8""",
                 (item["sender"], item["role"], since, item["sender"], item["role"], since)).fetchall()
+        self.dialogue.manner = self._preferences().get("manner_prompt", "")
         try:
             plan = self.dialogue.plan(item["role"], [(r[0], r[1]) for r in reversed(history)], body)
         except (OSError, ValueError, KeyError, TypeError, TimeoutError) as error:
@@ -446,7 +455,7 @@ class WhatsappGateway:
                                    "the conversation service is unavailable") if item["role"] == "operator" else ""
             return ("My conversation service is temporarily unavailable. You can still text status or cancel. "
                     + alert)
-        if item["role"] != "operator" or name not in {"search_files", "prepare_azores_draft"}:
+        if item["role"] != "operator" or name not in {"search_files", "prepare_azores_draft", "change_preference"}:
             return "That action is unavailable on this WhatsApp channel."
         if busy := self._still_busy(conversation):
             return busy
@@ -460,6 +469,10 @@ class WhatsappGateway:
                 return "My file search route needs setup. " + alert
             params = {"folder": root, "query" if kind == "filepath_search" else "description": args["query"]}
             label = "search for “" + args["query"] + "”"
+        elif name == "change_preference":
+            # In his own words, not a rewording of them: the PC works out which setting he means.
+            said = item["body"].strip()
+            kind, params, label = "preference_change", {"request": said if len(said) <= 300 and len(said.split()) > 2 else args["request"]}, "change"
         else:
             year = args["year"]
             # The year and the word "draft" must come from Craige himself, but they may be split across
@@ -645,6 +658,8 @@ class WhatsappGateway:
                     message = "You stopped that at your desk, so I didn't finish it."
                 elif status["kind"] in ("doc_search", "filepath_search") and status["state"] in ("completed", "partial"):
                     message = self._search_result(status)
+                elif status["kind"] == "preference_change" and status["state"] in ("completed", "partial"):
+                    message = str(result.get("headline") or "That's changed.")[:600]
                 elif status["state"] == "completed":
                     attachment = (result.get("attachment") or {}).get("name", "")
                     draft_state = (result.get("outlook_draft") or {}).get("state")

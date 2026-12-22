@@ -7,7 +7,7 @@
   <title>Personalise Winston</title>
   <link rel="stylesheet" href="../assets/winston-theme.css">
   <style>
-    /* Welcome's look: shared values in ../assets/winston-theme.css. Each step is a sheet of warm paper on slate blue;
+    /* Welcome’s look: shared values in ../assets/winston-theme.css. Each step is a sheet of warm paper on slate blue;
        Back and Continue sit on the blue below it, where Welcome keeps its controls. Fonts are on the device, so this works offline. */
     :root { --espresso: var(--saddle); }
     * { box-sizing: border-box; }
@@ -187,7 +187,7 @@
 
     <section hidden>
       <h1 tabindex="-1">Ask me in your own words</h1>
-      <p>Choose a question to see how I'd answer.</p>
+      <p>Choose a question to see how I’d answer.</p>
       <div class="try">
         <div class="ask" id="ask"></div>
         <div>
@@ -202,7 +202,7 @@
 
     <section hidden>
       <h1 tabindex="-1">Some of your files have moved</h1>
-      <p>They were moved to make things easier to find. If you don't like it, they can go back.</p>
+      <p>They were moved to make things easier to find. If you don’t like it, they can go back.</p>
       <span class="example" id="sampleMoves">Example list</span>
       <ul class="moves" id="moves"></ul>
       <fieldset>
@@ -229,15 +229,14 @@
         <p class="sounds" id="sounds" aria-live="polite"></p>
       </fieldset>
       <fieldset>
-        <legend>What kind of voice would you like?</legend>
-        <div class="choices" id="voice"></div>
-        <p class="sounds" id="spoken" aria-live="polite" hidden></p>
+        <legend>My voice</legend>
+        <p>You can choose it in Settings, under How you like things, once my desk unit is connected.</p>
       </fieldset>
     </section>
 
     <section hidden>
       <h1 tabindex="-1">My toolbox</h1>
-      <p>Tick what you'd like my help with.</p>
+      <p>Tick what you’d like my help with.</p>
       <div class="drawers" id="tools"></div>
       <fieldset>
         <legend>Connect Microsoft 365</legend>
@@ -256,7 +255,7 @@
 
     <section hidden id="privacyChoice">
       <h1 tabindex="-1">May Winston use the camera?</h1>
-      <p>After you tap Winston awake, he can briefly check whether you're at your desk before greeting you. He can also check once before asking permission to show a sensitive document or run a sensitive action.</p>
+      <p>After you tap Winston awake, he can briefly check whether you’re at your desk before greeting you. He can also check once before asking permission to show a sensitive document or run a sensitive action.</p>
       <p>Camera images are processed on your Raspberry Pi and discarded after each check. Your face profile stays on the Pi. No image or face profile is sent to an AI service or to Nathan. A photo can fool this camera, so you still confirm sensitive actions yourself. You can turn this off and delete your face profile in Settings.</p>
       <fieldset>
         <legend>Camera checks</legend>
@@ -265,11 +264,11 @@
           <label><input type="radio" name="cameraChoice" value="on"> Enable camera checks</label>
         </div>
       </fieldset>
-      <p id="cameraChoiceText" aria-live="polite"><strong>Camera checks are off.</strong> Please unplug the USB webcam from the Raspberry Pi. You can continue setup and use Winston's touch button without it.</p>
+      <p id="cameraChoiceText" aria-live="polite"><strong>Camera checks are off.</strong> Please unplug the USB webcam from the Raspberry Pi. You can continue setup and use Winston’s touch button without it.</p>
       <fieldset>
         <legend>Voice verification</legend>
         <label><input type="checkbox" name="voiceprintRequested"> Ask Nathan to set up separate voice verification later</label>
-        <p>Voice verification is not installed in this candidate. This choice does not change Winston's speaking voice and never approves a sensitive action by itself.</p>
+        <p>Voice verification is not installed in this candidate. This choice does not change Winston’s speaking voice and never approves a sensitive action by itself.</p>
       </fieldset>
     </section>
 
@@ -282,19 +281,9 @@
       <fieldset>
         <legend>Briefing times</legend>
         <div class="choices">
-          <label>Morning <input type="time" name="briefingMorning" value="09:00"></label>
-          <label>Evening <input type="time" name="briefingEvening" value="17:30"></label>
+          <label>Morning, from <input type="time" name="briefingMorning" value="07:00"></label>
+          <label>Evening, from <input type="time" name="briefingEvening" value="17:30"></label>
         </div>
-      </fieldset>
-      <fieldset>
-        <legend>Presentation screen</legend>
-        <div class="choices">
-          <label><input type="radio" name="displayChoice" value="ask" checked> Ask each time</label>
-          <label><input type="radio" name="displayChoice" value="main"> Main screen</label>
-          <label><input type="radio" name="displayChoice" value="second"> Second screen</label>
-          <label><input type="radio" name="displayChoice" value="extend"> Extend when I ask</label>
-        </div>
-        <p>Display Extend is reversible. Winston never changes the layout without a trusted confirmation.</p>
       </fieldset>
     </section>
 
@@ -302,7 +291,7 @@
       <div class="tapping">
         <div>
           <h1 tabindex="-1">Tap the raspberry once</h1>
-          <p>Find the white box on your desk. There's a raspberry pressed into the lid, near one end. Give it one light tap.</p>
+          <p>Find the white box on your desk. There’s a raspberry pressed into the lid, near one end. Give it one light tap.</p>
           <p class="big" data-taps="felt" aria-live="polite"></p>
           <p>If nothing happens, skip this for now and tell Nathan.</p>
         </div>
@@ -314,8 +303,8 @@
     </section>
 
     <section hidden id="tapChoose">
-      <h1 tabindex="-1">Winston's four touch controls</h1>
-      <p>These four actions are fixed, so the same gesture always means the same thing. Next, try them without running the action.</p>
+      <h1 tabindex="-1">What should each tap do?</h1>
+      <p>Choose for each one. Touching me while I talk always stops me, and one tap stops a task I’m busy with, whatever you choose here. Next, you can try them without anything happening.</p>
       <div class="tap-choices" data-taps="choices"></div>
     </section>
 
@@ -335,7 +324,7 @@
 
     <section hidden id="casing">
       <h1 tabindex="-1">Design my casing</h1>
-      <p>Congratulations, you're pre-order number one. It's a short queue, but the 3D printer only arrives around the end of December. Until then this is a sketch, so the real me may look a little different.</p>
+      <p>Congratulations, you’re pre-order number one. It’s a short queue, but the 3D printer only arrives around the end of December. Until then this is a sketch, so the real me may look a little different.</p>
       <div class="designer">
         <svg viewBox="0 0 400 440" role="img"></svg>
         <div>
@@ -361,18 +350,18 @@
     </section>
 
     <section hidden>
-      <h1 tabindex="-1">Anything else you'd like?</h1>
+      <h1 tabindex="-1">Anything else you’d like?</h1>
       <p>Fill in as much or as little as you want.</p>
       <div class="boxes">
         <label>What else should I be able to do?<textarea name="wishes" maxlength="2000"></textarea></label>
         <label>Anything else to change back on your PC?<textarea name="undo" maxlength="2000"></textarea></label>
-        <label>Was there something you expected but didn't see?<textarea name="missing" maxlength="2000"></textarea></label>
+        <label>Was there something you expected but didn’t see?<textarea name="missing" maxlength="2000"></textarea></label>
       </div>
     </section>
 
     <section hidden>
       <h1 tabindex="-1" id="thanks"></h1>
-      <p id="saved">Here's what you told me. Go back if you'd like to change anything.</p>
+      <p id="saved">Here’s what you told me. Go back if you’d like to change anything.</p>
       <dl id="summary"></dl>
       <button type="button" class="button" id="copy">Save a copy</button>
     </section>
@@ -395,11 +384,11 @@
 // ---------------------------------------------------------------- content
 // Invented examples. Before the first real sign-in, check each one against docs/TOOLS.md.
 const ASK = [
-  ["What should I do first today?", "Start with the attorney's letter. It needs an answer by tomorrow. After that, the plumber is waiting for your go-ahead.", "I'll always tell you why something is at the top."],
-  ["Find last year's statements for unit 3", "I found two: the signed statements and an earlier draft. Shall I use the signed ones?", "I tell you if there were files I couldn't read."],
-  ["Write a reply to the owner", "It's in your Drafts, with the statements attached. Have a look and press Send when you're happy.", "I don't send emails. You do."],
-  ["Remind me to call the gardener on Friday", "I'll remind you on Friday at nine.", "I keep quiet while you're on a call."],
-  ["Why is my PC slow?", "Excel is using most of the memory. Shall I ask it to close? You'll be able to save first.", "I ask before I change anything."],
+  ["What should I do first today?", "Start with the attorney’s letter. It needs an answer by tomorrow. After that, the plumber is waiting for your go-ahead.", "I’ll always tell you why something is at the top."],
+  ["Find last year’s statements for unit 3", "I found two: the signed statements and an earlier draft. Shall I use the signed ones?", "I tell you if there were files I couldn’t read."],
+  ["Write a reply to the owner", "It’s in your Drafts, with the statements attached. Have a look and press Send when you’re happy.", "I don’t send emails. You do."],
+  ["Remind me to call the gardener on Friday", "I’ll remind you on Friday at nine.", "I keep quiet while you’re on a call."],
+  ["Why is my PC slow?", "Excel is using most of the memory. Shall I ask it to close? You’ll be able to save first.", "I ask before I change anything."],
 ];
 // Replace with the real list when the files have been moved, and set MOVES_ARE_REAL to true.
 const MOVES_ARE_REAL = false;
@@ -440,7 +429,6 @@ ASK.forEach(([question, reply, promise], n) => {
   if (!n) button.click();
 });
 Toolbox.PERSONALITIES.forEach(({ name }, n) => $("personality").append(choice("radio", "personality", name, !n)));
-Toolbox.VOICES.forEach(({ name }, n) => $("voice").append(choice("radio", "voice", name, !n)));
 Toolbox.DRAWERS.forEach(drawer => {
   const box = make("fieldset");
   box.append(make("legend", drawer.name), ...drawer.help.map(({ name, about, tools, off }) => {
@@ -464,9 +452,8 @@ function answers() {
   all.cameraChoice = data.get("cameraChoice") || "off";
   all.voiceprintRequested = data.has("voiceprintRequested");
   all.idleMinutes = Math.max(2, Math.min(120, Number(data.get("idleMinutes")) || 15));
-  all.briefingMorning = data.get("briefingMorning") || "09:00";
+  all.briefingMorning = data.get("briefingMorning") || "07:00";
   all.briefingEvening = data.get("briefingEvening") || "17:30";
-  all.displayChoice = data.get("displayChoice") || "ask";
   return all;
 }
 
@@ -487,35 +474,25 @@ function refresh() {
   $("sounds").textContent = "“" + Toolbox.PERSONALITIES.find(p => p.name === a.personality).sample + "”";
   $("told").textContent = {
     "Keep the new arrangement": "Good. Nothing will change.",
-    "Put everything back": "I've noted that. Nothing has moved yet: Nathan will put them back for you.",
-    "Put some back": "Tick the ones you'd like back. Nothing moves yet: Nathan will do it for you.",
-  }[a.files] || "You don't have to decide now. They'll stay where they are.";
+    "Put everything back": "I’ve noted that. Nothing has moved yet: Nathan will put them back for you.",
+    "Put some back": "Tick the ones you’d like back. Nothing moves yet: Nathan will do it for you.",
+  }[a.files] || "You don’t have to decide now. They’ll stay where they are.";
   $("cameraChoiceText").innerHTML = a.cameraChoice === "on"
     ? "You chose to enable camera checks. Winston will not open the camera until the Pi confirms this choice and a consented face enrollment is complete."
-    : "<strong>Camera checks are off.</strong> Please unplug the USB webcam from the Raspberry Pi. You can continue setup and use Winston's touch button without it.";
-}
-
-/** Choosing a voice asks the voice library to say a line. Until one is connected, say so. */
-async function hear() {
-  const a = answers(), { voice } = Toolbox.settings(a), text = Toolbox.PERSONALITIES.find(p => p.name === a.personality).sample;
-  const result = await Toolbox.call("voice.preview", { voice: voice.id, library: voice.library, text });
-  if (form.elements.voice.value !== a.voice) return;        // he has already picked another
-  $("spoken").hidden = result === "done";
-  $("spoken").textContent = result === "failed" ? "I couldn't play that one just now. I'll still remember your choice."
-    : "You can't hear this one yet, because my voice isn't installed. I'll remember your choice.";
+    : "<strong>Camera checks are off.</strong> Please unplug the USB webcam from the Raspberry Pi. You can continue setup and use Winston’s touch button without it.";
 }
 
 function summary() {
   const a = answers();
   const files = a.files === "Put some back" ? (a.putBack.length ? "Put back: " + a.putBack.join(", ") : "Put some back, not chosen yet") : a.files;
-  return [["Call me", a.name || "Not chosen"], ["Moved files", files || "Not decided. Leave them for now"], ["How you talk", a.personality], ["Your voice", a.voice],
+  return [["Call me", a.name || "Not chosen"], ["Moved files", files || "Not decided. Leave them for now"], ["How you talk", a.personality],
     ["Help me with", a.tools.join(", ") || "Nothing chosen"],
     ["Camera checks", a.cameraChoice === "on" ? "Enabled in Welcome; Pi enrollment still required" : "Off; unplug the USB webcam"],
     ["Voice verification", a.voiceprintRequested ? "Requested; pending a local verifier" : "Off"],
     ["Rest after", `${a.idleMinutes} minutes`], ["Briefing times", `${a.briefingMorning} and ${a.briefingEvening}`],
-    ["Presentation screen", a.displayChoice], ["Taps", taps.describe()], ["Also do", a.wishes],
+    ["Taps", taps.describe()], ["Also do", a.wishes],
     ["Your casing, pre-order no. 1", casing.describe()], ["More on your look", a.casing],
-    ["Change back", a.undo], ["Didn't see", a.missing]]
+    ["Change back", a.undo], ["Didn’t see", a.missing]]
     .filter(([, value]) => value);
 }
 
@@ -532,15 +509,18 @@ async function load() {
       saved ||= {};
       saved.answers ||= {};
       const a = saved.answers, named = (list, id) => list.find(item => item.id === id)?.name;
+      // A finished draft is old news: he may have changed things in Settings, or by telling Winston, since then.
+      if (saved.done || SHORTCUTS) for (const key of ["name", "personality", "tools", "idleMinutes", "briefingMorning", "briefingEvening"]) delete a[key];
       if (!a.name && effective.name) a.name = effective.name;
       if (!a.personality && effective.personality?.id) a.personality = named(Toolbox.PERSONALITIES, effective.personality.id);
-      if (!a.voice && effective.voice?.id) a.voice = named(Toolbox.VOICES, effective.voice.id);
+      if (!a.tools && effective.help) {
+        a.tools = Toolbox.DRAWERS.flatMap(drawer => drawer.help).filter(help => effective.help[help.name] ?? !help.off).map(help => help.name);
+      }
       if (!a.cameraChoice && effective.privacy) a.cameraChoice = effective.privacy.cameraChecks ? "on" : "off";
       if (effective.wake) {
         a.idleMinutes ??= String(effective.wake.idleMinutes ?? "");
         a.briefingMorning ??= effective.wake.briefingMorning;
         a.briefingEvening ??= effective.wake.briefingEvening;
-        a.displayChoice ??= effective.wake.display;
       }
     }
     if (effective?.taps) {
@@ -591,14 +571,13 @@ function show(to, focus = true) {
       return row;
     }));
   }
-  if (!save()) $("saved").textContent = "I couldn't keep your answers on this device. Please choose Save a copy before you finish.";
+  if (!save()) $("saved").textContent = "I couldn’t keep your answers on this device. Please choose Save a copy before you finish.";
   scrollTo(0, 0);
   if (focus) sections[step].querySelector("h1").focus();
 }
 
 form.addEventListener("change", event => {
   if (event.target.name === "files") drawMoves([]);
-  if (event.target.name === "voice") hear();
   refresh();
 });
 form.addEventListener("input", save);
@@ -606,8 +585,8 @@ form.addEventListener("change", save);
 form.addEventListener("submit", async event => {
   event.preventDefault();
   if (step < last && !(SHORTCUTS && step === shortcutLast)) return show(step + 1);
-  if (await Toolbox.call("settings.save", Toolbox.settings(answers())) === "failed") {
-    $("saved").textContent = "I couldn't save your choices just now. Please press Finish again, or choose Save a copy.";
+  if (await Toolbox.call("settings.save", SHORTCUTS ? { taps: Toolbox.settings(answers()).taps } : Toolbox.settings(answers())) === "failed") {
+    $("saved").textContent = "I couldn’t save your choices just now. Please press Finish again, or choose Save a copy.";
     $("thanks").focus();
     return;
   }
@@ -625,7 +604,7 @@ $("back").onclick = () => {
   show(step - 1);
 };
 $("copy").onclick = () => {
-  const text = "Winston: Craige's answers\r\n\r\n" + summary().map(([title, value]) => `${title}: ${value.replaceAll("\n", "\r\n  ")}`).join("\r\n") + "\r\n";
+  const text = "Winston: Craige’s answers\r\n\r\n" + summary().map(([title, value]) => `${title}: ${value.replaceAll("\n", "\r\n  ")}`).join("\r\n") + "\r\n";
   const link = make("a", "", { href: URL.createObjectURL(new Blob([text], { type: "text/plain" })), download: "Winston answers.txt" });
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);

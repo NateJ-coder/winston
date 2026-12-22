@@ -45,9 +45,9 @@ def main():
               root.is_dir() and "Antonio Sample" in (root / "Owners register.csv").read_text()
               and paths.config_file().parent == home)
         coverage = json.loads((ROOT / "winston" / "ui" / "Practice" / "coverage.json").read_text())
-        check("coverage inventory contains all 55 tools and 17 release handlers",
-              coverage["baseline"] == {"total": 55, "registered": 17}
-              and len([row for row in coverage["rows"] if row["catalog_status"] != "ui_or_hardware"]) == 55)
+        check("coverage inventory contains all 56 tools and 18 release handlers",
+              coverage["baseline"] == {"total": 56, "registered": 18}
+              and len([row for row in coverage["rows"] if row["catalog_status"] != "ui_or_hardware"]) == 56)
         check("unmatched and UI-only entries remain visibly inventoried",
               len(coverage["rows"]) > 52
               and any(row["name"] == "voice" and row["status"] == "proposed" for row in coverage["rows"]))

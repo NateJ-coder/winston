@@ -1,0 +1,21 @@
+"""Change one of his preferences from a sentence he said to Winston or sent on WhatsApp (preferences.py does the work)."""
+from __future__ import annotations
+
+from .. import preferences
+from .azores import JobError
+
+KIND = "preference_change"
+
+
+def run(job_id, params, ctx):
+    text = params.get("request")
+    if not isinstance(text, str) or not text.strip() or len(text) > 500:
+        raise JobError("Tell me what you'd like different, in a sentence.")
+    ctx.step("Finding the setting you mean")
+    result = preferences.say(ctx.w, text)
+    if not result["handled"]:
+        return {"headline": "I'm not sure which setting you mean. They're all in Settings, under How you like things.", "job_status": "partial", "changed": False}
+    said = result["said"]
+    if result.get("choices"):
+        said += " " + ", ".join(c["label"] for c in result["choices"]) + "?"
+    return {"headline": said, "changed": bool(result.get("undo"))}

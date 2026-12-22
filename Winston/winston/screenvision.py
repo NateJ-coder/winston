@@ -63,14 +63,14 @@ def _picture(path: Path) -> dict:
                                         "data": base64.b64encode(out.getvalue()).decode("ascii")}}
 
 
-def ask_claude(images: list, question: str, key: str, model: str = MODEL, call=None) -> str:
+def ask_claude(images: list, question: str, key: str, model: str = MODEL, call=None, manner: str = "") -> str:
     from .browserai import BrowserProblem, call_api
     content = [_picture(Path(path)) for path in images[:MAX_FRAMES]]
     if len(content) > 1:
         question += "\n\nThe pictures are in the order they were taken."
     try:
         # The limit covers the model's own thinking too, so it is far more than the answer needs.
-        reply = (call or call_api)(key, {"model": model, "max_tokens": 3000, "system": SYSTEM,
+        reply = (call or call_api)(key, {"model": model, "max_tokens": 3000, "system": SYSTEM + manner,
                                          "messages": [{"role": "user", "content": [*content, {"type": "text", "text": question}]}]})
     except BrowserProblem as exc:
         raise ScreenAnalysisError(str(exc)) from None
@@ -89,7 +89,7 @@ def look(images: list, question: str, cfg, text: str = "") -> dict | None:
 
     Returns {"answer", "confidence", "provider", "source"}. Raises ScreenAnalysisError with a sentence for him.
     """
-    from . import browserai
+    from . import browserai, preferences
     images = [path for path in images if path and Path(path).is_file()]
     if not images or not cfg.get("screen_ai_enabled", False):
         return None
@@ -103,7 +103,7 @@ def look(images: list, question: str, cfg, text: str = "") -> dict | None:
         raise ScreenAnalysisError(why)
     step = max(1, (len(images) - 1) / (MAX_FRAMES - 1)) if len(images) > 1 else 1
     chosen = images if len(images) <= MAX_FRAMES else [images[round(i * step)] for i in range(MAX_FRAMES)]
-    answer = ask_claude(chosen, question, key, cfg.get("screen_ai_model", "") or MODEL)
+    answer = ask_claude(chosen, question, key, cfg.get("screen_ai_model", "") or MODEL, manner=preferences.manner_note(cfg))
     return {"answer": answer, "confidence": None, "provider": "claude", "source": SENT}
 
 

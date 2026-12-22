@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote
 
-from . import APP_VERSION, audio, browserai, day, fileindex, lookup_answers as lookup, navindex, notebook, ocr, paths, practice, screenoverlay, sshtools, touch, winutil
+from . import APP_VERSION, audio, browserai, day, fileindex, lookup_answers as lookup, navindex, notebook, ocr, paths, practice, preferences, quiet, screenoverlay, sshtools, touch, winutil
 from .fixtures import create_sample_folder
 from .jobs import azores
 from .outlook import Outlook, ConnectionProblem, MAILBOX
@@ -106,12 +106,15 @@ class App:
             },
             "microphone": self.audio.status(),
             "touch": {
-                "mapping": touch.DEFAULT_SHORTCUTS,
+                "mapping": touch.normalize_shortcuts(cfg.get("touch_shortcuts")),
                 "listening_available": bool(cfg.get("listening_available", False)),
                 "meeting_prompt_pending": bool(cfg.get("meeting_prompt_pending", False)),
                 "meeting_recording": bool(cfg.get("meeting_recording", False)),
                 "meeting_backend": "not_wired",
             },
+            "text_size": preferences.get(self.cfg, "page_text"),
+            "quiet": quiet.reason(self.cfg),
+            "keys_taken": list(getattr(getattr(self, "keys", None), "taken", [])),
             "start_at_sign_in": winutil.start_at_sign_in_healthy(),
             "roots": roots,
             "drafts_dir": cfg["drafts_dir"],
@@ -181,6 +184,15 @@ class App:
             return day.action(self, name, body)
         if name == "notebook" or name.startswith("notebook-"):
             return notebook.action(self, name, body)
+        if name == "preferences" or name.startswith("preference-"):
+            return preferences.action(self, name, body)
+        if name == "command":
+            text = body.get("text")
+            if not isinstance(text, str) or len(text) > 500:
+                return {"error": "Type it in a sentence."}
+            from . import commands
+            found = commands.parse(text)
+            return {"handled": True, "said": commands.run(self, *found)} if found else {"handled": False}
         if name in ("voice-prepare", "voice-preview", "voice-stop"):
             return w.voice_request(name.removeprefix("voice-"), body.get("voice"))
         if name == "voice-say":
@@ -323,6 +335,7 @@ class App:
         elif name == "mute":
             muted = bool(body.get("muted"))
             cfg.set("winston_muted", muted)
+            preferences.follow(self)
             w.event("Winston muted: what he would say shows on screen instead" if muted else "Winston unmuted")
         elif name == "welcome-settings":
             if "settings" in body:
@@ -573,6 +586,7 @@ class App:
             }
             for gesture, action in shortcuts.items()
         }
+        settings["help"] = {preferences.BY_KEY[key].name: preferences.get(self.cfg, key) == "on" for key in preferences.JOBS}
         return settings
 
     # First-run Welcome. Progress is saved as Craige goes; only welcome-finish marks it complete.

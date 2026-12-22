@@ -214,7 +214,9 @@ Rules:
 - During the tutorial, recognised taps are acknowledged as practice feedback and run nothing. The page
   refreshes the temporary practice lease and the worker expires it after five minutes without a heartbeat.
 
-The PC's authoritative mapping is `touch_shortcuts` in its per-user `config.json`. The worker snapshots
+He chooses what each tap does, on this page, in Settings or by telling Winston ("two taps should make you quiet").
+Until 23 December 2026 the four were fixed and a choice was ignored. The PC's authoritative mapping is
+`touch_shortcuts` in its per-user `config.json`; anything unknown falls back to Nathan's default for that tap. The worker snapshots
 the effective action into a durable desktop request before acknowledging the Pi event, so a replay or a
 later preference change cannot execute a second action.
 

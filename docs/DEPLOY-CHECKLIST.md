@@ -18,6 +18,8 @@ Checked just after midnight on 23 December 2026, on Nathan's laptop, with the Pi
 5. One WeConnectU sign-in in Winston's own window, by him, then record the first routes.
 6. In Settings, with him there: looking at the screen, letting Claude explain it, and learning his day. The first two and the last start off.
 
+7. Show him Ctrl+Alt+Q (hush) and Ctrl+Alt+W (type to Winston), and let him go through Settings, How you like things. If Settings says another program uses the keys, pick others there.
+
 ## With the Pi on
 
 See [PI-TEST-SESSION.md](PI-TEST-SESSION.md). First: do the microphones come back by themselves after a restart? Then the update, then WhatsApp.
@@ -25,6 +27,7 @@ See [PI-TEST-SESSION.md](PI-TEST-SESSION.md). First: do the microphones come bac
 ## Not built yet
 
 - Talking to Winston through the Pi's own microphones. They record, but nothing listens to them yet, and "Show me where" can't be asked for by voice.
+- Speaking in the voice he chose. The Pi can play samples of its ElevenLabs voices, but nothing speaks new sentences yet. It would spend ElevenLabs credits, so agree a limit first.
 - Corrections by voice or WhatsApp don't reach the notebook.
 - Recording meetings.
 - Websites other than WeConnectU.

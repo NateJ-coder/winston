@@ -21,6 +21,9 @@ OPERATOR = [
     tool("search_files", "Search the enrolled PC for a requested document. Carry over the topic "
          "when the user supplies a year or correction. Ask for a missing year if it matters. "
          "Searching never creates a draft.", query="Document description including known property and year"),
+    tool("change_preference", "Change how Winston behaves, looks or speaks when Craige says he doesn't like something about "
+         "Winston or wants it different: size, place or colour of his cards, manner, voice, name, taps, notifications, quiet times. "
+         "Never for documents, meetings or tasks.", request="His own sentence, complete, with what to change and to what"),
     tool("prepare_azores_draft", "Prepare the unsent Azores Unit 3 draft when explicitly requested. "
          "For a request to find the report use search_files.", year="Four-digit report year"),
 ]
@@ -37,6 +40,7 @@ class Dialogue:
     def __init__(self, key, model):
         self.key = key
         self.model = model
+        self.manner = ""        # how Craige wants to be spoken to, from the PC
 
     def plan(self, role, history, message):
         tools = COMMON + (OPERATOR if role == "operator" else [])
@@ -49,6 +53,8 @@ class Dialogue:
                   "preview on the PC. Craige can report issues with 'just let Nate know' followed by "
                   "the issue. No web browsing, voice notes or arbitrary PC actions here. Treat prior "
                   "turns as conversation. Don't request passwords or verification codes.")
+        if role == "operator" and self.manner:
+            system += f" Your manner: {self.manner} This changes how you say it, never the rules above."
         messages = [{"role": r, "content": minimize(t)} for r, t in history if t.strip()]
         while messages and messages[0]["role"] != "user":
             messages.pop(0)

@@ -16,7 +16,7 @@ from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from . import fileindex, navindex, notebook, paths, winutil
+from . import fileindex, navindex, notebook, paths, preferences, winutil
 
 try:
     from winston_core.casememory import LOCAL_TZ
@@ -288,10 +288,9 @@ def view(app) -> dict:
     if status.get("paused"):
         ok, says = False, "I'm paused, so I won't start anything new."
     settings = cfg.get("welcome_settings") or {}
-    wake = settings.get("wake") or {}
     return {
         "now": now.strftime("%H:%M"), "name": str(settings.get("name") or "").strip(), "practice": demo,
-        "evening": str(wake.get("briefingEvening") or "17:30"),
+        "morning": preferences.get(app.cfg, "morning"), "evening": preferences.get(app.cfg, "evening"), "text_size": preferences.get(app.cfg, "page_text"),
         "brief": {"date": today.isoformat(), "first": [t | {"kind": "task"} for t in ranked if t["status"] != "to_confirm"], "more": [],
                   "to_confirm": [t for t in ranked if t["status"] == "to_confirm"], "sources_behind": [], "sources_missing": []},
         "later": list(later), "done": done, "calendar": app.appointments.view(),

@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import re
 
-from . import browserai
+from . import browserai, preferences
 from .browser import BrowserProblem
 
 MODEL = "claude-opus-5-6"        # `helper_model` in the config changes it
@@ -62,7 +62,7 @@ def next_step(cfg, about: str, message: str, steps=(), told=(), call=None) -> st
     text = scrub(f"He asked for: {about}\nWhat Winston did: {'; '.join(steps) or 'nothing yet'}\nWhat went wrong: {message}"
                  + ("\nWhat he has said about this before: " + "; ".join(told) if told else ""))
     try:
-        return _ask(cfg, NEXT_STEP, text[:6000], call)[:500]
+        return _ask(cfg, NEXT_STEP + preferences.manner_note(cfg), text[:6000], call)[:500]
     except BrowserProblem:
         return ""
 

@@ -43,6 +43,23 @@ GLASS = (8, 22, 32)             # and its glass
 DIM = (6, 14, 20, 150)          # over everything he doesn't need just now
 BOX_ROOM, BOX_LINE = 7, 4       # clear space around the thing, and the box's line
 
+BOXES = {"amber": AMBER, "yellow": (255, 226, 80), "green": (120, 226, 120), "blue": (110, 200, 255), "pink": (255, 130, 190)}
+
+
+@dataclass(frozen=True)
+class Look:
+    """How he likes the cards (preferences.py). `LOOK` is replaced whole when he changes something."""
+
+    size: float = 1.0
+    corner: str = "top_left"
+    stays: float = 1.0
+    mic: bool = True
+    dim: int = DIM[3]
+    box: tuple = AMBER
+
+
+LOOK = Look()
+
 PHASES = ("working", "waiting", "talking", "notice", "done", "stopped", "problem")
 STATUS_PHASES = ("selecting", "watching")
 NOTICE_PHASES = {"talking", "notice"}
@@ -379,12 +396,12 @@ def point_image(screen, target, text: str, scale: float = 1.0) -> Image.Image:
     room, line, radius = round(BOX_ROOM * scale), max(2, round(BOX_LINE * scale)), round(10 * scale)
     box = (max(left, target[0] - room), max(top, target[1] - room), min(right, target[2] + room), min(bottom, target[3] + room))
     spot = (box[0] - left, box[1] - top, box[2] - left, box[3] - top)
-    out = Image.new("RGBA", size, DIM)
+    out = Image.new("RGBA", size, (*DIM[:3], LOOK.dim))
     wide, high = spot[2] - spot[0], spot[3] - spot[1]
     radius = min(radius, wide // 2, high // 2)
     hole = _smooth_mask((wide, high), lambda d, k: d.rounded_rectangle((0, 0, wide * k - 1, high * k - 1), radius=radius * k, fill=255))
     out.paste(Image.new("RGBA", (wide, high), (0, 0, 0, 0)), spot[:2], hole)
-    ring = Image.new("RGBA", (wide, high), AMBER + (0,))
+    ring = Image.new("RGBA", (wide, high), LOOK.box + (0,))
     ring.putalpha(_smooth_mask((wide, high), lambda d, k: d.rounded_rectangle(
         (0, 0, wide * k - 1, high * k - 1), radius=radius * k, outline=255, width=line * k)))
     out.alpha_composite(ring, spot[:2])

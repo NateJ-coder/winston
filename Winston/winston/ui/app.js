@@ -46,7 +46,6 @@
   $("forgetAll").onclick = async () => { if (confirm("Forget everything in my notebook?\n\nThat's what you asked for, what you told me and what I know about your day. I can't bring it back.")) { await act("notebook-forget", { all: true }, "Forgotten."); notebook(); } };
   $("aiForm").onsubmit = async (e) => { e.preventDefault(); const key = $("aiKey").value.trim(); if (!key) return; $("aiKey").value = ""; await act("ai-key", { key }, "Key saved"); };
   $("aiForget").onclick = () => confirm("Remove the Claude key from this PC?") && act("ai-key", {}, "Key removed");
-  $("muteWinston").onchange = (e) => act("mute", { muted: e.target.checked }, e.target.checked ? "I'll be quiet, and show my words on screen." : "I'll speak again.");
   $("cameraChecks").onchange = (e) => act("camera-settings", { enabled: e.target.checked },
     e.target.checked ? "Saved. It starts once my desk unit agrees and your face is saved." : "The camera is off here. I'm telling my desk unit too.");
   $("deleteFace").onclick = () => confirm("Delete your face from Winston?") && act("camera-delete", {}, "I've asked my desk unit to delete it. I'll show here when it's done.");
@@ -77,6 +76,61 @@
     try { await api("enroll-confirm", { fingerprint: $("fpConfirm").value }); $("enrollMsg").textContent = "Enrolled. Winston is connecting to the Pi."; $("enrollStep2").hidden = true; refresh(); }
     catch (err) { $("enrollMsg").textContent = err.message; }
   };
+
+  // ---------------------------------------------------------------- how he likes things (Winston/winston/preferences.py)
+  function likeRow(row) {
+    const id = "like-" + row.key, about = row.about ? `<small>${esc(row.about)}</small>` : "", words = `<span>${esc(row.name)}${about}</span>`;
+    if (row.choices.length === 2 && row.choices[0].value === "off")
+      return `<label class="switch like"><input type="checkbox" id="${id}" data-like="${row.key}" ${row.value === "on" ? "checked" : ""}><span></span>${words}</label>`;
+    if (row.kind === "voice" && !row.choices.length) return `<div class="like">${words}<em>Not connected yet</em></div>`;
+    const field = row.kind === "text" ? `<input type="text" maxlength="40" id="${id}" data-like="${row.key}" value="${esc(row.value)}">`
+      : row.kind === "time" ? `<input type="time" id="${id}" data-like="${row.key}" value="${esc(row.value)}">`
+        : `<select id="${id}" data-like="${row.key}">${row.value === "" ? `<option value="">Choose one</option>` : ""}${row.choices.map((c) => `<option value="${esc(c.value)}" ${c.value === row.value ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select>`;
+    return `<label class="like" for="${id}">${words}${field}</label>`;
+  }
+  async function likes() {
+    let p;
+    try { p = await api("preferences"); } catch { return; }
+    const drawn = JSON.stringify(p);
+    if (drawn === likes.drawn || document.activeElement?.matches("input[data-like]:not([type=checkbox])")) return;
+    likes.drawn = drawn;
+    likes.rows = Object.fromEntries(p.groups.flatMap((g) => g.rows.map((r) => [r.key, r])));
+    const open = [...document.querySelectorAll("#likeRows details[open]")].map((d) => d.id);
+    const focus = document.activeElement?.id, rows = (id) => p.groups.find((g) => g.id === id).rows.map(likeRow).join("");
+    $("likeRows").innerHTML = p.groups.filter((g) => !["taps", "keys"].includes(g.id))
+      .map((g) => `<details class="inner" id="group-${g.id}" ${open.includes("group-" + g.id) ? "open" : ""}><summary>${esc(g.title)}</summary>${rows(g.id)}</details>`).join("");
+    $("tapRows").innerHTML = rows("taps");
+    $("keyRows").innerHTML = rows("keys");
+    const hush = likes.rows.quiet_key;
+    now("typedNow", hush.value === "off" ? "Short lines to type" : `${hush.choices.find((c) => c.value === hush.value).label} hushes me`);
+    if (focus?.startsWith("like-")) $(focus)?.focus();
+  }
+  function said(result) {
+    $("likeSaid").replaceChildren(Object.assign(document.createElement("p"), { textContent: result.said }));
+    const add = (text, run) => { const b = Object.assign(document.createElement("button"), { type: "button", className: "button secondary", textContent: text }); b.onclick = run; $("likeSaid").append(b); };
+    for (const pick of result.choices || []) add(pick.label, async () => { const d = await act("preference-set", { key: pick.key, value: pick.value }); if (d) said({ said: "Done. " + d.said, undo: d.changed }); likes(); });
+    if (result.undo) add("Undo", async () => { const d = await act("preference-undo"); if (d) said(d); likes(); });
+  }
+  document.addEventListener("change", async (e) => {
+    const key = e.target.dataset?.like;
+    if (!key) return;
+    const value = e.target.type === "checkbox" ? (e.target.checked ? "on" : "off") : (likes.rows[key].choices.find((c) => String(c.value) === e.target.value)?.value ?? e.target.value);
+    const d = await act("preference-set", { key, value });
+    if (d) toast(d.said);
+    likes.drawn = ""; e.target.matches("[type=text]") && e.target.blur(); likes();
+  });
+  $("likeForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const text = $("likeText").value.trim();
+    if (!text) return;
+    try {
+      const d = await api("preference-say", { text });
+      said(d.handled ? d : { said: "I'm not sure which setting you mean. They're all below." });
+      if (d.handled) $("likeText").value = "";
+    } catch (error) { said({ said: error.message }); }
+    likes();
+  };
+  likes(); setInterval(likes, 4000);
 
   // ---------------------------------------------------------------- the notebook
   const when = (at) => new Date(at * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long" });
@@ -128,11 +182,6 @@
   }
   /** What a closed row says. `state` is ok, attention or empty; the words carry the meaning. */
   function now(id, text, state = "") { $(id).textContent = text; $(id).dataset.state = state; }
-  const TAPS = {
-    listen_toggle: "Listen, or stop listening. While I'm talking, it stops me.", open_today: "Open Today or your briefing.",
-    screen_select: "Show me a part of your screen.", meeting_prompt: "Ask about recording a meeting. Recording doesn't work yet.",
-  };
-
   function render(s) {
     last = s;
     const w = s.worker, demo = s.mode === "demo";
@@ -151,7 +200,6 @@
       : "";
     $("draftsInfo").innerHTML = `<span class="k">Drafts go to</span><span class="v">${esc(s.drafts_dir)}</span>`;
 
-    $("muteWinston").checked = !!s.desktop?.muted;
     $("startAtSignIn").checked = s.start_at_sign_in;
     $("screenAnalysis").checked = !!s.capabilities.screen_analysis_enabled;
     $("screenAi").checked = !!s.capabilities.screen_ai_enabled;
@@ -166,10 +214,9 @@
     const mic = s.microphone || {};
     now("micNow", mic.mode === "pinned" ? (mic.configured_device?.available ? mic.configured_device.name : "Not plugged in")
       : mic.default_device?.name || "None found", mic.mode === "pinned" && !mic.configured_device?.available ? "attention" : "");
-    const mapping = s.touch?.mapping || {};
-    const taps = [["One tap", "one"], ["Two taps", "two"], ["Three taps", "three"], ["Press and hold", "hold"]]
-      .map(([name, id]) => `<div><dt>${name}</dt><dd>${esc(TAPS[mapping[id]] || "Nothing")}</dd></div>`).join("");
-    if (taps !== render.taps) { $("tapSummary").innerHTML = taps; render.taps = taps; }
+    document.documentElement.style.zoom = { large: 1.15, larger: 1.3 }[s.text_size] || "";
+    $("keysTaken").hidden = !s.keys_taken?.length;
+    $("keysTaken").textContent = s.keys_taken?.length ? `Another program already uses ${s.keys_taken.join(" and ")}. Please choose something else.` : "";
     $("meetingActions").hidden = !s.touch?.meeting_prompt_pending;
     if (s.touch?.meeting_prompt_pending) { $("taps").open = true; $("meetingStatus").textContent = "Begin recording this meeting? Nothing has been recorded."; }
 

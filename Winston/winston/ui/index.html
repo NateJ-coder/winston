@@ -59,9 +59,16 @@
     </details>
 
     <h2>Winston</h2>
-    <div class="card plain">
-      <label class="switch"><input type="checkbox" id="muteWinston"><span></span>Quiet: show words on screen instead of speaking</label>
-    </div>
+    <details class="card" id="likes">
+      <summary>How you like things<span class="now">My voice, my cards, quiet times</span></summary>
+      <p>Change anything here, or tell me what you don’t like. You can say the same to me in Ask Winston.</p>
+      <form id="likeForm" class="row" autocomplete="off">
+        <input type="text" id="likeText" maxlength="300" placeholder="I don’t like your cards there, move them to the right" aria-label="What would you like different?">
+        <button class="button primary" type="submit">Change it</button>
+      </form>
+      <div id="likeSaid" class="said" role="status"></div>
+      <div id="likeRows"></div>
+    </details>
     <div class="card plain">
       <label class="switch"><input type="checkbox" id="startAtSignIn"><span></span>Start by myself when this PC is turned on</label>
     </div>
@@ -90,13 +97,30 @@
     </details>
     <details class="card" id="taps">
       <summary>Tapping my head<span class="now">What each tap does</span></summary>
-      <dl class="taps" id="tapSummary"></dl>
+      <div id="tapRows"></div>
+      <p class="muted">Touching me while I talk always stops me, and one tap stops a task I’m busy with.</p>
       <button class="button secondary" id="tapSettings">Try them</button>
       <!-- Shown only while a hold is waiting for his answer. -->
       <div id="meetingActions" hidden>
         <p id="meetingStatus"></p>
         <div class="row"><button class="button primary" id="meetingConfirm">Begin recording</button><button class="button secondary" id="meetingDecline">Not now</button></div>
       </div>
+    </details>
+    <details class="card" id="typed">
+      <summary>If a tap doesn’t work<span class="now" id="typedNow"></span></summary>
+      <p>These work in every program, even when my desk unit is off.</p>
+      <div id="keyRows"></div>
+      <p class="bad-text" id="keysTaken" hidden></p>
+      <p>On that line, or in Ask Winston, one word is enough:</p>
+      <dl class="taps">
+        <div><dt>Quiet</dt><dd>I stop talking and close the microphone. “Quiet for 20 minutes” works too.</dd></div>
+        <div><dt>Talk</dt><dd>I may speak again.</dd></div>
+        <div><dt>Stop</dt><dd>I stop what I’m doing.</dd></div>
+        <div><dt>Listen, or Mic off</dt><dd>The microphone, on or off.</dd></div>
+        <div><dt>Today</dt><dd>Your day opens.</dd></div>
+        <div><dt>Look</dt><dd>You show me part of your screen.</dd></div>
+        <div><dt>Meeting</dt><dd>I ask about recording it. Recording doesn’t work yet.</dd></div>
+      </dl>
     </details>
     <details class="card" id="camera">
       <summary>Recognising your face<span class="now" id="cameraTag"></span></summary>
@@ -106,8 +130,8 @@
       <button class="text-button danger" id="deleteFace">Delete my face from Winston</button>
     </details>
     <details class="card" id="welcomeCard">
-      <summary>How I speak, and Welcome<span class="now">Go through it again</span></summary>
-      <p>Welcome sets my manner and voice. Going through it again keeps everything you’ve already set up.</p>
+      <summary>Welcome<span class="now">Go through it again</span></summary>
+      <p>Going through it again keeps everything you've already set up.</p>
       <button class="button secondary" id="restartWelcome" type="button">Restart Welcome…</button>
     </details>
 

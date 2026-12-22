@@ -38,6 +38,8 @@ class Tray:
         menu = pystray.Menu(
             pystray.MenuItem("Open Winston", lambda: app.show_window(), default=True),
             pystray.MenuItem(lambda _: "Resume" if app.cfg.get("paused") else "Pause", self._toggle_pause),
+            pystray.MenuItem(lambda _: "Let me talk again" if self._quiet() else "Be quiet for now", lambda: self._command("quiet_toggle")),
+            pystray.MenuItem("Type to Winston", lambda: self._command("bar")),
             pystray.MenuItem("Mute Winston", self._toggle_mute,
                              checked=lambda _: bool(app.cfg.get("winston_muted", False))),
             pystray.Menu.SEPARATOR,
@@ -50,6 +52,14 @@ class Tray:
             self.app.worker.resume()
         else:
             self.app.worker.pause()
+
+    def _quiet(self):
+        from . import quiet
+        return quiet.reason(self.app.cfg) in ("asked", "muted")
+
+    def _command(self, name):
+        from . import commands
+        threading.Thread(target=commands.run, args=(self.app, name), name="winston-tray-command", daemon=True).start()
 
     def _toggle_mute(self):
         self.app.action("mute", {"muted": not self.app.cfg.get("winston_muted", False)})

@@ -114,6 +114,15 @@ class WakeBoundary:
         self.last_deliberate = now
 
 
+def idle_seconds(state: Path, device: str, default: float) -> float:
+    """How long he wants Winston awake after a touch, as chosen on the PC."""
+    try:
+        minutes = json.loads((state / "preferences" / f"{device}.json").read_text(encoding="utf-8"))["idle_minutes"]
+        return minutes * 60.0 if type(minutes) is int and 2 <= minutes <= 120 else default
+    except (OSError, ValueError, KeyError, TypeError):
+        return default
+
+
 def event_for_gesture(
     found: str, when: float, *, device: str, idle_level: int,
     wake: WakeBoundary, presence,
@@ -267,6 +276,7 @@ def main():
     selector.register(monitor.stdout, selectors.EVENT_READ)
 
     def publish(found: str, when: float):
+        wake.idle_after = idle_seconds(state, device, args.idle_after)
         event = event_for_gesture(
             found, when, device=device, idle_level=idle, wake=wake,
             presence=lambda: _presence(

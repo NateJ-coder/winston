@@ -53,6 +53,12 @@ Jobs are only taken from the operator's number (his dad's). Nate's number gets s
 5. "Cancel" on a request that is waiting.
 6. Restart the Pi and send "status" again.
 
+### Preferences
+
+- In Settings, change his manner to "Concise and direct". Within a minute the next WhatsApp answer sounds like it. `preferences/<device>.json` in the jobs folder shows it arrived.
+- From his dad's phone: "I don't like your cards there, move them to the right". The next card on the PC is on the right, and WhatsApp says what changed.
+- Set two taps to "Be quiet, or talk again" and tap twice.
+
 ### Together
 
 - Ask by WhatsApp for something that needs an OK. The card shows bottom right on the PC.

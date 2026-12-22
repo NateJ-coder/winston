@@ -145,6 +145,38 @@ class Pilot(unittest.TestCase):
         self.assertIn("tell me", self.message("Draft it"))
         self.assertFalse(list((self.jobs / "queue").glob("*.json")))
 
+    def test_he_can_change_a_preference_in_his_own_words(self):
+        brain = self.gateway.dialogue = Mock()
+        brain.plan.return_value = ("change_preference", {"request": "Make the cards larger"})
+        self.assertIn("queued the change", self.message("I don't like your small cards, make them bigger"))
+        job_file = next((self.jobs / "queue").glob("*.json"))
+        job = json.loads(job_file.read_text())
+        self.assertEqual((job["kind"], job["params"]["request"]), ("preference_change", "I don't like your small cards, make them bigger"))
+        job["state"] = "done"
+        job_file.write_text(json.dumps(job))
+        (self.jobs / "results" / job_file.name).write_text(json.dumps({
+            "status": "completed", "result": {"headline": "Done. Size of my cards: Large."}}))
+        self.gateway.complete_jobs()
+        self.gateway.send_pending()
+        self.assertEqual(self.provider.messages.create.call_args.kwargs["body"], "Done. Size of my cards: Large.")
+        self.assertIn("unavailable", self.message("Make your cards bigger", role="maintainer"))
+
+    def test_what_he_chose_on_the_pc_reaches_whatsapp_and_the_touch_service(self):
+        from winston_job_gate import Gate
+        from winston_touch import idle_seconds
+        gate = Gate(self.jobs, "fixture")
+        chosen = {"name": "Craige", "manner": "brief", "manner_prompt": "Use few words.", "voice": "", "quiet": True, "idle_minutes": 40}
+        self.assertEqual(idle_seconds(self.jobs, "fixture", 900), 900)
+        self.assertTrue(gate.handle({"op": "preferences_sync", "preferences": chosen})["ok"])
+        self.assertEqual(idle_seconds(self.jobs, "fixture", 900), 2400)
+        brain = self.gateway.dialogue = Mock()
+        brain.plan.return_value = ("reply", {"text": "Hello"})
+        self.message("Hello there")
+        self.assertEqual(brain.manner, "Use few words.")
+        for wrong in ({**chosen, "extra": 1}, {**chosen, "quiet": "yes"}, {**chosen, "idle_minutes": 9999}, {**chosen, "name": "x" * 400}, None):
+            self.assertFalse(gate.handle({"op": "preferences_sync", "preferences": wrong})["ok"])
+        self.assertEqual(idle_seconds(self.jobs, "fixture", 900), 2400)
+
     def test_whole_pc_search_uses_indexed_root_and_reports_partial_results(self):
         add_device(self.jobs, "fixture", ["work-documents", "local-disk-c"])
         self.gateway.dialogue = Mock()
@@ -361,6 +393,16 @@ class DialogueAnswers(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.dialogue.plan("operator", [], "hello")
         self.assertEqual(ask.call_count, 2)
+
+    def test_his_manner_is_used_for_him_and_not_for_nate(self):
+        self.dialogue.manner = "Use few words."
+        seen = []
+        with patch.object(self.dialogue, "_ask", side_effect=lambda payload: seen.append(payload["system"]) or {
+                "stop_reason": "end_turn", "content": [{"type": "text", "text": "Hi"}]}):
+            self.dialogue.plan("operator", [], "hello")
+            self.dialogue.plan("maintainer", [], "hello")
+        self.assertIn("Use few words.", seen[0])
+        self.assertNotIn("Use few words.", seen[1])
 
     def test_network_errors_are_not_retried(self):
         with patch.object(self.dialogue, "_ask", side_effect=TimeoutError) as ask:

@@ -24,10 +24,9 @@
   let heartbeat = null;
   Toolbox.connect("settings.load", () => api("welcome-settings"));
   Toolbox.connect("settings.save", async settings => {
-    const current = await api("welcome-settings");
-    const oldVoice = current.voice;
-    const placeholder = Toolbox.VOICES.some(v => v.id === settings.voice?.id && !v.library);
-    if (oldVoice?.id && !Toolbox.VOICES.some(v => v.id === oldVoice.id) && placeholder) {
+    // A sample voice never replaces the one he really chose.
+    const oldVoice = (await api("welcome-settings")).voice;
+    if (oldVoice?.id && !Toolbox.VOICES.some(v => v.id === oldVoice.id) && Toolbox.VOICES.some(v => v.id === settings.voice?.id && !v.library)) {
       settings = { ...settings, voice: oldVoice };
     }
     return api("welcome-settings", {

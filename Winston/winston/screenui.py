@@ -22,7 +22,7 @@ from pathlib import Path
 
 from PIL import Image, ImageTk
 
-from . import hud
+from . import commandbar, hud
 from .screencoord import active_monitor, pointer_monitor
 
 # Logical (100% scale) pixels. Everything is multiplied by the monitor's scale.
@@ -60,7 +60,7 @@ def reading_time(view: hud.View) -> float | None:
     if least is None:
         return None
     words = len(" ".join((view.title, *view.lines[-1:])).split())
-    return max(least, 3 + words * SECONDS_PER_WORD)
+    return max(least, 3 + words * SECONDS_PER_WORD) * hud.LOOK.stays
 
 
 def corner_position(bounds, size, corner="top_left"):
@@ -91,22 +91,24 @@ def dodge_corner(bounds, current, pointer_area, size):
 
 def answer_layout(bounds, content_height: int, avoid=None):
     """The answer card's (x, y, width, height): as tall as its words, in the first corner off the chosen area."""
-    scale = bounds.scale_x
-    inset = round(INSET * scale)
+    scale = bounds.scale_x * hud.LOOK.size
+    inset = round(INSET * bounds.scale_x)
     width = min(round(CARD_WIDTH * scale), bounds.width - 2 * inset)
     tallest = min(round(CARD_MAX_HEIGHT * scale), round(bounds.height * CARD_MAX_SHARE), bounds.height - 2 * inset)
     height = min(content_height, tallest)
     # Judged at full height, so the card does not change corner as the answer grows.
-    corner = free_corner(bounds, avoid, (width, tallest), ("top_left", "top_right", "bottom_left", "bottom_right")) or "top_left"
+    first = hud.LOOK.corner
+    order = [first, *(c for c in ("top_left", "top_right", "bottom_left", "bottom_right") if c != first)]
+    corner = free_corner(bounds, avoid, (width, tallest), order) or first
     return *corner_position(bounds, (width, height), corner), width, height
 
 
-def under(position, size, taken, gap):
-    """`position`, moved down past whatever is already there."""
+def under(position, size, taken, gap, up=False):
+    """`position`, moved down past whatever is already there, or up from a bottom corner."""
     x, y = position
-    for rect in sorted(taken, key=lambda r: r[1]):
+    for rect in sorted(taken, key=lambda r: -r[3] if up else r[1]):
         if _overlaps((x, y, x + size[0], y + size[1]), rect):
-            y = rect[3] + gap
+            y = rect[1] - gap - size[1] if up else rect[3] + gap
     return x, y
 
 
@@ -317,7 +319,7 @@ class AnswerCard:
     """What Winston sees in the part of the screen he was shown: the picture, the answer, and where it came from."""
 
     def __init__(self, root, bounds, on_close):
-        self.scale, self.bounds = bounds.scale_x, bounds
+        self.scale, self.bounds = bounds.scale_x * hud.LOOK.size, bounds
         px, surface = self.px, COLOUR["SURFACE"]
         self.shown = self.picture_path = None
         card = self.card = tk.Toplevel(root)
@@ -466,7 +468,8 @@ class OverlayRenderer:
     def __init__(self, events):
         self.events = events
         self.state = self.root = self.answer = None
-        self.corner = "top_left"  # outlives hiding for a screenshot, so that doesn't send the card home
+        self.bar = None
+        self.corner = hud.LOOK.corner  # outlives hiding for a screenshot, so that doesn't send the card home
         self.mic = self.mic_image = None   # the microphone tag: its window and picture
         self.mic_at = self.mic_drawn = 0.0
         self.mic_bounds = None
@@ -512,6 +515,9 @@ class OverlayRenderer:
                     if isinstance(item, hud.MicTag):
                         self._show_mic(item)
                         continue
+                    if isinstance(item, commandbar.Bar):
+                        self._show_bar(item)
+                        continue
                     if isinstance(item, hud.Ask):
                         self._take_ask(item)
                         continue
@@ -530,6 +536,18 @@ class OverlayRenderer:
         finally:
             self.root.after(16, self._poll)
 
+    # ---- the line he types on
+
+    def _show_bar(self, item):
+        if self.bar:                       # the same keys again put it away
+            self.bar.close()
+            return
+
+        def gone():
+            self.bar = None
+
+        self.bar = commandbar.BarWindow(self.root, item.app, gone)
+
     # ---- what waits for him
 
     def _take_ask(self, item):
@@ -547,8 +565,8 @@ class OverlayRenderer:
         bounds = active_monitor()
         if self.ask is None:
             self.ask = HudWindow(self.root, takes_clicks=True)
-        image, self.ask_later = hud.ask_card(next(iter(self.asks.values())), len(self.asks) - 1, bounds.scale_x)
-        x, y = corner_position(bounds, image.size, "bottom_right")
+        image, self.ask_later = hud.ask_card(next(iter(self.asks.values())), len(self.asks) - 1, bounds.scale_x * hud.LOOK.size)
+        x, y = corner_position(bounds, image.size, "bottom_left" if hud.LOOK.corner == "bottom_right" else "bottom_right")
         self.ask.draw(image, (x, y - round(ASK_LIFT * bounds.scale_x)))
 
     def _ask_clicked(self, x, y):
@@ -585,7 +603,7 @@ class OverlayRenderer:
                 tag.painted.set()
             return
         self.mic_bounds = active_monitor()
-        self.mic_image = hud.mic_tag(tag.text, self.mic_bounds.scale_x)
+        self.mic_image = hud.mic_tag(tag.text, self.mic_bounds.scale_x * hud.LOOK.size)
         self.mic_at = time.time()
         if self.mic is None:
             self.mic = HudWindow(self.root)
@@ -595,7 +613,8 @@ class OverlayRenderer:
         taken = [self.hud.rect] if self.hud and self.hud.visible else []
         taken += [self.answer.rect] if self.answer else []
         size = self.mic_image.size
-        spot = under(corner_position(self.mic_bounds, size), size, taken, round(GAP * self.mic_bounds.scale_x))
+        corner = hud.LOOK.corner
+        spot = under(corner_position(self.mic_bounds, size, corner), size, taken, round(GAP * self.mic_bounds.scale_x), corner.startswith("bottom"))
         age = now - self.mic_at
         alpha = min(1.0, age / APPEAR_SECONDS, 1 - (age - MIC_SECONDS) / FADE_SECONDS)
         self.mic.draw(self.mic_image, spot, max(0.02, alpha))
@@ -620,7 +639,7 @@ class OverlayRenderer:
     def _show_pointing(self, state):
         import win32gui
         bounds = active_monitor()
-        image = hud.point_image(state.screen, state.target, state.dialogue, bounds.scale_x)
+        image = hud.point_image(state.screen, state.target, state.dialogue, bounds.scale_x * hud.LOOK.size)
         if self.pointer is None:
             self.pointer = HudWindow(self.root)
         self.pointer.draw(image, state.screen[:2])
@@ -706,8 +725,10 @@ class OverlayRenderer:
             if self.hud is None:
                 self.hud = HudWindow(self.root)
                 self.shown_at = None
-            if self.painter is None or self.painter.scale != bounds.scale_x:
-                self.painter = hud.Hud(bounds.scale_x)
+                self.corner = hud.LOOK.corner
+            scale = bounds.scale_x * hud.LOOK.size
+            if self.painter is None or self.painter.scale != scale:
+                self.painter = hud.Hud(scale)
             self.hud_bounds = bounds
         self.view = view
         stay = reading_time(view)
@@ -739,7 +760,7 @@ class OverlayRenderer:
         now = time.time()
         if self.fade_at is not None and now >= self.fade_at + FADE_SECONDS:
             self._close_hud()
-            self.corner = "top_left"   # the next card starts back on the left
+            self.corner = hud.LOOK.corner   # the next card starts back where he likes it
             return
 
         if win32api.GetAsyncKeyState(win32con.VK_LBUTTON) < 0:

@@ -340,6 +340,11 @@ TOOLS = (
          feel="The same conversation on the desk, by voice and on WhatsApp."),
     Tool("voice", "Talking to Winston", "Listens after a touch, and speaks the answer.", "(touch) What's next?", "Pi", "note",
          "proposed", DRAFTS + "voice.py", feel="It is always clear when he is being heard. A touch stops the speech."),
+    Tool("preference_change", "Talking to Winston", "Changes how Winston speaks, looks, keeps quiet or answers a tap, from one sentence.",
+         "I don't like your cards there, move them to the right", "PC", "note", "live",
+         "winston.jobs.preference:run", inputs={"request": _text("What he wants different, in his words")},
+         feel="Done at once, said back in one line, and undone just as easily. A sentence never switches on more access.",
+         pick="When he doesn't like something about Winston himself, or wants it another way. Not for documents, tasks or appointments."),
     Tool("setup_chat", "Talking to Winston", "Asks for his preferences: screens, voice, quiet hours, shortcuts.",
          "Change your settings", "Pi", "note", "idea"),
 )
