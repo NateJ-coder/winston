@@ -34,3 +34,4 @@ if ($LASTEXITCODE -ne 0) { throw "Capability catalog generation failed" }
   --specpath (Join-Path $PSScriptRoot "build") (Join-Path $PSScriptRoot "launch.py")
 if ($LASTEXITCODE -ne 0) { throw "Build failed" }
 Write-Host "Built: $PSScriptRoot\App\Winston\Winston.exe"
+Write-Host "Now check it: .venv\Scripts\python.exe tools\check_build.py"
