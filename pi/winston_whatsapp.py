@@ -14,12 +14,37 @@ from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from winston_jobs import JobToolError, RELEASE_TOOLS, job_status, knowledge_module, submit_call
+from winston_jobs import (JobToolError, RELEASE_TOOLS, device_last_seen, job_status, knowledge_module, submit_call,
+                          withdraw_job)
 import winston_maintenance as maintenance
+
+
+PC_AWAY_SECONDS = 180        # the PC checks in every 20 seconds or so
+STUCK_SECONDS = 30 * 60      # after this an unfinished request no longer holds up a new one
+STALLED_SECONDS = 300        # the health check fails when the message loop has been silent this long
+MAX_BODY = 1500              # Twilio refuses WhatsApp text over 1600 characters
+FINISHED = ("completed", "partial", "failed", "rejected", "cancelled")
+LOST = "I’ve lost track of your last request, so please ask me again."
 
 
 class ContactDenied(RuntimeError):
     pass
+
+
+def delivery_failure(exc):
+    """'retry' when the message certainly never left, 'failed' when Twilio refused it, otherwise unknown.
+
+    A timeout after sending is unknown on purpose: Twilio may have accepted it, and sending it again
+    could message him twice.
+    """
+    status = getattr(exc, "status", None)
+    if isinstance(status, int):
+        return "retry" if status == 429 else "failed" if 400 <= status < 500 else "outcome_unknown"
+    reason = getattr(exc.args[0] if exc.args else None, "reason", None)
+    names = {type(exc).__name__, type(reason).__name__}
+    if names & {"ConnectTimeout", "ConnectTimeoutError", "NewConnectionError", "NameResolutionError"}:
+        return "retry"
+    return "outcome_unknown"
 
 
 class WhatsappStore:
@@ -66,9 +91,11 @@ class WhatsappStore:
 
 class TwilioTransport:
     def __init__(self, account_sid, api_key_sid, api_key_secret, sender, status_callback):
+        from twilio.http.http_client import TwilioHttpClient
         from twilio.rest import Client
 
-        self.client = Client(api_key_sid, api_key_secret, account_sid)
+        # Without a timeout one hung connection would stop every later message.
+        self.client = Client(api_key_sid, api_key_secret, account_sid, http_client=TwilioHttpClient(timeout=20))
         self.sender = sender
         self.status_callback = status_callback
 
@@ -80,7 +107,7 @@ class TwilioTransport:
         if row.get("content_sid"):
             options["content_sid"] = row["content_sid"]
             options["content_variables"] = json.dumps({
-                "1": row["body"],
+                "1": " ".join(row["body"].split())[:600],      # template values may not hold line breaks
             })
         else:
             options["body"] = row["body"]
@@ -111,6 +138,8 @@ class WhatsappGateway:
             db.execute("UPDATE inbound SET state='queued' WHERE state='processing'")
             db.execute("UPDATE outbox SET state='outcome_unknown' WHERE state='submitting'")
         self._next_maintenance = 0
+        self._failures = {}
+        self.last_cycle = None     # set once the message loop runs
         self._lock = threading.Lock()
 
     def _install_contacts(self):
@@ -203,8 +232,9 @@ class WhatsappGateway:
         return {"ok": True, "sid": sid, "status": status}
 
     @staticmethod
-    def _redact(text):
-        return str(text or "").replace("\n", " ")[:600]
+    def _fit(text):
+        text = "\n".join(" ".join(line.split()) for line in str(text or "").strip().splitlines())
+        return text if len(text) <= MAX_BODY else text[:MAX_BODY - 1].rsplit(" ", 1)[0] + "…"
 
     def _queue_reply(self, db, recipient, role, body, event="command_reply", template_sid=None, force=False):
         contact = db.execute("SELECT * FROM contacts WHERE role=?", (role,)).fetchone()
@@ -226,7 +256,7 @@ class WhatsappGateway:
             """INSERT INTO outbox(recipient,role,event,body,kind,state,created,updated,content_sid)
                VALUES(?,?,?,?,?,?,?,?,?)""",
             (
-                recipient, role, event, self._redact(body), kind, state,
+                recipient, role, event, self._fit(body), kind, state,
                 time.time(), time.time(), template_sid,
             ),
         )
@@ -338,13 +368,60 @@ class WhatsappGateway:
             saved = db.execute("SELECT plan FROM dialogue_plans WHERE sid=?", (item["sid"],)).fetchone()
         return item["sid"], json.loads(saved[0]) if saved and saved[0] else None
 
+    # ---- the request being tracked, and whether his PC is there to do it
+    def _job(self, conversation):
+        """The tracked job, or None when there is none or its record is gone."""
+        if not conversation or not conversation["job_id"]:
+            return None
+        try:
+            return job_status(str(self.state_dir), conversation["job_id"])
+        except JobToolError:
+            return None
+
+    def _pc_away(self):
+        seen = device_last_seen(str(self.state_dir), self.device)
+        return not seen or time.time() - seen > PC_AWAY_SECONDS
+
+    def _status_reply(self, conversation):
+        away = " Your PC looks off or asleep." if self._pc_away() else ""
+        if not conversation or not conversation["job_id"]:
+            return "I’m here. There’s no WhatsApp job in progress." + (away or " What would you like me to find?")
+        current = self._job(conversation)
+        if current is None:
+            return LOST
+        kind, state = current["kind"].replace("_", " "), current["state"].replace("_", " ")
+        if away and current["state"] not in FINISHED:
+            return f"Your {kind} is {state}.{away} I’ll carry on when it’s back, or text cancel to drop it."
+        return f"Your {kind} is {state}."
+
+    def _still_busy(self, conversation):
+        """What to say when an earlier request is in the way, or nothing when he can ask something new."""
+        current = self._job(conversation) if conversation and conversation["stage"] == "queued" else None
+        if current is None or current["state"] in FINISHED:
+            return ""
+        if current["state"] == "queued" and self._pc_away():
+            return ("Your last request is still waiting, because your PC looks off or asleep. "
+                    "Text cancel to drop it, then ask me again.")
+        if time.time() - conversation["updated"] > STUCK_SECONDS:
+            return ""
+        return "I’m still tracking your last request. Text status to check it."
+
+    def _cancel(self, db, conversation):
+        if not conversation:
+            return "There is no pending WhatsApp request to cancel."
+        current = self._job(conversation)
+        if current is None or withdraw_job(str(self.state_dir), conversation["job_id"]):
+            db.execute("DELETE FROM conversations WHERE sender=?", (conversation["sender"],))
+            return "Cancelled. It hadn’t reached your PC."
+        if current["state"] in FINISHED:
+            return "There’s nothing to cancel. Your last request has finished."
+        return ("Your PC already has that one, so I can’t withdraw it from here. "
+                "At the desk, press Esc twice or tap my head to stop it.")
+
     def _execute_dialogue(self, db, item, conversation, plan):
         name, args = plan
         if name == "get_status":
-            if item["role"] == "operator" and conversation and conversation["job_id"]:
-                current = job_status(str(self.state_dir), conversation["job_id"])
-                return f"Your {current['kind'].replace('_', ' ')} is {current['state']}."
-            return "I’m here. There’s no WhatsApp job in progress for you."
+            return self._status_reply(conversation if item["role"] == "operator" else None)
         if name == "get_help":
             topic = args["topic"]
             if item["role"] == "operator" and re.search(r"(?i)\b(file|files|report|search|here|whatsapp)\b", topic):
@@ -357,19 +434,22 @@ class WhatsappGateway:
         if name == "get_results" and item["role"] == "operator":
             if not conversation or not conversation["job_id"]:
                 return "There’s no tracked WhatsApp search yet. Which document would you like me to find?"
-            current = job_status(str(self.state_dir), conversation["job_id"])
+            current = self._job(conversation)
+            if current is None:
+                return LOST
             if current["kind"] in ("doc_search", "filepath_search") and current["state"] in ("completed", "partial"):
                 return self._search_result(current)
             return f"Your last {current['kind'].replace('_', ' ')} is {current['state']}."
         if name == "offline":
-            alert = self._incident(db, "technical-dialogue/" + item["sid"], item["sender"],
+            # One alert an hour: every message during an outage would otherwise text Nate again.
+            alert = self._incident(db, time.strftime("technical-dialogue/%Y%m%d%H", time.gmtime()), item["sender"],
                                    "the conversation service is unavailable") if item["role"] == "operator" else ""
             return ("My conversation service is temporarily unavailable. You can still text status or cancel. "
                     + alert)
         if item["role"] != "operator" or name not in {"search_files", "prepare_azores_draft"}:
             return "That action is unavailable on this WhatsApp channel."
-        if conversation and conversation["stage"] == "queued":
-            return "I’m still tracking your last request. Text status to check it."
+        if busy := self._still_busy(conversation):
+            return busy
         root = os.environ.get("WINSTON_WHATSAPP_ROOT", "work-documents")
         if name == "search_files":
             root = os.environ.get("WINSTON_WHATSAPP_SEARCH_ROOT", root)
@@ -409,11 +489,37 @@ class WhatsappGateway:
         db.execute("""INSERT INTO conversations(sender,role,stage,job_id,updated) VALUES(?,?,'queued',?,?)
                    ON CONFLICT(sender) DO UPDATE SET stage='queued',job_id=excluded.job_id,updated=excluded.updated""",
                    (item["sender"], item["role"], result["job_id"], time.time()))
+        if self._pc_away():
+            return f"I’ve queued the {label}. Your PC looks off or asleep, so it will start when the PC is back."
         return f"I’ve queued the {label} on your PC. I’ll let you know when it finishes."
 
     def process_one(self):
         with self._lock:
-            return self._process_one()
+            try:
+                return self._process_one()
+            except sqlite3.Error:
+                raise                      # the database is busy or full; the message is not to blame
+            except Exception as error:
+                self._set_aside(error)
+                return True
+
+    def _set_aside(self, error):
+        """A message that can't be handled gets three tries, then an apology, so the next ones still get through."""
+        print("WhatsApp message failed:", type(error).__name__, flush=True)
+        with self.store.connect() as db:
+            item = db.execute("SELECT * FROM inbound WHERE state='queued' ORDER BY created,rowid LIMIT 1").fetchone()
+            if not item:
+                return
+            count = self._failures[item["sid"]] = self._failures.get(item["sid"], 0) + 1
+            if count < 3:
+                return
+            self._failures.pop(item["sid"])
+            db.execute("UPDATE inbound SET state='failed' WHERE sid=?", (item["sid"],))
+            db.execute("DELETE FROM dialogue_plans WHERE sid=?", (item["sid"],))
+            alert = self._incident(db, "technical-message/" + item["sid"], item["sender"],
+                                   "a message could not be handled") if item["role"] == "operator" else ""
+            self._queue_reply(db, item["sender"], item["role"], "Something went wrong with that message, so I didn’t act on it. "
+                              "Please try it another way. " + alert)
 
     def _process_one(self):
         # HTTP runs outside SQLite's write transaction so inbound webhooks can still be acknowledged.
@@ -444,7 +550,8 @@ class WhatsappGateway:
                 db.execute("UPDATE inbound SET state='blocked_opt_out' WHERE sid=?", (item["sid"],))
                 return True
             elif item["body"] == "[WhatsApp attachment]":
-                reply = "I received an attachment. Please type your request for now. Voice-note transcription hasn’t been enabled."
+                reply = ("I can’t open voice notes, photos or documents here yet. Please type your request. "
+                         "If you added words to it, send them again as their own message.")
             elif maintenance.PREFIX.match(item["body"].strip()):
                 if item["role"] != "operator":
                     reply = "Only Craige’s operator contact can submit a note to Nate."
@@ -460,22 +567,11 @@ class WhatsappGateway:
             elif item["role"] != "operator":
                 reply = "Your maintenance channel is available for Winston feedback and service reports."
             elif lower == "status":
-                if conversation and conversation["job_id"]:
-                    current = job_status(str(self.state_dir), conversation["job_id"])
-                    reply = f"Job {current['kind']} is {current['state']}."
-                else:
-                    reply = "I’m here. There’s no WhatsApp job in progress. What would you like me to find?"
+                reply = self._status_reply(conversation)
             elif lower in ("cancel", "stop that"):
-                if conversation and conversation["job_id"]:
-                    current = job_status(str(self.state_dir), conversation["job_id"])
-                    reply = f"The PC job is {current['state']}. Cancel here cannot withdraw a submitted job. You can still check its status."
-                elif conversation:
-                    db.execute("DELETE FROM conversations WHERE sender=?", (item["sender"],))
-                    reply = "Cancelled the report request before it reached your PC."
-                else:
-                    reply = "There is no pending WhatsApp request to cancel."
-            elif "azores" in lower and "report" in lower and conversation and conversation["stage"] == "queued":
-                reply = "I’m still tracking your existing PC request. Text status for its progress."
+                reply = self._cancel(db, conversation)
+            elif "azores" in lower and "report" in lower and (busy := self._still_busy(conversation)):
+                reply = busy
             elif "azores" in lower and "report" in lower:
                 db.execute(
                     """INSERT INTO conversations(sender,role,stage,job_id,updated)
@@ -484,11 +580,12 @@ class WhatsappGateway:
                     (item["sender"], item["role"], "awaiting_year", time.time()),
                 )
                 reply = "Which year should I use? The file folder has more than one."
-            elif lower in ("only 2022", "2022 only", "2022") and conversation and conversation["stage"] == "awaiting_year":
+            elif ((asked := re.fullmatch(r"(?:only )?((?:19|20)\d{2})(?: only)?[.!]?", lower))
+                  and conversation and conversation["stage"] == "awaiting_year"):
                 request_id = "whatsapp-" + item["sid"]
                 try:
                     result = submit_call(str(self.state_dir), self.device, "azores_financials_draft",
-                                         {"building": "Azores", "unit": "3", "years": [2022],
+                                         {"building": "Azores", "unit": "3", "years": [int(asked[1])],
                                           "root_id": os.environ.get("WINSTON_WHATSAPP_ROOT", "work-documents")},
                                          request_id=request_id)
                 except JobToolError:
@@ -498,7 +595,7 @@ class WhatsappGateway:
                 else:
                     db.execute("UPDATE conversations SET stage='queued',job_id=?,updated=? WHERE sender=?",
                                (result["job_id"], time.time(), item["sender"]))
-                    reply = "I queued the 2022 report. I’ll send the outcome when your PC finishes. Sending email requires review in Winston."
+                    reply = f"I queued the {asked[1]} report. I’ll send the outcome when your PC finishes. Sending email requires review in Winston."
             elif lower in ("yes", "confirm", "send it") or (
                 lower.startswith("yes") and "send" in lower
             ):
@@ -537,8 +634,11 @@ class WhatsappGateway:
                 "SELECT * FROM conversations WHERE job_id IS NOT NULL AND stage != 'completed'"
             ).fetchall()
             for conversation in rows:
-                status = job_status(str(self.state_dir), conversation["job_id"])
-                if status["state"] not in ("completed", "partial", "failed", "rejected", "cancelled"):
+                status = self._job(conversation)
+                if status is None:         # its record is gone; stop waiting for it
+                    completed.append((conversation, LOST, "lost"))
+                    continue
+                if status["state"] not in FINISHED:
                     continue
                 result = status.get("result") or {}
                 if status["state"] == "cancelled":
@@ -584,9 +684,10 @@ class WhatsappGateway:
         sent = 0
         with self.store.connect() as db:
             rows = db.execute(
-                """SELECT * FROM outbox WHERE provider_sid IS NULL AND ((state IN ('queued','retry') AND attempts < 5)
+                """SELECT * FROM outbox WHERE provider_sid IS NULL AND ((state='queued' AND attempts < 5)
+                   OR (state='retry' AND attempts < 5 AND updated < ?)
                    OR (state='blocked_service_window' AND updated < ?))
-                   ORDER BY updated,id LIMIT 10""", (time.time() - 60,)
+                   ORDER BY updated,id LIMIT 10""", (time.time() - 30, time.time() - 60)
             ).fetchall()
         for raw in rows:
             row = dict(raw)
@@ -620,10 +721,17 @@ class WhatsappGateway:
             try:
                 sid = self.transport.send(row)
             except Exception as exc:
+                state = delivery_failure(exc)
+                never_left = state == "retry" and getattr(exc, "status", None) is None
+                if never_left and time.time() - row["created"] > 86400:
+                    state = "failed"
                 with self.store.connect() as db:
-                    # A timed-out POST can already be accepted by Twilio. Replaying it can double-message Craige.
-                    db.execute("UPDATE outbox SET attempts=attempts+1,last_error=?,state='outcome_unknown',updated=? WHERE id=?",
-                               (type(exc).__name__, time.time(), row["id"]))
+                    # No connection at all doesn't use up a try, so an outage doesn't lose his reply.
+                    db.execute("UPDATE outbox SET attempts=attempts+?,last_error=?,state=?,updated=? WHERE id=?",
+                               (0 if never_left else 1, f"{type(exc).__name__} {getattr(exc, 'code', '')}".strip()[:80],
+                                state, time.time(), row["id"]))
+                if never_left:
+                    break                  # the rest would fail the same way; try again in half a minute
             else:
                 with self.store.connect() as db:
                     db.execute(
@@ -636,29 +744,31 @@ class WhatsappGateway:
         return sent
 
     def loop(self, stop):
+        """Each stage stands alone: a fault in one must never stop the others, or end the loop."""
         while not stop.is_set():
-            try:
-                self.process_one()
-                self.complete_jobs()
-                self.incident_followups()
-                if time.monotonic() >= self._next_maintenance:
-                    self._next_maintenance = time.monotonic() + 60
-                    try:
-                        now = time.time()
-                        maintenance.accept_desk_notes(self, now)
-                        maintenance.report_tick(self, now)
-                    except (OSError, ValueError, sqlite3.Error) as error:
-                        # Report the class only; a malformed note may contain private text.
-                        print("Maintenance cycle deferred:", type(error).__name__, flush=True)
-                self.send_pending()
-            except (OSError, ValueError, sqlite3.Error, JobToolError) as error:
-                print("WhatsApp cycle deferred:", type(error).__name__, flush=True)
-                stop.wait(2)
+            self.last_cycle = time.monotonic()
+            stages = [self.process_one, self.complete_jobs, self.incident_followups, self.send_pending]
+            if time.monotonic() >= self._next_maintenance:
+                self._next_maintenance = time.monotonic() + 60
+                stages[3:3] = [lambda: maintenance.accept_desk_notes(self, time.time()),
+                               lambda: maintenance.report_tick(self, time.time())]
+            for stage in stages:
+                try:
+                    stage()
+                except Exception as error:
+                    # Report the class only; the message itself may contain private text.
+                    print("WhatsApp stage deferred:", getattr(stage, "__name__", ""), type(error).__name__, flush=True)
+                    stop.wait(2)
             stop.wait(0.5)
+
+    def healthy(self):
+        return self.last_cycle is None or time.monotonic() - self.last_cycle < STALLED_SECONDS
 
 
 def create_server(gateway, host="127.0.0.1", port=8787):
     class Handler(BaseHTTPRequestHandler):
+        timeout = 20               # a caller that stops halfway doesn't hold a thread for ever
+
         def log_message(self, *_):
             pass
 
@@ -679,7 +789,12 @@ def create_server(gateway, host="127.0.0.1", port=8787):
 
         def do_GET(self):
             if self.path == "/healthz":
-                self.reply(200, b"ok") if gateway is not None else self.reply(503, b"WhatsApp setup pending")
+                if gateway is None:
+                    self.reply(503, b"WhatsApp setup pending")
+                elif gateway.healthy():
+                    self.reply(200, b"ok")
+                else:
+                    self.reply(503, b"message loop stalled")
             else:
                 self.reply(404)
 
@@ -706,6 +821,10 @@ def create_server(gateway, host="127.0.0.1", port=8787):
                 return
             except ValueError:
                 self.reply(400)
+                return
+            except Exception as error:     # tell Twilio it failed instead of dropping the connection
+                print("Webhook failed:", type(error).__name__, flush=True)
+                self.reply(500)
                 return
             self.reply(404)
 

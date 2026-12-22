@@ -1,0 +1,113 @@
+"""Send the Pi the version of Winston on the main branch, from this laptop. Usually started with "Update Winston Pi.cmd".
+
+    python Winston/tools/update_pi.py [--wait] [--check | --rollback]
+
+It finds the Pi over Tailscale first, then the home network, and connects with the saved `winston-admin`
+SSH settings, so it only ever talks to the Pi whose key is already known. The files are copied to a holding
+folder; installing them asks for the Pi's password. pi/update_winston.py does the rest on the Pi.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import io
+import json
+import re
+import socket
+import subprocess
+import sys
+import tarfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+ALIAS = "winston-admin"
+TAILSCALE_NAME = "winston-whatsapp"
+LAN = ("winston.local", "192.168.3.234")
+SEARCH_ROOT = "local-disk-c"      # the index his PC really has; see the 8 December WhatsApp checkpoint
+FILES = {name: f"pi/{name}" for name in (
+    "update_winston.py", "winston_job_gate.py", "winston_jobs.py", "winston_touch.py", "winston_whatsapp.py",
+    "whatsapp_dialogue.py", "winston_maintenance.py")} | {
+    "capabilityguide.py": "Winston/winston/capabilityguide.py", "coverage.json": "Winston/winston/ui/Practice/coverage.json"}
+
+
+def git(*args) -> bytes:
+    return subprocess.run(["git", "-C", str(ROOT), *args], check=True, capture_output=True).stdout
+
+
+def bundle(ref="main") -> tuple[str, bytes]:
+    """The committed files, never half-finished edits, with a fingerprint of each."""
+    version = git("rev-parse", ref).decode().strip()
+    files = {name: git("show", f"{version}:{path}").replace(b"\r\n", b"\n") for name, path in FILES.items()}
+    files["manifest.json"] = json.dumps({"version": version, "files": {
+        n: hashlib.sha256(d).hexdigest() for n, d in files.items()}}, indent=1).encode()
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as tar:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size, info.mode, info.mtime = len(data), 0o644, int(time.time())
+            tar.addfile(info, io.BytesIO(data))
+    return version, out.getvalue()
+
+
+def tailscale_address(status: dict) -> str:
+    for peer in (status.get("Peer") or {}).values():
+        if peer.get("HostName", "").casefold() == TAILSCALE_NAME and peer.get("Online"):
+            return next((ip for ip in peer.get("TailscaleIPs") or [] if "." in ip), "")
+    return ""
+
+
+def answers(host) -> bool:
+    try:
+        with socket.create_connection((host, 22), timeout=4):
+            return True
+    except OSError:
+        return False
+
+
+def find_pi() -> str:
+    try:
+        shown = subprocess.run(["tailscale", "status", "--json"], capture_output=True, timeout=10)
+        address = tailscale_address(json.loads(shown.stdout))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        address = ""
+    return next((host for host in (address, *LAN) if host and answers(host)), "")
+
+
+def ssh(host, command, data=None, terminal=False) -> int:
+    args = ["ssh", "-o", f"HostName={host}", "-o", "ConnectTimeout=10", *(["-t"] if terminal else []), ALIAS, command]
+    return subprocess.run(args, input=data).returncode
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--wait", action="store_true", help="wait for the Pi to come on")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="show what would change, change nothing")
+    mode.add_argument("--rollback", action="store_true", help="put the Pi's previous version back")
+    args = parser.parse_args(argv)
+    host = find_pi()
+    if not host and args.wait:
+        print("Waiting for Winston's Pi to come on. Leave this window open, or close it to give up.", flush=True)
+        while not host:
+            time.sleep(10)
+            host = find_pi()
+        time.sleep(15)      # let his services finish starting
+    if not host:
+        print("I can't reach Winston's Pi. Is it switched on?", file=sys.stderr)
+        return 1
+    version, data = bundle()
+    folder = f"winston-updates/{re.sub('[^0-9a-f]', '', version)[:12]}"
+    print(f"Found the Pi at {host}. Sending version {version[:12]}…", flush=True)
+    if ssh(host, f"umask 077 && mkdir -p ~/{folder} && tar xzf - -C ~/{folder}", data):
+        print("The files didn't arrive. Nothing was changed on the Pi.", file=sys.stderr)
+        return 1
+    if ssh(host, f"python3 ~/{folder}/update_winston.py --check") or args.check:
+        return 0 if args.check else 1
+    step = "--rollback" if args.rollback else f"--apply --search-root {SEARCH_ROOT}"
+    print("\nThe Pi now asks for its password (nothing shows while you type).", flush=True)
+    return ssh(host, f"sudo python3 ~/{folder}/update_winston.py {step}", terminal=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

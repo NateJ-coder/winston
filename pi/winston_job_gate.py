@@ -38,6 +38,10 @@ from pathlib import Path
 
 LEASE_SECONDS = 300
 APPROVAL_REOFFER_SECONDS = 30
+MOMENT_SECONDS = 120         # a tap or a spoken line means something only at the time; never replay it later
+MOMENTS = {"touch_pressed", "touch_double_pressed", "touch_triple_pressed", "touch_held", "touch_interrupt",
+           "winston_wake", "winston_said"}
+KEEP_EVENTS_SECONDS = 7 * 86400
 
 
 class Gate:
@@ -47,6 +51,7 @@ class Gate:
         self.voice_socket = voice_socket
         self.voice_device = voice_device
         self._reply_lock = threading.Lock()
+        self._finished = {}        # done job file -> when it was written, so a waiting poll reads it once
         for d in ("queue", "results", "checkins", "events", "replies"):
             (self.dir / d).mkdir(parents=True, exist_ok=True)
 
@@ -68,7 +73,13 @@ class Gate:
     def _next_job(self):
         now = time.time()
         for f in sorted((self.dir / "queue").glob("*.json")):
+            written = f.stat().st_mtime_ns
+            if self._finished.get(f.name) == written:
+                continue
             j = json.loads(f.read_text())
+            if j["state"] == "done":
+                self._finished[f.name] = written     # a reopened job has a new time, so it is read again
+                continue
             if j.get("device") not in (None, self.device):
                 continue
             if j["state"] == "queued" or (j["state"] == "leased" and j.get("lease_until", 0) < now):
@@ -112,17 +123,34 @@ class Gate:
         return f, j
 
     def _next_events(self, limit=8):
-        events = []
-        for f in sorted((self.dir / "events").glob("*.json")):
-            if len(events) >= limit:
-                break
+        """Undelivered events in the order they happened. File names are random, so they say nothing."""
+        now, waiting = time.time(), []
+        for f in (self.dir / "events").glob("*.json"):
             event = json.loads(f.read_text())
             acked_by = event.get("acked_by") or []
             if event.get("device") not in (None, self.device) or self.device in acked_by:
                 continue
-            events.append({"id": event["id"], "kind": event["kind"], "at": event["at"],
-                           "payload": event.get("payload", {})})
-        return events
+            if event.get("kind") in MOMENTS and event.get("at", now) < now - MOMENT_SECONDS:
+                # Made while the PC was off or asleep. Acting on it now could, say, open the microphone.
+                event["acked_by"] = [*acked_by, self.device]
+                event.update(state="acked" if event.get("device") == self.device else "pending",
+                             acked_at=now, expired=True)
+                self._write(f, event)
+                continue
+            waiting.append(event)
+        waiting.sort(key=lambda event: event.get("at", 0))
+        return [{"id": e["id"], "kind": e["kind"], "at": e["at"], "payload": e.get("payload", {})}
+                for e in waiting[:limit]]
+
+    def _forget_old_events(self):
+        """Handled events are read on every poll, so they are not kept for ever."""
+        for f in (self.dir / "events").glob("*.json"):
+            try:
+                event = json.loads(f.read_text())
+                if event.get("state") == "acked" and event.get("acked_at", 0) < time.time() - KEEP_EVENTS_SECONDS:
+                    f.unlink()
+            except (OSError, ValueError):
+                continue
 
     def _tap_to_stop(self, job) -> bool:
         """Consume one single tap made since this job was handed to the PC, as a request to stop it.
@@ -231,6 +259,7 @@ class Gate:
                 self._write(path, {"message": note.strip(), "at": time.time()})
             return {"ok": True}
         if op == "hello":
+            self._forget_old_events()
             # Jobs leased to this device in an earlier session are offered again.
             for f in (self.dir / "queue").glob("*.json"):
                 j = json.loads(f.read_text())

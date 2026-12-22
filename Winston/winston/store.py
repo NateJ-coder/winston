@@ -208,6 +208,14 @@ class Store:
                    updated=? WHERE status='running' AND kind='select_screen'""",
                 (time.time(),),
             )
+            # A tap belongs to its moment. Replaying one at start-up could open the microphone unasked.
+            self._db.execute(
+                """UPDATE desktop_requests SET status='failed',
+                   last_error='Winston was not running when this tap was due; it was not replayed', updated=?
+                   WHERE status IN ('pending','running','retry')
+                   AND kind IN ('touch_listen_toggle','touch_listen_wake','touch_listen_off','touch_interrupt')""",
+                (time.time(),),
+            )
             cursor = self._db.execute(
                 "UPDATE desktop_requests SET status='retry', updated=? "
                 "WHERE status='running' AND kind!='select_screen'",

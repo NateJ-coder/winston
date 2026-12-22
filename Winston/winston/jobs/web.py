@@ -194,6 +194,10 @@ def plan(site_name, task, route_name="", rows=None, configured=None):
 
 def run(job_id, params, ctx):
     cfg = ctx.w.cfg
+    if (getattr(ctx, "job", None) or {}).get("status", "received") != "received":
+        # Unlike a search, half a website task may not be repeated: it could save the same thing twice.
+        raise JobError("I was interrupted partway through that on the website, so I haven't repeated it. "
+                       "Please check the page, then ask me again if it still needs doing.")
     try:
         site, task, route, details = plan(params.get("site"), params.get("task"), params.get("route"),
                                           params.get("details"), cfg.get("browser_sites", {}))

@@ -849,8 +849,8 @@ def job_status(state_dir, job_id):
     seen = (st.read("checkins", job.get("device") or "") or {}).get("seen")
     prog = job.get("progress") or {}
     now = time.time()
-    if job["state"] == "done" and res:
-        state = res.get("status") or job.get("status") or "done"
+    if job["state"] == "done":
+        state = (res or {}).get("status") or job.get("status") or "done"
     elif job["state"] == "leased" and prog.get("status") in ("needs_input", "waiting_folder"):
         state = prog["status"]
     elif job["state"] == "leased":
@@ -875,6 +875,21 @@ def job_status(state_dir, job_id):
         out["message"] = res.get("message")
         out["result"] = res.get("result")   # unchanged: evidence, coverage, pending, ambiguity, warnings
     return out
+
+
+def withdraw_job(state_dir, job_id) -> bool:
+    """Drop a job the PC has never collected. False when the PC already has it, or it is finished."""
+    st = State(state_dir)
+    job = st.read("queue", _name(job_id, "job ID"))
+    if not job or job.get("state") != "queued" or job.get("deliveries"):
+        return False
+    st.replace("queue", job_id, job | {"state": "done", "status": "cancelled", "withdrawn": time.time()})
+    return (st.read("queue", job_id) or {}).get("state") == "done"     # the PC may have taken it just then
+
+
+def device_last_seen(state_dir, device):
+    """When the PC last spoke to this Pi, or None."""
+    return (State(state_dir).read("checkins", _name(device, "device ID")) or {}).get("seen")
 
 
 def list_jobs(state_dir, device=None):

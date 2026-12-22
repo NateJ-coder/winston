@@ -106,6 +106,16 @@ class MicTests(unittest.TestCase):
                     self.tap()
                     self.assertTrue(self.voice.on, "the next tap opens it again")
 
+    def test_a_tap_left_over_from_last_time_is_not_replayed(self):
+        for name, status in (("a", "pending"), ("b", "running"), ("c", "retry")):
+            self.store.enqueue_desktop_request(name, "touch_listen_toggle", {})
+            if status != "pending":
+                self.store.mark_desktop_request(name, status)
+        self.store.enqueue_desktop_request("note", "desktop_notification", {})
+        self.store.recover_desktop_requests()
+        self.assertEqual(self.store.next_desktop_request()["id"], "note")
+        self.assertEqual({self.store.desktop_request(n)["status"] for n in "abc"}, {"failed"})
+
     def test_off_never_opens(self):
         self.do("touch_listen_off")
         self.assertFalse(self.voice.on)

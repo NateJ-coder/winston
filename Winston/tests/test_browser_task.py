@@ -288,6 +288,12 @@ class RuleTests(unittest.TestCase):
         with self.assertRaises(JobError):
             web.run("j", {"site": "wcu", "task": "open complaints"}, ctx)
 
+    def test_an_interrupted_task_is_never_repeated(self):
+        ctx = SimpleNamespace(w=SimpleNamespace(cfg={}), job={"status": "running"})
+        with patch.object(web, "Browser", side_effect=AssertionError("opened a window")), self.assertRaises(JobError) as told:
+            web.run("j", {"site": "wcu", "task": "anything"}, ctx)
+        self.assertIn("interrupted", str(told.exception))
+
     def test_it_always_asks_first(self):
         self.assertEqual(worker.JOB_APPROVALS["browser_task"], "ask")
         self.assertIn("explicit approval", worker._permission_error({"kind": "browser_task", "params": {}}, "pc"))

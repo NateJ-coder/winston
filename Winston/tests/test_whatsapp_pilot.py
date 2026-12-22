@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -42,6 +43,11 @@ class Pilot(unittest.TestCase):
         self.addCleanup(self.http.shutdown)
         self.counter = 0
 
+    def checkin(self, ago=0):
+        folder = self.jobs / "checkins"
+        folder.mkdir(exist_ok=True)
+        (folder / "fixture.json").write_text(json.dumps({"device": "fixture", "seen": time.time() - ago}))
+
     def message(self, body, role="operator", **extra):
         self.counter += 1
         route = "/twilio/whatsapp/inbound"
@@ -54,18 +60,23 @@ class Pilot(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.gateway.process_one()
         self.gateway.send_pending()
-        return self.provider.messages.create.call_args.kwargs.get("body", "")
+        last = self.provider.messages.create.call_args
+        return last.kwargs.get("body", "") if last else ""
 
     def test_maintainer_and_cancellation(self):
         self.message("Find the Azores report", "maintainer")
         self.message("Only 2022", "maintainer")
         self.assertFalse(list((self.jobs / "queue").glob("*.json")))
         self.message("Find the Azores report")
-        self.assertIn("before it reached", self.message("cancel"))
+        self.assertIn("hadn’t reached", self.message("cancel"))
         self.message("Find the Azores report")
         self.message("Only 2022")
-        self.assertIn("cannot withdraw", self.message("cancel"))
-        self.assertIn("queued", self.message("status"))
+        self.checkin()
+        job = next((self.jobs / "queue").glob("*.json"))
+        waiting = json.loads(job.read_text())
+        job.write_text(json.dumps(waiting | {"state": "leased", "deliveries": 1, "lease_until": time.time() + 60}))
+        self.assertIn("already has", self.message("cancel"))
+        self.assertIn("running", self.message("status"))
         self.assertEqual(len(list((self.jobs / "queue").glob("*.json"))), 1)
 
     def test_dialogue_year_followup_scope_and_replay(self):
@@ -177,6 +188,150 @@ class Pilot(unittest.TestCase):
         self.assertIn("type your request", result)
         with self.gateway.store.connect() as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM conversations").fetchone()[0], 0)
+
+
+    # ---- staying alive
+    def last_state(self):
+        with self.gateway.store.connect() as db:
+            return db.execute("SELECT state FROM outbox ORDER BY id DESC LIMIT 1").fetchone()[0]
+
+    def loop(self, seconds=1.5):
+        stop = threading.Event()
+        thread = threading.Thread(target=self.gateway.loop, args=(stop,), daemon=True)
+        thread.start()
+        time.sleep(seconds)
+        alive = thread.is_alive()
+        stop.set()
+        thread.join(5)
+        return alive
+
+    def health(self):
+        return requests.get(f"http://127.0.0.1:{self.http.server_port}/healthz", timeout=3).status_code
+
+    def test_an_unreadable_desk_note_is_set_aside(self):
+        folder = self.jobs / "maintenance-feedback" / "fixture"
+        folder.mkdir(parents=True)
+        (folder / "a.json").write_text("{}")
+        (folder / "b.json").write_text(json.dumps({"message": "The printer is out of ink"}))
+        self.assertTrue(self.loop())
+        with self.gateway.store.connect() as db:
+            self.assertIn("printer", db.execute("SELECT body FROM outbox WHERE event='operator_feedback'").fetchone()[0])
+        self.assertEqual([p.name for p in folder.iterdir()], ["a.unreadable"])
+
+    def test_a_message_that_always_fails_does_not_block_the_next(self):
+        self.gateway.dialogue = Mock()
+        self.gateway.dialogue.plan.return_value = ("get_help", {})        # no topic: raises every time
+        self.assertEqual(self.message("help me"), "")
+        self.gateway.process_one()
+        self.gateway.process_one()
+        self.gateway.send_pending()
+        self.assertIn("went wrong", self.provider.messages.create.call_args.kwargs["body"])
+        self.assertIn("I’m here", self.message("status"))
+
+    def test_a_vanished_job_is_let_go(self):
+        self.message("Find the Azores report")
+        self.message("Only 2022")
+        for path in (self.jobs / "queue").glob("*.json"):
+            path.unlink()
+        self.assertIn("lost track", self.message("status"))
+        self.assertEqual(self.gateway.complete_jobs(), 1)
+        self.assertEqual(self.gateway.complete_jobs(), 0)
+
+    def test_health_fails_when_the_loop_stalls(self):
+        self.assertEqual(self.health(), 200)
+        self.gateway.last_cycle = time.monotonic() - 301
+        self.assertEqual(self.health(), 503)
+
+    # ---- his PC is off
+    def test_pc_off_is_said_and_a_waiting_request_can_be_dropped(self):
+        brain = self.gateway.dialogue = Mock()
+        brain.plan.side_effect = lambda role, history, body: ("search_files", {"query": body})
+        self.checkin(ago=600)
+        self.assertIn("looks off", self.message("levy statement"))
+        self.assertIn("Text cancel", self.message("another thing"))
+        self.assertIn("Cancelled", self.message("cancel"))
+        self.assertEqual(self.gateway.complete_jobs(), 0)
+        self.checkin()
+        answer = self.message("another thing")
+        self.assertIn("on your PC", answer)
+        states = sorted(json.loads(p.read_text())["state"] for p in (self.jobs / "queue").glob("*.json"))
+        self.assertEqual(states, ["done", "queued"])
+        self.assertIn("still tracking", self.message("a third thing"))
+        with self.gateway.store.connect() as db:
+            db.execute("UPDATE conversations SET updated=updated-1900")
+        self.assertIn("on your PC", self.message("a third thing"))
+
+    def test_any_year_works_without_the_conversation_service(self):
+        self.message("Find the Azores report")
+        self.assertIn("2023 report", self.message("2023"))
+        job = json.loads(next((self.jobs / "queue").glob("*.json")).read_text())
+        self.assertEqual(job["params"]["years"], [2023])
+
+    # ---- delivery
+    def test_a_reply_that_never_left_is_sent_later(self):
+        from urllib3.exceptions import MaxRetryError, NewConnectionError
+        working = self.provider.messages.create.side_effect
+        self.provider.messages.create.side_effect = requests.exceptions.ConnectionError(
+            MaxRetryError(None, "/", NewConnectionError(None, "no network")))
+        self.message("status")
+        self.assertEqual(self.last_state(), "retry")
+        self.provider.messages.create.side_effect = working
+        self.assertEqual(self.gateway.send_pending(), 0, "not straight away")
+        with self.gateway.store.connect() as db:
+            db.execute("UPDATE outbox SET updated=updated-40")
+        self.assertEqual(self.gateway.send_pending(), 1)
+
+    def test_a_refusal_is_final_and_a_doubt_is_never_resent(self):
+        from twilio.base.exceptions import TwilioRestException
+        for error, state in ((TwilioRestException(400, "/", "bad", 21211), "failed"),
+                             (TwilioRestException(429, "/", "slow down", 20429), "retry"),
+                             (TwilioRestException(500, "/", "oops"), "outcome_unknown"),
+                             (requests.exceptions.ReadTimeout("read"), "outcome_unknown"),
+                             (requests.exceptions.ConnectionError("Connection aborted."), "outcome_unknown")):
+            self.provider.messages.create.side_effect = error
+            self.message("status")
+            self.assertEqual(self.last_state(), state, repr(error))
+
+    def test_long_answers_and_lists_arrive_whole(self):
+        self.gateway.dialogue = Mock()
+        self.gateway.dialogue.plan.return_value = ("reply", {"text": "One\n\n- two\n" + "word " * 200})
+        answer = self.message("hello")
+        self.assertTrue(answer.startswith("One\n\n- two\n") and len(answer) > 1000)
+        self.gateway.dialogue.plan.return_value = ("reply", {"text": "word " * 600})
+        self.assertTrue(len(self.message("hello")) <= 1500)
+
+    def test_one_outage_is_one_alert(self):
+        with self.gateway.store.connect() as db:
+            db.execute("UPDATE contacts SET events=? WHERE role='maintainer'", (json.dumps(["maintenance_incident"]),))
+        self.gateway.dialogue = Mock()
+        self.gateway.dialogue.plan.side_effect = TimeoutError()
+        for number in range(4):
+            self.assertIn("temporarily", self.message(f"hello {number}"))
+        with self.gateway.store.connect() as db:
+            self.assertLessEqual(db.execute("SELECT count(*) FROM outbox WHERE event='maintenance_incident'").fetchone()[0], 2)
+
+
+class Taps(unittest.TestCase):
+    def test_old_taps_are_dropped_and_new_ones_keep_their_order(self):
+        from winston_job_gate import Gate
+        with tempfile.TemporaryDirectory() as folder:
+            gate, now = Gate(folder, "pc"), time.time()
+
+            def event(name, ago, kind="touch_pressed", **more):
+                path = Path(folder) / "events" / f"{name}.json"
+                path.write_text(json.dumps({"id": name, "kind": kind, "at": now - ago, "device": "pc",
+                                            "state": "pending", "acked_by": [], "payload": {}} | more))
+                return path
+            old = event("m-old", 3600)
+            event("z-first", 3)
+            event("a-second", 1)
+            event("b-notice", 7200, kind="desk_notice")
+            done = event("done", 9 * 86400, state="acked", acked_by=["pc"], acked_at=now - 8 * 86400)
+            sent = [e["id"] for e in gate.handle({"op": "poll", "wait": 0})["events"]]
+            self.assertEqual(sent, ["b-notice", "z-first", "a-second"])
+            self.assertTrue(json.loads(old.read_text())["expired"])
+            gate.handle({"op": "hello"})
+            self.assertFalse(done.exists())
 
 
 class DialogueAnswers(unittest.TestCase):

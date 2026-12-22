@@ -87,7 +87,12 @@ def record_feedback(db, key, note, now):
 def accept_desk_notes(gateway, now):
     directory = gateway.state_dir / "maintenance-feedback" / gateway.device
     for path in sorted(directory.glob("*.json"))[:30]:
-        note = json.loads(path.read_text(encoding="utf-8"))["message"]
+        try:
+            note = str(json.loads(path.read_text(encoding="utf-8"))["message"])
+        except (ValueError, KeyError, TypeError):
+            path.rename(path.with_suffix(".unreadable"))      # set aside, so it can't hold up the others
+            print("Set aside an unreadable desk note", flush=True)
+            continue
         with gateway.store.connect() as db:
             result = record_feedback(db, f"desk/{gateway.device}/{path.stem}", note, now)
         if "needs setup" in result:
