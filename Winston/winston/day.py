@@ -16,7 +16,7 @@ from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from . import fileindex, navindex, paths, winutil
+from . import fileindex, navindex, notebook, paths, winutil
 
 try:
     from winston_core.casememory import LOCAL_TZ
@@ -273,6 +273,10 @@ def view(app) -> dict:
     approvals = [approval_view(a, time.time(), bool(cfg.get("screen_ai_enabled"))) for a in worker.store.approval_requests(30)]
     jobs = [job_view(j) for j in worker.store.list(40, source=cfg["mode"])
             if j["kind"] not in ("file_index_status", "microsoft365_check_one") and j["id"] != (status.get("current") or {}).get("id")]
+    said = notebook.notes()
+    for job in jobs:
+        note = said.get(job["id"], {})
+        job.update(verdict=note.get("verdict", ""), help=note.get("help", ""), ask=job["word"] in ("Finished", "Partly done") and not demo)
     current = status.get("current")
     if current:
         from .worker import TASK_TITLES
@@ -323,7 +327,7 @@ def find_files(query) -> dict:
         seen.add(key)
         parts = re.split(r"[/\\]", item["path"])
         out.append({"root": item["root"], "path": item["path"], "company": item.get("source") == "company_navigation",
-                    "name": parts[-1], "where": " › ".join(parts[:-1][-3:]) or item.get("root_label") or item["root"],
+                    "name": parts[-1], "where": " › ".join(parts[:-1][-3:]) or item.get("root_label") or item["root"], "chosen": bool(item.get("chosen_before")),
                     "opens": Path(parts[-1]).suffix.casefold() in OPENS})
     return {"files": out}
 
@@ -353,13 +357,19 @@ def action(app, name: str, body: dict):
         if name == "day":
             return view(app)
         if name == "day-find":
-            return find_files(body.get("query"))
+            found = find_files(body.get("query"))
+            if "files" in found and app.cfg.get("mode") != "demo":
+                notebook.record_find(body["query"].strip(), len(found["files"]))
+            return found
         if name == "day-open":
             target = file_path(body)
             if body.get("folder") or target.suffix.casefold() not in OPENS:
                 winutil.reveal_in_explorer(target)
             else:
                 os.startfile(str(target))
+                for query in [body.get("query"), body.get("instead_of")]:      # next time, this one comes first
+                    if isinstance(query, str) and query.strip():
+                        notebook.picked(query.strip(), str(body.get("root", "")), str(body.get("path", "")))
             return {"ok": True}
         if name in ("day-add", "day-say"):
             text = body.get("text")

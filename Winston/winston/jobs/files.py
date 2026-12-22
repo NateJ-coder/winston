@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from .. import fileindex, filetools, navindex, ocr, paths, screenbundle, screenoverlay, screenvision
+from .. import fileindex, filetools, navindex, notebook, ocr, paths, screenbundle, screenoverlay, screenvision
 from .. import docsearch
 from ..docsearch import winsearch
 from .azores import JobError
@@ -132,6 +132,7 @@ def run_search(job_id, params, ctx):
             "sensitivity": "unknown",
             "source": "company_navigation",
         })
+    candidates = notebook.chosen_first(query, candidates)
     report = {
         **local_report,
         "outcome": "match" if candidates else local_report["outcome"],
@@ -207,6 +208,7 @@ def run_open(job_id, params, ctx):
         request_id, "open_file",
         {"path": found["absolute_path"], "ref": verified_ref, "sha256": found["sha256"], "screen": screen},
     )
+    notebook.picked_after_search(found["folder"], found["path"])
     summary = {
         "action": "opened",
         "path": found["path"],

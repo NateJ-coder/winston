@@ -14,7 +14,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import screenoverlay, touch, winutil
+from . import helper, notebook, screenoverlay, touch, winutil
 from .jobs import azores, documents, files, microsoft, sendmail, troubleshoot, web
 from .store import TERMINAL, Store
 from .transport import (AuthFailed, DemoTransport, IdentityChanged, NotEnrolled, SimulatedPi, SshTransport,
@@ -677,14 +677,41 @@ class Worker:
             ctx.progress("failed", message)
             screenoverlay.activity("problem", "Something went wrong on my side. Nate can see what happened in Settings.")
         finally:
+            steps = [*(self.current or {}).get("steps", ()), (self.current or {}).get("step")]
             self.current = None
         job = self.store.get(job["id"])
         if job["status"] in TERMINAL:
+            self._write_down(job, steps)
             if self.link_lost_during_job:
                 self.event("Connection was lost during the job; result kept locally and will be reported "
                            "after reconnecting")
                 raise TransientError("connection lost during job")
             self._report(transport, job)
+
+    def _write_down(self, job, steps):
+        """Keep it in the notebook. When it failed, Claude works out what he can do, without holding anything up."""
+        try:
+            notebook.record(job)
+        except Exception as exc:       # the notebook must never get in the way of the work
+            self.event(f"The notebook could not be written: {exc}", "warn")
+            return
+        if job["status"] == "failed" and job["source"] != "demo":
+            threading.Thread(target=self._get_help, args=(job, [s for s in steps if s]), name="winston-helper", daemon=True).start()
+
+    def _get_help(self, job, steps):
+        try:
+            asked = notebook.asked(job)
+            advice = helper.next_step(self.cfg, asked, job["message"] or "", steps, notebook.told(job["kind"], asked))
+            if not advice:
+                return
+            notebook.note_help(job["id"], advice)
+            if screenoverlay.state().phase == "problem" and self.current is None:
+                screenoverlay.activity("problem", advice)
+            else:
+                screenoverlay.notice("About " + asked[:60], advice)
+            self.event(f"Claude suggested a next step for job {job['id']}")
+        except Exception as exc:
+            self.event(f"No help for job {job['id']}: {exc}", "warn")
 
     def _report(self, transport, job):
         reply = transport.request({"op": "result", "id": job["id"], "status": job["status"],

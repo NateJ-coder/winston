@@ -250,6 +250,9 @@ class Pages(unittest.TestCase):
         page.wait_for_selector("text=Your list is clear")
         page.click("#note >> text=Undo")
         page.wait_for_selector("h1:has-text('Pay the plumber')")
+        end = time.time() + 5             # the page shows it at once and saves it just after
+        while self.app.action("day", {})["done"] and time.time() < end:
+            page.wait_for_timeout(50)
         self.assertEqual(self.app.action("day", {})["done"], [])
         # Winston's question comes first, on its own, and answering it brings the day back.
         said = []

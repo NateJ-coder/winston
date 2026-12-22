@@ -12,7 +12,7 @@ try { name = JSON.parse(localStorage.getItem("winston.welcome"))?.settings?.name
 let day, dayName, moment, page, scene, card, open, done, later, plan, quiet, urgent, emergency, note;
 let opened = null, folds = new Set();               // the item being read, and the open groups on a list page
 const typed = {};                                   // half-typed answers, kept while the page redraws
-let seen = "", saving = Promise.resolve(), lost = 0, search = { query: "", files: null, note: "" }, offer = null;
+let seen = "", saving = Promise.resolve(), lost = 0, search = { query: "", files: null, note: "", insteadOf: "" }, fixing = null, offer = null;
 
 async function api(what, body = {}) {
   const response = await fetch("/api/" + what, { method: "POST", headers: { "Content-Type": "application/json", "X-Winston-Token": TOKEN }, body: JSON.stringify(body) });
@@ -345,8 +345,10 @@ const pages = {
   work() {
     const time = at => new Date(at * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
     const date = at => new Date(at * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long" });
-    const line = job => h("li", {}, h("div", {}, job.title, h("small", {}, [job.at >= day.midnight ? time(job.at) : date(job.at), job.about].filter(Boolean).join(". "))),
-      h("div", { className: "side" }, h("span", { className: "w-state " + job.state }, job.word), job.draft && button("Open the draft", () => run("open-result", { job_id: job.id, which: "draft" }), "link")));
+    const line = job => h("li", {}, h("div", {}, job.title, h("small", {}, [job.at >= day.midnight ? time(job.at) : date(job.at), job.about].filter(Boolean).join(". ")),
+        job.help && h("p", { className: "advice" }, h("strong", {}, "What you can do: "), job.help)),
+      h("div", { className: "side" }, h("span", { className: "w-state " + job.state }, job.word), job.draft && button("Open the draft", () => run("open-result", { job_id: job.id, which: "draft" }), "link")),
+      job.ask && verdict(job));
     const today = day.jobs.filter(j => j.at >= day.midnight), before = day.jobs.filter(j => j.at < day.midnight);
     return [heading("Winston's work"),
       day.working && block(h("h2", {}, "Busy now"), h("p", {}, day.working.title + (day.working.step ? `: ${day.working.step}` : "") + ".")),
@@ -356,7 +358,7 @@ const pages = {
   },
 
   find() {
-    const box = h("input", { type: "search", id: "find", maxLength: 200, value: search.query, placeholder: "For example, Azores levy statement 2022", oninput: () => { search.query = box.value; } });
+    const box = h("input", { type: "search", id: "find", maxLength: 200, value: search.query, placeholder: "For example, Azores levy statement 2022", oninput: () => { search.query = box.value; search.insteadOf = ""; } });
     box.setAttribute("aria-label", "Words from the file");
     const files = search.files || [];
     return [heading("Find a file"),
@@ -364,14 +366,38 @@ const pages = {
         h("p", { className: "lead" }, day.folders ? "Use words from the name, or from what's inside it." : "I haven't been given any folders to search yet."),
         !day.folders && button("Choose a folder in Settings", () => { location.href = "/#files"; }, "link")),
       search.note && h("p", { className: "why" }, search.note),
-      files.length > 0 && block(h("ul", { className: "list" }, files.map(file => h("li", {}, openRow(file.name, "", () => run("day-open", file)), h("div", { className: "side" }, button("Show folder", () => run("day-open", { ...file, folder: true }), "link")), h("small", { className: "under" }, file.where))))),
+      files.length > 0 && block(h("ul", { className: "list" }, files.map(file => h("li", {}, openRow(file.name, file.chosen ? "You opened this last time" : "", () => run("day-open", { ...file, query: search.asked, instead_of: search.insteadOf })), h("div", { className: "side" }, button("Show folder", () => run("day-open", { ...file, folder: true }), "link")), h("small", { className: "under" }, file.where))))),
       h("p", { className: "why" }, h("a", { href: "/Lookup%20UI/lookup.html" }, "Look up a fact instead"))];
   },
 };
+/** "Was this right?" What he answers goes in Winston's notebook, so the next time goes better. */
+function verdict(job) {
+  const say = async (right, text = "") => {
+    try {
+      const about = await api("notebook-verdict", { job_id: job.id, right, text });
+      fixing = null; delete typed["fix" + job.id];
+      await load(true);
+      if (!right && text && ["filepath_search", "doc_search"].includes(about.kind)) {     // show him the files, and remember which one he meant
+        search = { query: text, files: null, note: "", insteadOf: about.asked };
+        go("find"); find();
+      }
+      tell(right ? "Good. I'll keep doing it that way." : "Thank you. I've written that down.");
+    } catch (error) { tell(error.message); }
+  };
+  if (job.verdict) return h("small", { className: "under" }, job.verdict === "right" ? "You said this was right." : "You said this wasn't right. I've noted it.");
+  if (fixing !== job.id) {
+    const yes = button("That's right", () => say(true), "link"), no = button("Not right", () => { fixing = job.id; draw(); document.getElementById("fix").focus(); }, "link");
+    yes.setAttribute("aria-label", "That's right: " + job.title); no.setAttribute("aria-label", "Not right: " + job.title);
+    return h("div", { className: "under rate" }, yes, no);
+  }
+  const box = h("input", { type: "text", id: "fix", maxLength: 500, value: typed["fix" + job.id] || "", placeholder: "For example, I meant the other Azores", oninput: () => { typed["fix" + job.id] = box.value; } });
+  return h("form", { className: "field wide under", onsubmit: event => { event.preventDefault(); say(false, box.value.trim()); } },
+    h("label", {}, "What did you want instead?", box), h("button", {}, "Save"), button("Cancel", () => { fixing = null; draw(); }, "link"));
+}
 const run = (what, body) => api(what, body).catch(error => tell(error.message));
 async function find() {
   if (!search.query.trim()) return $("find")?.focus();
-  search.files = null; search.note = "Looking…"; draw();
+  search.files = null; search.note = "Looking…"; search.asked = search.query; draw();
   try {
     search.files = (await api("day-find", { query: search.query })).files;
     search.note = search.files.length ? "" : "I didn't find that. Try fewer words, or a different one.";
@@ -500,6 +526,13 @@ $("ask").onsubmit = async event => {
   if (LIVE) {
     const said = question.value.trim(), wanted = said.match(/^(?:please )?(?:find|open|search for|look for|where is|where's)\s+(?:me\s+)?(?:the\s+|my\s+)?(.+?)\??$/i);
     if (wanted) { search.query = wanted[1]; question.value = ""; go("find"); find(); return; }
+    // "No, I meant the other Azores" is about what Winston did last.
+    if (/^(?:no\b[,.\s]|not that|that'?s (?:wrong|not right)|that was wrong|wrong\b|i meant\b)/i.test(said)) {
+      try {
+        const result = await api("notebook-correct", { text: said });
+        if (result.handled) { question.value = ""; await load(true); return tell(`Thank you. I've written that down about “${result.asked}”.`); }
+      } catch (error) { return tell(error.message); }
+    }
     try {
       const result = await api("day-say", { text: said });
       if (result.handled) {

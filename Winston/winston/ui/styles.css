@@ -86,6 +86,13 @@ h1 { margin: 0 0 4px; color: var(--ivory); font: 400 46px/1.12 var(--serif); let
 
 .ok-text { color: var(--ok); font-weight: 600; } .bad-text { color: var(--attention); font-weight: 600; }
 
+.card h3 { margin: 18px 0 6px; }
+.notes { margin: 0 0 14px; padding: 0; list-style: none; }
+.notes li { display: grid; gap: 2px; padding: 9px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.notes li span { color: var(--muted); }
+.notes .text-button { justify-self: start; }
+.route { padding: 10px 0 14px; border-top: 1px solid var(--line); }
+.route ol { margin: 6px 0 10px; padding-left: 22px; }
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin-bottom: 10px; }
 .kv dt, .kv .k { color: var(--muted); }
 .kv .v { word-break: break-word; }

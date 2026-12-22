@@ -22,6 +22,7 @@ URL = "https://api.anthropic.com/v1/messages"
 MODEL = "claude-sonnet-5-6"
 MAX_ACTIONS = 40            # per task, so a confused run ends by itself
 MAX_REQUESTS = 30
+MAX_TOKENS = 8000           # for one answer; the model's own thinking counts towards it
 KEEP_IMAGES = 3             # older screenshots are dropped from the conversation to keep it small
 MAX_WIDTH = 1600
 WITHHELD = ("new_tab", "switch_tab", "close_tab", "list_tabs", "left_click_drag", "left_mouse_down",
@@ -108,7 +109,7 @@ class Helper:
         tools = [{"type": "browser_toolset_20260801", "configs": {name: {"enabled": False} for name in WITHHELD}}]
         for _ in range(MAX_REQUESTS):
             self.b.tick()
-            answer = self.ask({"model": self.model, "max_tokens": 2000, "tools": tools, "messages": messages,
+            answer = self.ask({"model": self.model, "max_tokens": MAX_TOKENS, "tools": tools, "messages": messages,
                                "system": SYSTEM.format(site=self.b.site.label)})
             usage = answer.get("usage") or {}
             self.tokens["input"] += int(usage.get("input_tokens") or 0)

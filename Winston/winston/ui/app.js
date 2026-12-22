@@ -41,6 +41,9 @@
   $("startAtSignIn").onchange = (e) => act("start-at-sign-in", { enabled: e.target.checked }, e.target.checked ? "I'll start by myself when this PC is turned on." : "I won't start by myself.");
   $("screenAnalysis").onchange = (e) => act("screen-analysis", { enabled: e.target.checked }, e.target.checked ? "Tap three times, then draw around the part you want me to see." : "I won't look at your screen.");
   $("screenAi").onchange = (e) => act("screen-ai", { enabled: e.target.checked }, e.target.checked ? "I'll explain what you show me." : "Nothing on your screen will be sent to Claude.");
+  $("helperOn").onchange = (e) => act("helper", { enabled: e.target.checked }, e.target.checked ? "Claude will step in when I'm stuck." : "I'll stop when I'm stuck, and tell you.");
+  $("learnDay").onchange = async (e) => { await act("notebook-learn", { enabled: e.target.checked }, e.target.checked ? "I'll start today. Give me a few days." : "I've stopped. What I already know is still here."); notebook(); };
+  $("forgetAll").onclick = async () => { if (confirm("Forget everything in my notebook?\n\nThat's what you asked for, what you told me and what I know about your day. I can't bring it back.")) { await act("notebook-forget", { all: true }, "Forgotten."); notebook(); } };
   $("aiForm").onsubmit = async (e) => { e.preventDefault(); const key = $("aiKey").value.trim(); if (!key) return; $("aiKey").value = ""; await act("ai-key", { key }, "Key saved"); };
   $("aiForget").onclick = () => confirm("Remove the Claude key from this PC?") && act("ai-key", {}, "Key removed");
   $("muteWinston").onchange = (e) => act("mute", { muted: e.target.checked }, e.target.checked ? "I'll be quiet, and show my words on screen." : "I'll speak again.");
@@ -74,6 +77,41 @@
     try { await api("enroll-confirm", { fingerprint: $("fpConfirm").value }); $("enrollMsg").textContent = "Enrolled. Winston is connecting to the Pi."; $("enrollStep2").hidden = true; refresh(); }
     catch (err) { $("enrollMsg").textContent = err.message; }
   };
+
+  // ---------------------------------------------------------------- the notebook
+  const when = (at) => new Date(at * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long" });
+  const list = (rows) => `<ul class="notes">${rows.join("")}</ul>`;
+  async function notebook() {
+    let n;
+    try { n = await api("notebook"); } catch { return; }
+    const drawn = JSON.stringify(n);
+    if (drawn === notebook.drawn) return;
+    notebook.drawn = drawn;
+    $("learnDay").checked = n.learning;
+    const known = n.lessons.length + n.files;
+    now("notebookNow", known ? `${known} thing${known === 1 ? "" : "s"} noted` : n.learning ? "Learning" : "Nothing yet");
+    $("notebookBody").innerHTML =
+      `<h3>Your usual day</h3>` + (n.programs.length ? list(n.programs.map((p) => `<li><strong>${esc(p.name)}</strong><span>${esc(p.text)}</span></li>`))
+        : `<p class="muted">${n.learning ? "I need to see a program on three different days before I list it." : "Switched off."}</p>`) +
+      (n.often.length ? `<h3>What you often ask for</h3>` + list(n.often.map((o) => `<li><strong>${esc(o.asked)}</strong><span>${o.times} times in the last month</span></li>`)) : "") +
+      `<h3>What you've told me</h3>` + (n.lessons.length ? list(n.lessons.map((l) => `<li><strong>${esc(l.note)}</strong><span>About “${esc(l.asked)}”, ${when(l.at)}</span><button class="text-button" type="button" data-forget="${l.id}">Forget this</button></li>`))
+        : `<p class="muted">Nothing yet. When I get something wrong, press “Not right” next to it in Winston's work.</p>`);
+    $("weekLine").textContent = n.week.asked ? `${n.week.asked} asked, ${n.week.worked} worked, ${n.week.missed} to look at.` : "Nothing asked in the last 7 days.";
+    $("weekMisses").innerHTML = n.misses.map((m) => `<li><strong>${esc(m.asked)}</strong><span>${esc(m.why)}${m.help ? ` Claude's advice: ${esc(m.help)}` : ""}</span></li>`).join("");
+    $("routeNote").textContent = n.suggestions.length ? "Claude worked these out on a website. Check the steps, then let Winston use them. After that he does it the same way each time, without Claude."
+      : "Nothing waiting. When Claude works out a new task on a website, it shows here for you to approve.";
+    $("routeList").innerHTML = n.suggestions.map((r) => `<div class="route"><strong>${esc(r.name)}</strong><ol>${r.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>
+      <div class="row"><button class="button secondary" type="button" data-keep="${esc(r.name)}">Use this from now on</button><button class="text-button danger" type="button" data-drop="${esc(r.name)}">Throw away</button></div></div>`).join("");
+  }
+  document.addEventListener("click", async (e) => {
+    const { forget, keep, drop } = e.target.dataset || {};
+    if (forget) await act("notebook-forget", { id: Number(forget) }, "Forgotten.");
+    else if (keep) await act("notebook-route-keep", { name: keep }, "Saved. Winston will do it this way.");
+    else if (drop) await act("notebook-route-drop", { name: drop }, "Thrown away.");
+    else return;
+    notebook();
+  });
+  notebook(); setInterval(notebook, 15000);
 
   // ---------------------------------------------------------------- drawing
   /** One line at the top: all is well, or the one thing to do about it. */
@@ -119,6 +157,9 @@
     $("screenAi").checked = !!s.capabilities.screen_ai_enabled;
     $("screenAiNote").textContent = !s.capabilities.ai_key_saved ? "This needs a Claude key first. Nate can add it below."
       : "What you show me, or agree to let me watch, is sent to Anthropic, the company that makes Claude. I never send anything that looks like a password or a card number.";
+    $("helperOn").checked = !!s.capabilities.helper_enabled;
+    $("helperNote").textContent = !s.capabilities.ai_key_saved ? "This needs a Claude key first. Nate can add it below."
+      : "Claude is told what I was trying to do and what went wrong. On a website, it also sees the page I'm working on. While you sign in, it never sees what you type.";
     $("aiTag").textContent = s.capabilities.ai_key_saved ? "KEY SAVED" : "NO KEY";
     $("aiTag").className = "tag " + (s.capabilities.ai_key_saved ? "ok" : "warn");
     $("aiForget").hidden = !s.capabilities.ai_key_saved;

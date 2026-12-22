@@ -72,6 +72,18 @@
       <label class="switch"><input type="checkbox" id="screenAi"><span></span>Let Claude explain what you show me</label>
       <p class="muted" id="screenAiNote"></p>
     </div>
+    <div class="card plain">
+      <label class="switch"><input type="checkbox" id="helperOn"><span></span>Let Claude step in when I'm stuck</label>
+      <p class="muted" id="helperNote"></p>
+    </div>
+    <details class="card" id="notebook">
+      <summary>What I've learned<span class="now" id="notebookNow"></span></summary>
+      <p>My notebook is kept on this PC, and I use it to get things right the next time. When Claude helps with something similar, it's shown what you told me about it.</p>
+      <label class="switch"><input type="checkbox" id="learnDay"><span></span>Learn what you use each day</label>
+      <p class="muted">I note the name of the program in front and for how long. Never what's in it or what you type. The only websites I note by name are the ones set up for me, like WeConnectU.</p>
+      <div id="notebookBody"></div>
+      <button class="text-button danger" id="forgetAll" type="button">Forget everything</button>
+    </details>
     <details class="card" id="micCard">
       <summary>Microphone<span class="now" id="micNow"></span></summary>
       <div data-microphone></div>
@@ -147,12 +159,21 @@
 
       <section>
         <h3>Claude <span class="tag" id="aiTag"></span></h3>
-        <p class="muted">Explains what's on the screen, and helps on websites when a saved route doesn't fit. The key is encrypted for this Windows user and never shown again.</p>
+        <p class="muted">Explains what's on the screen, helps on websites when a saved route doesn't fit, and steps in when Winston is stuck. The key is encrypted for this Windows user and never shown again.</p>
         <form id="aiForm" class="row" autocomplete="off">
           <input type="password" id="aiKey" placeholder="Anthropic API key" aria-label="Anthropic API key" autocomplete="off">
           <button class="button secondary" type="submit">Save key</button>
           <button class="text-button danger" type="button" id="aiForget" hidden>Remove key</button>
         </form>
+      </section>
+
+      <section>
+        <h3>The last 7 days</h3>
+        <p class="muted" id="weekLine"></p>
+        <ul class="notes" id="weekMisses"></ul>
+        <h3>New ways of doing things</h3>
+        <p class="muted" id="routeNote"></p>
+        <div id="routeList"></div>
       </section>
 
       <section>

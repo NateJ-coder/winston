@@ -37,6 +37,9 @@ DEFAULTS = {
     "screen_ai_model": "",        # empty for the built-in choice in screenvision.py
     "browser_sites": {},          # more websites for browser_task: key -> label, url, hosts, names
     "browser_ai_model": "",       # Claude model that helps on websites; empty for the built-in choice
+    "helper_enabled": True,       # Claude may step in when Winston is stuck; does nothing until a key is saved
+    "helper_model": "",           # empty for the built-in choice in helper.py
+    "learn_day_enabled": False,   # he allows Winston to note which programs he uses, and when
     "start_at_sign_in": False,
     "setup_complete": False,
     "welcome_complete": False,

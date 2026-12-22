@@ -2,7 +2,9 @@
 
 Chrome no longer lets a program steer the everyday profile, so Winston keeps a profile of his own
 (paths.browser_profile_dir). The user signs in there once, by hand. Winston never sees a password or a
-code: while a page asks for one, nothing is read, typed or sent anywhere.
+code: while a page asks for one, nothing he types is read, and nothing is typed for him. Winston outlines the box or
+button that comes next, and checks only whether a box is still empty. If the sign-in gets stuck, `advise` may be
+given the labels on the page (see helper.py).
 
 The window is visible and nothing hides that it is automated. Between jobs Winston lets go of it, so the
 page stays open and behaves normally when the user takes over.
@@ -34,7 +36,17 @@ NEVER = re.compile(r"\b(pay|pay now|make payment|approve|authori[sz]e|delete|rem
 CHANGE = re.compile(r"\b(save|submit|update|create|add|upload|import|process|post|confirm|accept|agree|allocate|"
                     r"finali[sz]e|publish|archive|cancel|apply|generate|run|yes|ok|okay|proceed)\b", re.I)
 ICON_RISK = re.compile(r"trash|delete|remove|bin\b|save|send|paper-plane|check|tick|plus|add|upload", re.I)
+# Where other companies' sign-ins live. Winston only waits there; he never works on these sites.
+SIGN_IN_HOSTS = ("login.microsoftonline.com", "login.microsoft.com", "login.live.com", "accounts.google.com", "b2clogin.com",
+                 "auth0.com", "okta.com")
+STUCK_SECONDS, MOST_ADVICE = 45.0, 3
 SIGN_IN_PATH = re.compile(r"/(login|log-in|signin|sign-in|logon|mfa|otp|2fa|two-factor|verify)(/|$)", re.I)
+
+
+def sign_in_host(url: str) -> bool:
+    parts = urlsplit(url)
+    host = (parts.hostname or "").casefold()
+    return parts.scheme == "https" and any(host == h or host.endswith("." + h) for h in SIGN_IN_HOSTS)
 
 
 class BrowserProblem(RuntimeError):
@@ -119,6 +131,57 @@ FOCUSED = r"""() => { let e = document.activeElement; while (e && e.shadowRoot &
 SUBMITTER = r"""(el) => el.form ? el.form.querySelector('[type=submit],button:not([type])') : null"""
 ASKS_SIGN_IN = r"""() => [...document.querySelectorAll('input[type=password],input[autocomplete=one-time-code]')]
   .some(e => e.getClientRects().length && (!e.checkVisibility || e.checkVisibility({visibilityProperty: true})))"""
+# The box or button a sign-in needs next. Says what kind it is and never what is in it.
+SIGN_IN_NEXT = r"""(want) => {
+  const seen = e => e.getClientRects().length && !e.disabled && (!e.checkVisibility || e.checkVisibility({visibilityProperty: true, opacityProperty: true}));
+  const about = e => [e.name, e.id, e.placeholder, e.getAttribute('aria-label'), e.autocomplete, ...(e.labels ? [...e.labels].map(l => l.innerText) : [])].join(' ');
+  const kind = e => {
+    const type = (e.getAttribute('type') || 'text').toLowerCase();
+    if (type === 'password') return /otp|one.?time|\bpin\b|code/i.test(about(e)) ? 'code' : 'password';
+    if (!['text', 'email', 'tel', 'number'].includes(type)) return '';
+    if (/one-time-code|otp|one.?time|verification|authenticator|security code|passcode|\b(code|token|mfa|2fa)\b/i.test(about(e))) return 'code';
+    return type === 'email' || /user|e-?mail|log.?in|account|\bphone\b/i.test(about(e)) ? 'name' : '';
+  };
+  const boxes = [...document.querySelectorAll('input')].filter(seen).map(e => [e, kind(e)]).filter(([, k]) => k);
+  if (!boxes.length) return want ? null : '';
+  let next = boxes.find(([e]) => !e.value || e === document.activeElement);
+  if (!next) {
+    const words = b => (b.innerText || b.value || '').trim(), root = boxes[boxes.length - 1][0].form || document;
+    const buttons = [...root.querySelectorAll('button,input[type=submit],[role=button]')].filter(seen);
+    const go = buttons.find(b => /^(sign ?in|log ?in|log ?on|next|continue|verify|submit)$/i.test(words(b))) || buttons.find(b => b.type === 'submit');
+    next = go ? [go, 'press:' + words(go).slice(0, 40)] : [null, ''];
+  }
+  return want ? next[0] : next[1];
+}"""
+# Labels only, for working out a sign-in that is stuck. Values of boxes are left out.
+SIGN_IN_LABELS = r"""() => {
+  const seen = e => e.getClientRects().length && (!e.checkVisibility || e.checkVisibility({visibilityProperty: true, opacityProperty: true}));
+  const clean = s => (s || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  const all = (q, read) => [...new Set([...document.querySelectorAll(q)].filter(seen).map(e => clean(read(e))).filter(Boolean))].slice(0, 20);
+  return {headings: all('h1,h2,h3,[role=heading]', e => e.innerText),
+    boxes: all('input:not([type=hidden]):not([type=submit]):not([type=button]),select', e => (e.labels && e.labels[0] && e.labels[0].innerText) || e.getAttribute('aria-label') || e.placeholder || e.name),
+    buttons: all('button,a,[role=button],input[type=submit]', e => e.tagName === 'INPUT' ? e.value : e.innerText || e.getAttribute('aria-label')),
+    messages: all('[role=alert],[aria-live=assertive],.error,.alert,.validation-summary-errors,[class*=error i]', e => e.innerText)};
+}"""
+OUTLINE = r"""(el, words) => {
+  const old = document.getElementById('winston-outline');
+  if (old) old.remove();
+  const r = el.getBoundingClientRect(), box = document.createElement('div'), tag = document.createElement('div');
+  box.id = 'winston-outline';
+  box.setAttribute('aria-hidden', 'true');
+  Object.assign(box.style, {position: 'fixed', left: r.left - 7 + 'px', top: r.top - 7 + 'px', width: r.width + 14 + 'px', height: r.height + 14 + 'px',
+    boxSizing: 'border-box', border: '4px solid #c26a35', borderRadius: '10px', pointerEvents: 'none', zIndex: '2147483647', boxShadow: '0 0 0 2px #fff'});
+  Object.assign(tag.style, {position: 'absolute', left: '-4px', [r.top > 44 ? 'bottom' : 'top']: '100%', margin: '5px 0', padding: '4px 11px', whiteSpace: 'nowrap',
+    background: '#1b2d3a', color: '#fff', font: '600 15px "Segoe UI", sans-serif', borderRadius: '7px'});
+  tag.textContent = words;
+  box.append(tag);
+  document.documentElement.append(box);
+  if (!window.__winstonClear) {          // it points at a place, so it goes as soon as the page moves under it
+    window.__winstonClear = () => { const b = document.getElementById('winston-outline'); if (b) b.remove(); };
+    for (const what of ['click', 'scroll', 'resize']) addEventListener(what, window.__winstonClear, true);
+  }
+}"""
+CLEAR_OUTLINE = "() => { const b = document.getElementById('winston-outline'); if (b) b.remove(); }"
 HUMAN_CHECK = r"""() => [...document.querySelectorAll('iframe')].some(f => /challenge/i.test((f.title || '') + ' ' + f.src) && /captcha|turnstile|challenges\.cloudflare/i.test(f.src + ' ' + f.title)
   && f.getBoundingClientRect().height > 60 && (!f.checkVisibility || f.checkVisibility({visibilityProperty: true, opacityProperty: true})))"""
 
@@ -215,8 +278,8 @@ class Browser:
     """One job's hold on the window. `tick` runs often and may raise to stop the job; `say` tells the user."""
 
     def __init__(self, site: Site, *, tick=lambda: None, say=lambda text: None, profile: Path | None = None,
-                 headless: bool = False, beat: float = BEAT, sign_in_seconds: float = SIGN_IN_SECONDS):
-        self.site, self.tick, self.say = site, tick, say
+                 headless: bool = False, beat: float = BEAT, sign_in_seconds: float = SIGN_IN_SECONDS, advise=None):
+        self.site, self.tick, self.say, self.advise = site, tick, say, advise
         self.profile = Path(profile or paths.browser_profile_dir())
         self.headless, self.beat, self.sign_in_seconds = headless, beat, sign_in_seconds
         self.page = None
@@ -276,7 +339,7 @@ class Browser:
         url = self.page.url
         if url not in ("about:blank", "") and not self.site.allows(url):
             where = urlsplit(url).hostname or "another page"
-            if not self._in_frames(ASKS_SIGN_IN):   # a sign-in may live on another address; the user is there anyway
+            if not sign_in_host(url) and not self._in_frames(ASKS_SIGN_IN):   # a sign-in may live on another address; the user is there anyway
                 raise BrowserProblem(f"That led away from {self.site.label} to {where}, so I stopped.")
         if self._in_frames(HUMAN_CHECK):
             raise HandOver(f"{self.site.label} wants to check that a person is there. Please answer it, then ask me again.")
@@ -293,20 +356,99 @@ class Browser:
         return False
 
     def asks_sign_in(self) -> bool:
-        return bool(SIGN_IN_PATH.search(urlsplit(self.page.url).path + "/")) or self._in_frames(ASKS_SIGN_IN)
+        return (sign_in_host(self.page.url) or bool(SIGN_IN_PATH.search(urlsplit(self.page.url).path + "/"))
+                or self._in_frames(ASKS_SIGN_IN))
 
     def wait_for_sign_in(self):
-        self.say(f"Please sign in to {self.site.label} in the browser window. I'll wait, and I don't see what you type.")
+        """He signs in himself. Winston shows him where, one box at a time, and asks for advice if it gets stuck."""
         self.page.bring_to_front()
-        end, clear = time.time() + self.sign_in_seconds, 0
+        end, clear, stage, since, asked = time.time() + self.sign_in_seconds, 0, None, time.time(), 0
         while time.time() < end:
+            now = self._sign_in_stage()
+            if now != stage:
+                words = self._sign_in_words(now[0])
+                self.say(words if stage else f"Please sign in to {self.site.label}. I don't see what you type. {words}".strip())
+                stage, since = now, time.time()
+            if now[0]:
+                self._outline_next(now[0])
+            # A page with no box at all, such as "Stay signed in?", needs explaining sooner.
+            if self.advise and asked < MOST_ADVICE and time.time() - since > (STUCK_SECONDS if now[0] or asked else STUCK_SECONDS / 4):
+                asked, since = asked + 1, time.time()
+                self._show_advice()
             self.page.wait_for_timeout(500)
             self.tick()
             clear = 0 if self.asks_sign_in() or not self.site.allows(self.page.url) else clear + 1
+            if clear == 1:
+                self.unpoint()
             if clear >= 3:         # stayed clear, so not just a page change between password and code
                 self.say("Signed in. Carrying on.")
                 return
         raise BrowserProblem(f"Nobody signed in to {self.site.label}, so I stopped. Ask me again when you're ready.")
+
+    def _sign_in_stage(self) -> tuple:
+        """(what comes next, which website). A change in either is worth saying something about."""
+        kind = ""
+        for frame in self.page.frames:
+            try:
+                kind = kind or frame.evaluate(SIGN_IN_NEXT, False)
+            except Exception:
+                continue
+        return kind, urlsplit(self.page.url).hostname or ""
+
+    def _sign_in_words(self, kind: str) -> str:
+        if kind.startswith("press:"):
+            return f"Now press “{kind[6:]}”." if kind[6:] else "Now press the button I've outlined."
+        return {"name": "Type your email address or username in the box I've outlined.",
+                "password": "Type your password in the box I've outlined, then sign in.",
+                "code": "It wants a code. Look for it in a text message, an email or the authenticator app on your phone, and "
+                        "type it in the box I've outlined. Never read that code to anyone who phones you."}.get(kind, "")
+
+    def _outline_next(self, kind: str):
+        for frame in self.page.frames:
+            try:
+                element = frame.evaluate_handle(SIGN_IN_NEXT, True).as_element()
+                if element:
+                    element.evaluate(OUTLINE, "Press here" if kind.startswith("press:") else "Type here")
+                    return
+            except Exception:
+                continue
+
+    def _show_advice(self):
+        """The sign-in isn't moving. Only the labels on the page are given away, never what he typed."""
+        page = {"address": urlsplit(self.page.url).hostname or ""}
+        for frame in self.page.frames:
+            try:
+                for key, found in frame.evaluate(SIGN_IN_LABELS).items():
+                    page[key] = (page.get(key) or []) + found
+            except Exception:
+                continue
+        advice = self.advise(self.site.label, page) or {}
+        if advice.get("say"):
+            self.say(advice["say"])
+        if name := advice.get("outline"):
+            for frame in self.page.frames:
+                for role in ("button", "link", "textbox"):
+                    try:
+                        found = [h for h in frame.get_by_role(role, name=name, exact=True).element_handles() if h.is_visible()]
+                        if len(found) == 1:
+                            return self.point(found[0], "Type here" if role == "textbox" else "Press here")
+                    except Exception:
+                        continue
+
+    def point(self, element, words: str = "Press here"):
+        """Outline one thing on the page. It is only drawn; it can't be clicked and changes nothing."""
+        try:
+            element.scroll_into_view_if_needed(timeout=2000)
+            element.evaluate(OUTLINE, words)
+        except Exception:          # showing him where is a courtesy, never a reason to fail
+            pass
+
+    def unpoint(self):
+        for frame in self.page.frames:
+            try:
+                frame.evaluate(CLEAR_OUTLINE)
+            except Exception:
+                continue
 
     def guard(self, info: dict, allow: bool = False):
         level = risk(info)
@@ -335,7 +477,11 @@ class Browser:
 
     def click(self, element, allow: bool = False, **options) -> dict:
         info = self.describe(element)
-        self.guard(info, allow)
+        try:
+            self.guard(info, allow)
+        except HandOver:
+            self.point(element)    # the last press is his, so show him which button it is
+            raise
         element.click(timeout=8000, **options)
         self.settle()
         return info
@@ -459,6 +605,7 @@ class Browser:
         raise StepFailed(f"{ref} is stale or not found on the current page. Re-read the page to get fresh references.")
 
     def read(self, filter: str = "", root: str = "") -> str:
+        self.unpoint()
         lines = []
         for frame in self.page.frames:
             try:
@@ -472,6 +619,7 @@ class Browser:
         return "\n".join(lines)[:40000] or "(nothing visible)"
 
     def text(self) -> str:
+        self.unpoint()
         parts = []
         for frame in self.page.frames:
             try:

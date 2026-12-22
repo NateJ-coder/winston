@@ -36,6 +36,10 @@ PAGES = {
     "/frame": """<button onclick="parent.document.title='from frame'">Show more</button><button onclick="parent.document.title='paid'">Pay now</button>""",
     "/payments": """<h1>Payments</h1><form action="/paid"><label>Amount <input name=a></label><button>Pay</button></form>""",
     "/login": """<h1>Sign in</h1><form><input type=password aria-label=Password></form><script>setTimeout(()=>location='/complaints',2500)</script>""",
+    "/account/login": """<h1>Welcome</h1><form onsubmit="return false"><label>Email address <input id=u name=user></label><label>Password <input id=p type=password></label>
+        <button onclick="document.getElementById('p').value ? location='/verify' : 0">Sign in</button></form>""",
+    "/verify": """<h1>Check your phone</h1><form onsubmit="return false"><input id=c autocomplete="one-time-code" aria-label="Code"><button onclick="location='/complaints'">Verify</button></form>""",
+    "/signin": """<h1>Stay signed in?</h1><p>Hello craige@example.co.za</p><div role=alert>Your password has expired.</div><button onclick="location='/complaints'">Yes</button><button>No</button>""",
     "/twins": """<button>Open</button><button>Open</button>""",
 }
 SEEN = []
@@ -197,6 +201,91 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(out["said"], "here")
         self.assertIn("Please sign in", self.said[0])
         self.assertNotIn("Sign in", ask.payloads[0]["messages"][0]["content"])
+
+    def user(self, *acts):
+        """He types while Winston waits: runs one act at each look."""
+        acts = list(acts)
+
+        def tick():
+            if acts and acts[0]() is not False:
+                acts.pop(0)
+        return patch.object(self.b, "tick", tick)
+
+    def outline(self):
+        return self.b.page.evaluate("""() => { const b = document.getElementById('winston-outline'); if (!b) return null; const r = b.getBoundingClientRect();
+            b.style.display = 'none'; const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); b.style.display = ''; return [e.id || e.innerText, b.innerText]; }""")
+
+    def test_he_is_shown_where_to_sign_in_one_step_at_a_time(self):
+        page, seen = self.b.page, []
+
+        def look():
+            seen.append(self.outline())
+        secret = "hunter2-" + "x" * 8
+        with self.user(lambda: None, look, lambda: page.fill("#u", "craige@example.co.za"), lambda: page.focus("#p"), look, lambda: page.keyboard.type(secret), look,
+                       lambda: page.evaluate("document.activeElement.blur()"), lambda: None, look, lambda: page.get_by_role("button", name="Sign in").click(),
+                       lambda: page.wait_for_url("**/verify"), lambda: None, look, lambda: page.fill("#c", "123456"), lambda: page.get_by_role("button", name="Verify").click()):
+            self.b.open("/account/login")
+        self.assertIn("/complaints", self.b.page.url)
+        self.assertEqual(seen[0], ["u", "Type here"])
+        self.assertEqual(seen[1], ["p", "Type here"])
+        self.assertEqual(seen[3], ["Sign in", "Press here"])
+        self.assertEqual(seen[4], ["c", "Type here"])
+        said = " | ".join(self.said)
+        for words in ("Please sign in to Practice", "email address or username", "Type your password", "Now press “Sign in”", "It wants a code", "Signed in"):
+            self.assertIn(words, said)
+        for private in (secret, "craige@", "123456"):
+            self.assertNotIn(private, said)
+        self.assertIsNone(self.outline())
+
+    def test_a_stuck_sign_in_gets_advice_from_the_labels_only(self):
+        pages = []
+
+        def advise(site, page):
+            pages.append(page)
+            return {"say": "Your password has expired. Press Yes to carry on.", "outline": "Yes"}
+        with patch.object(br, "STUCK_SECONDS", 2.0), patch.object(self.b, "advise", advise), \
+                self.user(lambda: None if pages else False, lambda: self.assertEqual(self.outline(), ["Yes", "Press here"]),
+                          lambda: self.b.page.get_by_role("button", name="Yes").click()):
+            self.b.open("/signin")
+        self.assertIn("Your password has expired. Press Yes to carry on.", self.said)
+        self.assertEqual((pages[0]["buttons"], pages[0]["messages"]), (["Yes", "No"], ["Your password has expired."]))
+        self.assertNotIn("craige", json.dumps(pages[0]))
+
+    def test_the_labels_never_hold_what_he_typed(self):
+        self.b.page.goto(self.url + "account/login")
+        self.b.page.fill("#u", "craige@example.co.za")
+        self.b.page.fill("#p", "topsecret")
+        self.assertEqual(self.b.page.evaluate(br.SIGN_IN_LABELS)["boxes"], ["Email address", "Password"])
+        self.assertNotIn("topsecret", json.dumps(self.b.page.evaluate(br.SIGN_IN_LABELS)))
+
+    def test_other_sign_in_addresses(self):
+        for url, known in (("https://login.microsoftonline.com/common/oauth2", True), ("https://accounts.google.com/v3", True),
+                           ("https://login.microsoftonline.com.evil.com/", False), ("http://accounts.google.com/", False), ("https://google.com/", False)):
+            self.assertEqual(br.sign_in_host(url), known, url)
+        self.assertFalse(self.site.allows("https://login.microsoftonline.com/"), "he signs in there; Winston never works there")
+
+    def test_the_last_button_is_outlined_for_him(self):
+        self.b.open("/results")
+        self.work("finish it", ask=Script(click('"Approve all"')))
+        self.assertEqual(self.outline(), ["Approve all", "Press here"])
+        self.assertNotIn("Press here", self.b.text())
+
+    def test_the_stronger_model_takes_over_once(self):
+        models = []
+        script = Script("STUCK: I can't find it.", click('link "Complaints"'), "DONE: Found it.", "STUCK: no", "STUCK: still no")
+
+        def ask(payload):
+            models.append((payload["model"], payload["max_tokens"]))
+            return script(payload)
+        out = web.work(self.b, "find them", None, {}, ask=ask, model="usual", stronger="strong", told=["I meant Azores Two"])
+        self.assertEqual((out["said"], [m for m, _ in models]), ("Found it.", ["usual", "strong", "strong"]))
+        self.assertIn("I meant Azores Two", script.payloads[1]["messages"][0]["content"])
+        self.assertIn("I can't find it.", script.payloads[1]["messages"][0]["content"])
+        self.assertGreaterEqual(models[0][1], 8000)
+        self.assertEqual(out["tokens"]["input"], 300)
+        with self.assertRaises(br.StepFailed) as failed:
+            web.work(self.b, "find them", None, {}, ask=ask, model="usual", stronger="strong")
+        self.assertEqual(str(failed.exception), "still no")
 
     def test_other_websites_and_stale_references_are_refused(self):
         with self.assertRaises(br.BrowserProblem):

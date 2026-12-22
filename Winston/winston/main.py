@@ -105,6 +105,8 @@ def main(argv=None):
     screenbundle.cleanup_expired()      # anything left from before a restart
     screenoverlay.on_open(app.open_day)
     screenoverlay.enable_activity()
+    from .notebook import DayWatcher
+    watcher = DayWatcher(cfg)
     indexer = IndexWorker(cfg, worker.event)
     app.indexer = indexer
 
@@ -112,6 +114,7 @@ def main(argv=None):
         worker.event("Tray icon ready")
         desktop.start()
         indexer.start()
+        watcher.start()
         if not background:
             app.show_practice() if practice else app.show_window()
 
@@ -128,6 +131,7 @@ def main(argv=None):
         except DeskVoiceStopError as exc:
             worker.event(f"Local desk voice did not stop cleanly: {exc}", "warn")
         indexer.stop()
+        watcher.stop()
         winutil.close_windows()
         worker.stop()
         app.server.shutdown()

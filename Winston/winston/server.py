@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote
 
-from . import APP_VERSION, audio, browserai, day, fileindex, lookup_answers as lookup, navindex, ocr, paths, practice, screenoverlay, sshtools, touch, winutil
+from . import APP_VERSION, audio, browserai, day, fileindex, lookup_answers as lookup, navindex, notebook, ocr, paths, practice, screenoverlay, sshtools, touch, winutil
 from .fixtures import create_sample_folder
 from .jobs import azores
 from .outlook import Outlook, ConnectionProblem, MAILBOX
@@ -140,6 +140,7 @@ class App:
                 "vision_provider_configured": bool(cfg.get("vision_provider_url", "")),
                 "screen_ai_enabled": bool(cfg.get("screen_ai_enabled", False)),
                 "ai_key_saved": browserai.key_saved(),
+                "helper_enabled": bool(cfg.get("helper_enabled", True)),
                 "interaction_channels": ["winston_ui", "whatsapp"],
             },
             "events": list(w.events)[-40:],
@@ -178,6 +179,8 @@ class App:
         w, cfg = self.worker, self.cfg
         if name == "day" or name.startswith("day-"):
             return day.action(self, name, body)
+        if name == "notebook" or name.startswith("notebook-"):
+            return notebook.action(self, name, body)
         if name in ("voice-prepare", "voice-preview", "voice-stop"):
             return w.voice_request(name.removeprefix("voice-"), body.get("voice"))
         if name == "voice-say":
@@ -295,6 +298,10 @@ class App:
             enabled = bool(body.get("enabled"))
             cfg.set("screen_ai_enabled", enabled)
             w.event("Claude may explain what is on the screen" if enabled else "Nothing on the screen is sent to Claude")
+        elif name == "helper":
+            enabled = bool(body.get("enabled"))
+            cfg.set("helper_enabled", enabled)
+            w.event("Claude may step in when Winston is stuck" if enabled else "Claude no longer steps in when Winston is stuck")
         elif name == "ai-key":
             # The key is encrypted for this Windows user, and never sent back to the page or logged.
             try:

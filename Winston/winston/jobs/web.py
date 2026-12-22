@@ -13,7 +13,7 @@ import json
 import re
 import time
 
-from .. import browserai, paths
+from .. import browserai, helper, notebook, paths
 from ..browser import Browser, BrowserProblem, HandOver, StepFailed, find_site
 from .azores import JobError
 
@@ -65,6 +65,24 @@ def save_route(route: dict, suggested: bool = False):
     return path
 
 
+def in_words(step: dict) -> str:
+    """A saved step as Nathan would say it, with the value it fills in."""
+    text = {"open": "Open {}", "click": "Press “{}”", "fill": "Fill in “{}”", "press": "Press {}", "expect": "Check for “{}”",
+            "read": "Read the page", "hand_over": "Leave the last press to him"}[step["do"]]
+    name = step.get("name") or step.get("label") or step.get("text") or step.get("key") or step.get("url") or ""
+    return text.format(name) + (f" with “{step['value']}”" if step["do"] == "fill" else "")
+
+
+def settle_suggestion(name: str, keep: bool):
+    """Start using a way of doing it that Claude worked out, or throw it away."""
+    route = next((r for r in routes(suggested=True) if r["name"] == name), None)
+    if not route:
+        raise BrowserProblem("That suggestion isn't there any more.")
+    if keep:
+        save_route(route)
+    (folder() / "suggested" / f"{slug(route['name'])}.json").unlink(missing_ok=True)
+
+
 def choose_route(site: str, task: str, wanted: str = "") -> dict | None:
     """A route is used when it is named, or when the task is one of the phrases saved with it. No guessing."""
     saved = routes(site)
@@ -107,9 +125,9 @@ def follow(browser: Browser, step: dict):
         raise HandOver(step.get("say") or "It's ready. Please check the page and finish it yourself.")
 
 
-def work(browser: Browser, task: str, route: dict | None, details: dict, *, ask=None, model=browserai.MODEL,
+def work(browser: Browser, task: str, route: dict | None, details: dict, *, ask=None, model=browserai.MODEL, stronger="", told=(),
          step=lambda text: None, log=lambda text: None) -> dict:
-    """Do the task. `ask` is Claude, or None when no key is saved."""
+    """Do the task. `ask` is Claude, or None when no key is saved. When the usual model gets stuck, `stronger` tries once."""
     out = {"route": (route or {}).get("name", ""), "claude_steps": 0, "said": "", "left_for_you": "",
            "tokens": {"input": 0, "output": 0}, "suggested": ""}
 
@@ -117,22 +135,36 @@ def work(browser: Browser, task: str, route: dict | None, details: dict, *, ask=
         if ask is None:
             raise StepFailed(f"{why} Claude's help isn't switched on yet, so I stopped there.")
         step("Working out the page with Claude's help")
-        helper = browserai.Helper(browser, ask, model=model, log=log)
+        if told:
+            what += "\n\nWhat the user said about this kind of task before, newest first:\n" + "\n".join(f"- {note}" for note in told)
+        hand = browserai.Helper(browser, ask, model=model, log=log)
         last = {"do": "read"}
         try:
-            return helper.run(what)
+            try:
+                return hand.run(what)
+            except StepFailed as stuck:
+                if not stronger or stronger == model:
+                    raise
+                log(f"{model} got stuck, so {stronger} is trying: {stuck}")
+                step("That was harder than I thought. Trying another way")
+                if position is None:
+                    browser.open()          # from the start, so what works can be saved as a whole
+                for kind in out["tokens"]:
+                    out["tokens"][kind] += hand.tokens[kind]
+                hand = browserai.Helper(browser, ask, model=stronger, log=log)
+                return hand.run(f"{what}\n\nAn earlier attempt stopped here: {stuck} Check the page before you repeat anything.")
         except HandOver as exc:
             last = {"do": "hand_over", "say": str(exc)}
             raise
         finally:
             out["claude_steps"] += 1
             for kind in out["tokens"]:
-                out["tokens"][kind] += helper.tokens[kind]
+                out["tokens"][kind] += hand.tokens[kind]
             if position is not None:
-                _note_repair(route, position, why, helper.learned)
-            elif helper.learned and helper.complete:
+                _note_repair(route, position, why, hand.learned)
+            elif hand.learned and hand.complete:
                 draft = {"name": task[:60], "site": browser.site.key, "say": [task],
-                         "steps": [{"do": "open", "url": browser.site.url}, *helper.learned, last]}
+                         "steps": [{"do": "open", "url": browser.site.url}, *hand.learned, last]}
                 out["suggested"] = save_route(draft, suggested=True).name
 
     try:
@@ -201,11 +233,13 @@ def run(job_id, params, ctx):
     try:
         site, task, route, details = plan(params.get("site"), params.get("task"), params.get("route"),
                                           params.get("details"), cfg.get("browser_sites", {}))
-        key = browserai.load_key()
-        with Browser(site, tick=ctx._checkpoint, say=ctx.step) as browser:
+        key = helper.key_for(cfg)
+        advise = (lambda label, page: helper.sign_in_step(cfg, label, page)) if key else None
+        with Browser(site, tick=ctx._checkpoint, say=ctx.step, advise=advise) as browser:
             out = work(browser, task, route, details, step=ctx.step, log=ctx.log,
                        ask=(lambda payload: browserai.call_api(key, payload)) if key else None,
-                       model=cfg.get("browser_ai_model") or browserai.MODEL)
+                       model=cfg.get("browser_ai_model") or browserai.MODEL,
+                       stronger=cfg.get("helper_model") or helper.MODEL, told=notebook.told(KIND, task))
             address, title = browser.page.url.split("?")[0][:300], browser.page.title()[:120]
     except BrowserProblem as exc:
         raise JobError(str(exc)) from None
