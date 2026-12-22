@@ -167,3 +167,4 @@ dialog::backdrop { background: rgb(31 52 65 / .78); }
   #suggestions button { flex: 1; min-height: 46px; }
   .ask .button { padding: 0 20px; }
 }
+.top a { margin-left: auto; color: var(--ivory); text-underline-offset: 5px; }

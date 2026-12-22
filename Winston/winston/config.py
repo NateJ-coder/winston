@@ -39,6 +39,7 @@ DEFAULTS = {
     "setup_complete": False,
     "welcome_complete": False,
     "welcome_settings": {},
+    "day_later": {},              # task ID -> the day it comes back to Today
     "touch_shortcuts": deepcopy(DEFAULT_SHORTCUTS),
     "pi": {                       # filled in during enrollment
         "host": "",

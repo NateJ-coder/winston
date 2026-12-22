@@ -69,7 +69,7 @@ test("'Face in view' only when the detector reports exactly one face", () => {
 });
 
 test("Microsoft 365 narration follows what was selected and what happened", () => {
-  assert.match(F.m365Intro(["outlook_index", "calendar_read"]), /^You've asked me to help with email and appointments\. When you're ready, choose Connect Microsoft 365\. Microsoft will open a window for you to sign in\. I'll wait here\.$/);
+  assert.match(F.m365Intro(["outlook_index", "calendar_read"]), /^I can help with email and appointments\. Choose Connect Microsoft 365, and Microsoft will open a window for you to sign in\. I'll wait here\.$/);
   assert.match(F.m365Intro(["teams_chat"]), /help with Teams\./);
   const signedIn = { state: "signed_in" };
   assert.equal(F.m365Result(signedIn, { outlook_index: "verified", teams_chat: "Microsoft did not allow this selected resource. Check consent, sharing, or administrator approval." }),
@@ -86,7 +86,9 @@ test("reopening resumes where Craige was, and a finished Welcome opens on Finish
   assert.equal(F.resumeAt({ stage: "preparing" }), "hello");
   assert.equal(F.resumeAt({ stage: "intro", complete: true }), "finish");
   assert.equal(F.next("voiceid"), "microsoft365");
-  assert.equal(F.next("microsoft365"), "feedback");
+  assert.equal(F.next("microsoft365"), "day");
+  assert.equal(F.next("day"), "feedback");
+  assert.equal(F.resumeAt({stage: "day"}), "day");
   assert.equal(F.resumeAt({stage: "feedback"}), "feedback");
   assert.equal(F.previous("finish"), "feedback");
   assert.equal(F.next("feedback"), "finish");

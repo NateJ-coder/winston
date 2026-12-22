@@ -9,9 +9,12 @@ from datetime import date, datetime
 
 from .casememory import LOCAL_TZ, CaseMemory, _local
 from .tasks import Tasks
-from .words import contains_phrase
+from .words import contains_phrase, normal
 
 URGENT, HIGH, NORMAL = 60, 35, 15
+# Fire paperwork is not a fire. These words are set aside before the danger words are looked for.
+NOT_DANGER = ("fire extinguisher", "fire extinguishers", "fire equipment", "fire certificate", "fire drill", "fire door",
+              "fire doors", "fire hydrant", "fire hydrants", "fire hose", "fire insurance", "fire inspection", "fire safety", "fire plan")
 
 
 @dataclass
@@ -48,7 +51,11 @@ def score(item: dict, today: date, rules: Rules) -> dict:
             add(15, f"due in {days} days")
     for words, n, label in ((rules.danger, 100, "safety or essential service"), (rules.legal, 35, "legal risk"),
                             (rules.money, 15, "money involved")):
-        hit = next((w for w in words if contains_phrase(item["text"], w)), None)
+        text = normal(item["text"])
+        if words is rules.danger:
+            for calm in NOT_DANGER:
+                text = f" {text} ".replace(f" {calm} ", " ").strip()
+        hit = next((w for w in words if contains_phrase(text, w)), None)
         if hit:
             add(n, f"{label} ('{hit}')")
     asked_by = item.get("asked_by") or ""

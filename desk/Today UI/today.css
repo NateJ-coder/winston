@@ -130,6 +130,31 @@ summary span { color: var(--muted); font-weight: 400; }
 details.block { padding-top: 4px !important; padding-bottom: 4px !important; }
 details .list { margin: 0; }
 
+/* What Winston asks for: every detail is on the page before the button. */
+.facts { max-width: 40em; margin: 18px 0 0; border-top: 1px solid rgb(245 236 220 / .3); }
+.facts div { display: grid; grid-template-columns: 9em minmax(0, 1fr); gap: 0 16px; padding: 8px 0; border-bottom: 1px solid rgb(245 236 220 / .3); }
+.facts dt { color: rgb(245 236 220 / .82); }
+.facts dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow: auto; }
+.exact { margin-top: 10px; }
+.exact summary { min-height: 44px; font-weight: 400; color: rgb(245 236 220 / .86); }
+.exact pre { margin: 0; padding: 12px 16px; border-radius: 12px; background: var(--blue-night); font: 18px/1.45 Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.first textarea { display: block; width: 100%; max-width: 40em; margin-top: 18px; padding: 12px 16px; border: 1px solid transparent; border-radius: 12px; color: var(--ink); background: var(--paper); font: inherit; resize: vertical; }
+.actions button:disabled { opacity: .55; cursor: default; }
+.alert.calm { background: var(--saddle); }
+.alert.calm strong { font-weight: 600; }
+
+/* One box and one button, for adding a task or finding a file. */
+.field { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 12px; padding: 6px 0 10px; }
+.field label { display: grid; gap: 4px; color: var(--muted); font-size: 18px; }
+.field input { min-height: 50px; padding: 0 16px; border: 1px solid #b9ab9d; border-radius: 12px; background: var(--surface); }
+.field.wide input { flex: 1 1 260px; min-width: 0; }
+.field button { min-height: 50px; padding: 2px 26px 0; border: 0; border-radius: 12px; color: var(--ivory); background: var(--saddle); font: 600 21px var(--narrow); }
+.field button:hover { background: var(--saddle-hover); }
+.side { display: grid; justify-items: end; gap: 0; text-align: right; }
+.list .under { grid-column: 1 / -1; margin-top: -10px; padding-bottom: 12px; }
+.w-state { font-size: 18px; }
+#view a { color: var(--ivory); text-underline-offset: 5px; }
+
 /* Done and Later can be undone here for 8 seconds. Night blue, so it stands out on paper and on blue alike. */
 .note { position: fixed; left: 50%; bottom: 100px; z-index: 4; transform: translateX(-50%); display: flex; align-items: center; gap: 18px; max-width: calc(100vw - 32px); padding: 8px 12px 8px 24px;
   border: 1px solid rgb(245 236 220 / .3); border-radius: 12px; background: var(--blue-night); color: var(--ivory); box-shadow: 0 10px 30px rgb(20 30 38 / .45); visibility: hidden; opacity: 0; transition: opacity .2s; }
@@ -171,7 +196,8 @@ details .list { margin: 0; }
   nav button, nav a { padding: 0 11px; }
   main { grid-template-columns: 1fr; gap: 28px; }
   aside { position: static; grid-row: 1; }
-  .winston { width: 180px; height: 220px; margin: 0 auto; }
+  .winston { width: 120px; height: 146px; margin: 0 auto; }
+  .facts div { grid-template-columns: 1fr; }
   .wide aside, .ask label { display: none; }
   .actions button { flex: 1 1 auto; }
   .open { grid-template-columns: minmax(0, 1fr) auto; }

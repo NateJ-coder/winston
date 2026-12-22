@@ -27,6 +27,7 @@
     name: "", style: "butler", voice: null, voicePreviewTicket: 0, voiceStop: Promise.resolve(), choices: {},
     voiceTrouble: false,  // the voice was slow or failed: captions from now on
     previewAgreed: false, // this visit only. Never saved.
+    jotted: [],           // what he put on his list in this visit
     preview: null,        // { poll, faces } while the preview is open
     m365: { signingIn: false, requested: [], mailbox: "", resource: "", result: "" },
   };
@@ -119,7 +120,8 @@
    * `look` is "arch" (Winston), "feed" (the camera preview in the same frame) or "panel" (paper sheet on the right).
    */
   function draw({ eyebrow = "", title, small = false, body = [], status = "", answers = [], look = "arch", panel = null, focus = "title" }) {
-    eyebrowNode.textContent = eyebrow;
+    const step = F.STEP[state.stage];
+    eyebrowNode.textContent = step ? `Step ${step} of ${F.STEPS}${eyebrow ? ": " + eyebrow : ""}` : eyebrow;
     titleNode.textContent = curly(title);
     point.classList.toggle("small", small);
     bodyNode.replaceChildren(...body.filter(Boolean));
@@ -172,7 +174,8 @@
     hello() {
       draw({
         title: "Welcome to Winston",
-        body: [note("The camera and microphone are off.")],
+        body: [support(`${["No", "One", "Two", "Three", "Four", "Five"][F.STEPS]} short steps, and then your day. Skip anything you like.`),
+          note("The camera and microphone are off. If you stop halfway, I’ll keep your place.")],
         answers: [primary("Continue", () => go("style"))],
         focus: "primary",
       });
@@ -208,10 +211,7 @@
       const voiceControls = R.caps.voices.length
         ? make("div", { className: "voice-picker" }, make("label", { htmlFor: "speakingVoice" }, "Speaking voice"), select, replay)
         : note(savedUnavailable ? "Your saved voice is unavailable now; I’ll keep it. Captions are available."
-          : "No speaking voices are available yet. Captions are available.");
-      const microphone = make("div", {"data-microphone": "", className: "welcome-microphone"});
-      const microphoneDetails = make("details", {className: "welcome-microphone-details"},
-        make("summary", {}, "Microphone input (optional now)"), microphone);
+          : "");
       async function example(play) {
         const ticket = ++state.voicePreviewTicket;
         const line = "“" + curly(F.EXAMPLE) + "”";
@@ -234,14 +234,12 @@
       }
       example(false);
       draw({
-        eyebrow: "Voice and personality",
+        eyebrow: "my manner",
         title: "How should I speak to you?",
         small: true,
-        body: [support("This is only how I speak. Recognising you is a separate choice."),
-          voiceControls, options, sample, microphoneDetails],
-        answers: [primary("Use these preferences", usePreferences)],
+        body: [options, voiceControls.textContent && voiceControls, sample],
+        answers: [primary("Continue", usePreferences)],
       });
-      WinstonMicrophone.mount(microphone);
     },
 
     preparing() {
@@ -256,14 +254,13 @@
       const can = R.caps.cameraPreview;
       draw({
         title: F.text(parts),
-        body: [support(F.RECOGNISE),
-          !can && note("The camera on Winston isn’t connected to this PC yet, so this can wait. You can set it up later in Setup.")],
+        body: [support(can ? F.RECOGNISE : "I’m here to keep your day in order. Two more things, and we can start.")],
         status: state.voiceTrouble ? "I’ll show my words on screen for now." : "",
         answers: can
           ? [primary("Open camera preview", () => go("face", "open")), action("Skip for now", () => skipCamera("skipped"))]
           : [primary("Continue", () => skipCamera("unavailable"))],
       });
-      narrator.say(parts, F.RECOGNISE);
+      narrator.say(parts, ...(can ? [F.RECOGNISE] : []));
     },
 
     face(sub = "closed") {
@@ -275,7 +272,7 @@
         ["What it can do", "Help me greet you. A match never approves sending email or anything sensitive."],
       ];
       const faceWords = {
-        eyebrow: "Recognising you",
+        eyebrow: "recognising you",
         title: "If you’d like, I can learn your face here on Winston.",
         small: true,
       };
@@ -288,7 +285,7 @@
           return openPreview();
         case "explain":
           draw({
-            eyebrow: "Camera preview",
+            eyebrow: "the camera",
             title: "Before I open the preview",
             small: true,
             body: [support("The picture travels from the camera on Winston, on your desk, to this screen over a private, encrypted link between the two. It isn’t recorded or saved, and nothing goes online."),
@@ -306,10 +303,10 @@
           return;
         case "saved":
           draw({
-            eyebrow: "Recognising you",
+            eyebrow: "recognising you",
             title: "Your face is saved on Winston.",
             small: true,
-            body: [support("I won’t learn it again. You can delete it any time in Setup, under Camera and voice privacy.")],
+            body: [support("I won’t learn it again. You can delete it any time in Settings, under Camera and voice privacy.")],
             answers: [primary("Continue", () => go("voiceid")), action("Check again", () => verify())],
           });
           return;
@@ -317,7 +314,7 @@
           draw({
             ...faceWords,
             body: [support(thenLine), facts(learn),
-              !R.caps.cameraPreview && note("The camera on Winston isn’t connected to this PC yet. You can set this up later in Setup.")],
+              !R.caps.cameraPreview && note("The camera on Winston isn’t connected to this PC yet. You can set this up later in Settings.")],
             answers: R.caps.cameraPreview
               ? [primary("Open camera preview", () => steps.face("open")), skip]
               : [primary("Continue", () => skipCamera("unavailable"))],
@@ -327,25 +324,17 @@
 
     voiceid() {
       if (state.choices.voiceId === "enrolled") {
-        draw({ eyebrow: "Recognising your voice", title: "Your voice is saved on Winston.", small: true,
-          body: [support("I won’t learn it again. You can delete it in Setup.")],
+        draw({ eyebrow: "recognising your voice", title: "Your voice is saved on Winston.", small: true,
+          body: [support("I won’t learn it again. You can delete it in Settings.")],
           answers: [primary("Continue", () => go("microsoft365"))] });
         return;
       }
       if (!R.caps.speakerVerification) {
-        state.choices.voiceId = "not_available";
-        draw({
-          eyebrow: "Recognising your voice",
-          title: "Recognising your voice comes later.",
-          small: true,
-          body: [support("This Winston can’t recognise voices yet, so there’s nothing to set up, and nothing was recorded."),
-            note("The voice I speak with is already chosen. What you say to me, and the voice I use, are never used to tell who you are.")],
-          answers: [primary("Continue", () => go("microsoft365"))],
-        });
-        return;
+        state.choices.voiceId = "not_available";          // nothing to set up yet, so there is nothing to show him
+        return go("microsoft365");
       }
       draw({
-        eyebrow: "Recognising your voice",
+        eyebrow: "recognising your voice",
         title: "I can also learn to recognise your voice.",
         small: true,
         body: [support("This is separate from the voice I speak with. It’s kept only on Winston, and a voice match never approves sending email or anything sensitive."),
@@ -357,24 +346,60 @@
     microsoft365() {
       const keys = selectedCapabilities();
       draw({
-        eyebrow: "Microsoft 365",
-        title: "Connect your work account",
+        eyebrow: "email and calendar",
+        title: "Shall I keep an eye on your calendar?",
         small: true,
         body: [make("p", { className: "support", id: "m365Intro" }, curly(F.m365Intro(keys))),
-          !R.connected && note("Microsoft 365 can be connected when Welcome is opened from the Winston app. You can also do it later in Setup.")],
+          !R.connected && note("Microsoft 365 can be connected when Welcome is opened from the Winston app. You can also do it later in Settings.")],
+        // Until he has signed in, the one strong button on the page is Connect.
         status: state.m365.signingIn ? "Waiting for Microsoft sign-in. I’ll stay quiet until it’s done." : state.m365.result,
-        answers: [primary("Continue", () => go("feedback"))],
+        answers: [microsoftNext()],
         look: "panel", panel: "m365",
       });
       if (!state.m365.signingIn && !state.m365.result) narrator.say(F.m365Intro(keys));
     },
 
+    /** The first things on his list, so Today is his from the start. */
+    day() {
+      const list = make("ul", { className: "jotted" });
+      const box = make("input", { type: "text", maxLength: 200, placeholder: "Phone the plumber on Friday" });
+      box.setAttribute("aria-label", "Something you need to do");
+      const show = () => {
+        list.replaceChildren(...state.jotted.map(text => make("li", {}, curly(text))));
+        answersNode.replaceChildren(primary(state.jotted.length ? "Continue" : "Skip for now", () => go("feedback")));
+      };
+      const form = make("form", { className: "jot" }, box, make("button", { type: "submit", className: "second" }, "Add"));
+      form.onsubmit = async event => {
+        event.preventDefault();
+        const text = box.value.trim();
+        if (!text) return box.focus();
+        try {
+          const task = R.connected ? (await R.addTask(text)).task : { text };
+          const added = task.text + (task.due_at ? ", " + new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(task.due_at)) : "");
+          state.jotted.push(added);
+          box.value = "";
+          statusNode.textContent = R.connected ? "It’s on your list." : "This is a preview, so it isn’t saved.";
+          show();
+        } catch (error) { statusNode.textContent = error.message; }
+        box.focus();
+      };
+      draw({
+        eyebrow: "your day",
+        title: "What’s on your mind today?",
+        small: true,
+        body: [support("Give me two or three things. I’ll put them in order and keep track, so you don’t have to."), form, list],
+      });
+      show();
+      box.focus({ preventScroll: true });
+      if (!state.jotted.length) narrator.say("What's on your mind today? Give me two or three things, and I'll keep track of them.");
+    },
+
     feedback() {
       const line = "If something goes wrong, or you have an idea, tell me “Just let Nate know” and what you’d like him to hear.";
       draw({
-        eyebrow: "Keeping in touch",
+        eyebrow: "if something’s wrong",
         title: "Just let Nate know.",
-        body: [support(line), note("Try “Just let Nate know the screen picker covered the total.” You can type it in Ask Winston or message me on WhatsApp. Include only what you want Nate to see.")],
+        body: [support(line), note("Type it in Ask Winston at the bottom of Today, or send it to me on WhatsApp.")],
         answers: [primary("Got it", () => go("finish"))],
       });
       narrator.say(line);
@@ -385,16 +410,21 @@
       const name = state.name;
       draw({
         eyebrow: "All set",
-        title: name ? `That’s everything, ${name}.` : "That’s everything.",
+        title: name ? `You’re all set, ${name}.` : "You’re all set.",
         small: true,
-        body: [support("Here’s what we chose. You can change any of it later: Setup has your connections and camera, and Personalise has my voice, toolbox, taps and desk.")],
-        // Personalise can be opened before finishing; Welcome reopens here afterwards.
-        answers: [primary("Finish", finish), action("Personalise more", () => { location.href = "personalise.html"; })],
+        body: [support("You can change any of this in Settings.")],
+        answers: [primary("Start my day", finish)],
         look: "panel", panel: "summary",
       });
-      narrator.say("That's everything. Choose Finish whenever you're ready, and I'll take you to Today.");
+      narrator.say("You're all set. Choose Start my day whenever you're ready.");
     },
   };
+
+  /** Under the sign-in panel: a quiet way past it, or Continue once he's in. */
+  function microsoftNext() {
+    if (state.choices.microsoft365 === "connected") return primary("Continue", () => go("day"));
+    return action("Skip for now", () => { state.choices.microsoft365 = "skipped"; go("day"); });
+  }
 
   /** Moves to a step. Leaving a step stops its narration and anything it had open. */
   function go(stage, sub) {
@@ -503,7 +533,7 @@
     stopPreview();                                   // enrollment needs the camera to itself
     state.busy = true;
     state.sub = "capturing";
-    draw({ eyebrow: "Recognising you", title: "Hold still for a moment", small: true, look: "feed",
+    draw({ eyebrow: "recognising you", title: "Hold still for a moment", small: true, look: "feed",
       body: [make("p", { className: "support" }, make("span", { className: "working" }, "Learning your face. This takes a few seconds."))] });
     feedNote.textContent = "Capturing…";
     cameraOn.hidden = false;
@@ -525,7 +555,7 @@
     stopPreview();
     state.busy = true;
     state.sub = "verifying";
-    draw({ eyebrow: "Recognising you", title: "Now one fresh check", small: true, look: "feed",
+    draw({ eyebrow: "recognising you", title: "Now one fresh check", small: true, look: "feed",
       body: [make("p", { className: "support" }, make("span", { className: "working" }, "Look towards Winston for a moment."))] });
     feedNote.textContent = "Checking…";
     cameraOn.hidden = false;
@@ -541,9 +571,9 @@
     remember("face");
     state.sub = "done";
     draw({
-      eyebrow: "Recognising you",
+      eyebrow: "recognising you",
       title: "I recognise you.",
-      body: [support("Your face is saved on Winston. You can delete it any time in Setup, under Camera and voice privacy.")],
+      body: [support("Your face is saved on Winston. You can delete it any time in Settings, under Camera and voice privacy.")],
       answers: [primary("Continue", () => go("voiceid"))],
     });
     narrator.say("I recognise you.");
@@ -553,7 +583,7 @@
     state.sub = "trouble";
     const retry = phase === "verify" || faceSaved() ? () => verify() : phase === "enroll" ? () => capture() : () => openPreview();
     draw({
-      eyebrow: "Recognising you",
+      eyebrow: "recognising you",
       title: "Let’s try that again",
       small: true,
       look: "feed",
@@ -567,7 +597,7 @@
     if (state.busy || state.choices.voiceId === "enrolled") return;
     narrator.stop();
     state.busy = true;
-    draw({ eyebrow: "Recognising your voice", title: "Listening on Winston", small: true,
+    draw({ eyebrow: "recognising your voice", title: "Listening on Winston", small: true,
       body: [make("p", { className: "support" }, make("span", { className: "working" }, "Follow the prompt on Winston. This page records nothing."))] });
     let result;
     try { result = await R.speaker.enroll(); } catch (error) { result = { status: "unavailable", reason: String(error.message || error) }; }
@@ -576,14 +606,14 @@
     if (result.status === "enrolled" || result.status === "match") {
       state.choices.voiceId = "enrolled";
       remember("voiceid");
-      draw({ eyebrow: "Recognising your voice", title: "Done. I’ll know your voice.", small: true,
-        body: [support("It’s saved only on Winston, and you can delete it in Setup.")],
+      draw({ eyebrow: "recognising your voice", title: "Done. I’ll know your voice.", small: true,
+        body: [support("It’s saved only on Winston, and you can delete it in Settings.")],
         answers: [primary("Continue", () => go("microsoft365"))] });
       narrator.say("Done. I'll know your voice.");
       return;
     }
     const instruction = "I couldn’t learn your voice just then. Find a quiet moment, then try again.";
-    draw({ eyebrow: "Recognising your voice", title: "Let’s try that again", small: true, body: [support(instruction)],
+    draw({ eyebrow: "recognising your voice", title: "Let’s try that again", small: true, body: [support(instruction)],
       answers: [primary("Retry", learnVoice), action("Skip for now", () => { state.choices.voiceId = "skipped"; go("microsoft365"); })] });
     narrator.say(instruction);
   }
@@ -611,7 +641,7 @@
     m365Root.querySelector("[data-m365-skip]")?.addEventListener("click", () => {
       if (state.stage !== "microsoft365") return;
       state.choices.microsoft365 = state.choices.microsoft365 === "connected" ? "connected" : "skipped";
-      go("feedback");
+      go("day");
     });
     m365Root.addEventListener("m365:status", event => {
       const status = event.detail || {};
@@ -644,13 +674,13 @@
     remember("microsoft365");
     if (state.stage === "microsoft365") {
       statusNode.textContent = curly(line);
+      answersNode.replaceChildren(microsoftNext());
       narrator.say(line);
     }
   }
 
   // ------------------------------------------------------------ the summary, and Finish
   const DESK_DEFAULTS = { idleMinutes: 15, briefingMorning: "09:00", briefingEvening: "17:30", display: "ask" };
-  const DISPLAY = { ask: "Ask each time", main: "Main screen", second: "Second screen", extend: "Extend when I ask" };
   function settingsToSave() {
     const s = F.style(state.style);
     const personality = Toolbox.PERSONALITIES.find(p => p.id === s.id) || Toolbox.PERSONALITIES[0];
@@ -672,32 +702,27 @@
   }
   function drawSummary() {
     const settings = settingsToSave();
-    const taps = state.saved.taps || {};
-    const tapText = Toolbox.GESTURES.map(g => {
-      const id = typeof taps[g.id] === "string" ? taps[g.id] : taps[g.id]?.action || g.start;
-      return `${g.name}: ${Toolbox.action(id).name}`;
-    }).join("; ");
     const camera = {
       enrolled: "Your face is saved on Winston and checked.",
-      enrolled_unverified: "Your face is saved on Winston; the check can be repeated in Setup.",
-      skipped: "Not now. You can set it up in Setup.",
-      unavailable: "Winston’s camera isn’t connected to this PC yet.",
+      enrolled_unverified: "Your face is saved on Winston; the check can be repeated in Settings.",
+      skipped: "Not now. You can set it up in Settings.",
+      unavailable: "Later. My camera isn’t connected to this PC yet.",
     }[state.choices.camera] || "Not set up.";
     const voiceId = { enrolled: "Saved on Winston.", skipped: "Not now.", not_available: "Not available on this Winston yet." }[state.choices.voiceId] || "Not set up.";
     const signedIn = (state.m365.last?.accounts || R.status?.microsoft365?.accounts || []).filter(a => a.state === "signed_in").map(a => a.mailbox);
-    const microsoft = signedIn.length ? "Connected: " + signedIn.join(", ") : { skipped: "Skipped. Connect any time in Setup." }[state.choices.microsoft365] || "Not connected. Connect any time in Setup.";
+    const microsoft = signedIn.length ? "Connected: " + signedIn.join(", ") : { skipped: "Skipped. Connect any time in Settings." }[state.choices.microsoft365] || "Not connected. Connect any time in Settings.";
     const w = settings.wake;
     const rows = [
       ["How I speak", (Toolbox.PERSONALITIES.find(p => p.id === settings.personality.id)?.name || "") +
         (R.caps.voices.find(v => v.id === state.voice?.id)?.name ? ", " + R.caps.voices.find(v => v.id === state.voice.id).name : "") +
         (R.caps.narration && !state.voiceTrouble ? "" : ", with captions")],
       ["Recognising you", camera],
-      ["Your voice", voiceId],
-      ["Microsoft 365", microsoft],
-      ["Taps", tapText],
-      ["Privacy", (settings.privacy.cameraChecks ? "Camera checks on after a tap. " : "Camera checks off. ") + "A face or voice match never approves anything sensitive."],
-      ["Desk", `Rest after ${w.idleMinutes} minutes. Briefings at ${w.briefingMorning} and ${w.briefingEvening}. Presentation screen: ${DISPLAY[w.display] || w.display}.`],
-    ];
+      state.choices.voiceId === "enrolled" && ["Your voice", voiceId],
+      ["Email and calendar", microsoft],
+      state.jotted.length > 0 && ["Your list", `${state.jotted.length} ${state.jotted.length === 1 ? "thing" : "things"} to start with`],
+      ["Briefings", `At ${w.briefingMorning} and ${w.briefingEvening}`],
+      ["Tap my head", "Once to talk to me, twice for Today, three times to show me something on your screen."],
+    ].filter(Boolean);
     $("summary").replaceChildren(...rows.map(([term, text]) => make("div", {}, make("dt", {}, term), make("dd", {}, curly(text)))));
   }
   async function finish() {
@@ -712,7 +737,7 @@
       console.error("welcome-finish", error);
       state.busy = false;
       drawControls();
-      statusNode.textContent = "I couldn’t save your choices just now. Please choose Finish again.";
+      statusNode.textContent = "I couldn’t save your choices just now. Please try once more.";
       return;
     }
     // Today: the worker serves it at /Desk/. Opened any other way, it's the desk page beside this folder.
@@ -723,7 +748,9 @@
   backButton.onclick = () => {
     if (state.busy) return;
     const from = state.stage;
-    const to = from === "voiceid" && ["unavailable"].includes(state.choices.camera) ? "intro" : F.previous(from);
+    let to = F.previous(from);                       // back over the steps he was never shown
+    if (to === "voiceid" && !R.caps.speakerVerification) to = "face";
+    if (to === "face" && state.choices.camera === "unavailable") to = "intro";
     go(to, to === "face" ? (faceSaved() ? "saved" : "closed") : undefined);
   };
   muteButton.onclick = () => {

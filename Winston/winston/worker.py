@@ -68,7 +68,7 @@ class JobCancelled(azores.JobError):
 
 STATE_LABELS = {
     "starting": "Starting…",
-    "not_setup": "Not set up — open Setup",
+    "not_setup": "Not set up — open Settings",
     "connecting": "Connecting…",
     "connected": "Connected",
     "reconnecting": "Connection lost — retrying",
@@ -809,12 +809,12 @@ class JobContext:
     def root_path(self, root_id) -> Path:
         r = self.w.cfg.get("roots").get(root_id)
         if not r:
-            raise azores.FolderUnavailable("No folder chosen yet — choose the documents folder in Setup")
+            raise azores.FolderUnavailable("No folder chosen yet — choose the documents folder in Settings")
         p = Path(r["path"])
         if not p.is_dir():
             raise azores.FolderUnavailable(
                 f"Folder “{r['label']}” is not available (renamed, moved or disconnected). "
-                "Choose it again in Setup — the job will continue automatically.")
+                "Choose it again in Settings — the job will continue automatically.")
         return p
 
     def _checkpoint(self):

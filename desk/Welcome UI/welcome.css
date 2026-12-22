@@ -138,19 +138,15 @@ h1, p, dl, dd, figure { margin: 0; }
   .working::before { animation: none; border-right-color: currentColor; opacity: .6; }
 }
 
-/* Opens over the arch, not above the answers: this page never scrolls, so it must not push the button away. */
-.welcome-microphone { position: absolute; left: calc(874 * var(--u)); top: 0; width: calc(400 * var(--u)); max-height: calc(100cqh - 204 * var(--u)); overflow: auto;
-  color: var(--ink); font: 16px/1.4 var(--sans); padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: #fffdf8; }
-.welcome-microphone-details { margin-top: 12px; }
-.welcome-microphone-details > summary { cursor: pointer; color: var(--ivory); font-weight: 600; }
-.welcome-microphone fieldset { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; }
-.welcome-microphone .radio-row { display: flex; align-items: flex-start; gap: 9px; padding: 5px 0; color: var(--ink); }
-.welcome-microphone .radio-row input { width: 18px; min-height: 0; margin-top: 3px; }
-.welcome-microphone .radio-row span { display: grid; }
-.welcome-microphone small, .welcome-microphone .muted { color: var(--muted); font-size: 14px; }
-.surface .welcome-microphone .button { min-height: 44px; padding: 0 16px; border: 1px solid #39271f; border-radius: 10px; font: 600 16px var(--sans); white-space: normal; }
-.surface .welcome-microphone .button.primary { color: #fff; background: #39271f; box-shadow: none; }
-.welcome-microphone select { display: block; width: 100%; min-height: 44px; margin-top: 4px; }
-.welcome-microphone .row { display: flex; gap: 8px; flex-wrap: wrap; }
-.welcome-microphone .mic-meter { height: 12px; margin-top: 8px; overflow: hidden; border: 1px solid #b9ab9d; border-radius: 999px; background: #e7ddd1; }
-.welcome-microphone .mic-meter span { display: block; width: 0; height: 100%; background: var(--ok, #55795a); transition: width .09s linear; }
+/* What's on your mind today */
+.jot { display: flex; gap: calc(16 * var(--u)); margin-top: calc(26 * var(--u)); }
+.jot input { flex: 1; min-width: 0; min-height: calc(66 * var(--u)); padding: 0 calc(24 * var(--u)); border: 0; border-radius: calc(10 * var(--u)); color: var(--ink); background: var(--paper); font: 400 max(18px, 28 * var(--u)) var(--sans); }
+.jot input::placeholder { color: var(--muted); opacity: 1; }
+.surface .jot button { padding: 0 calc(30 * var(--u)); border: 1px solid rgb(245 236 220 / .8); border-radius: calc(10 * var(--u)); }
+.surface .jot button:hover { background: rgb(245 236 220 / .12); text-decoration: none; }
+.jotted { max-height: calc(190 * var(--u)); margin: calc(18 * var(--u)) 0 0; padding: 0; overflow: auto; list-style: none; font-size: max(18px, 28 * var(--u)); line-height: 1.5; }
+.jotted li::before { content: "✓  "; color: rgb(var(--amber)); }
+
+/* Microsoft 365: one sentence, and the full list of choices one click away. */
+.sheet .m365-sum { margin: 1em 0 .4em; color: var(--ink); }
+.sheet .m365-more summary { min-height: 44px; padding: 8px 0; cursor: pointer; font-weight: 600; }

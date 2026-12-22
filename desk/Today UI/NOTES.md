@@ -1,8 +1,19 @@
 # The home screen
 
-`desk/index.html` is Winston's home screen. It opens the walkthrough first if that hasn't been finished on the device. Until the real briefing is connected, everything on it is invented, and nothing is saved: reloading starts again.
+`desk/index.html` is Winston's home screen. Opened by the Winston app it is **live** (22 December 2026): his own list, his appointments and Winston's work, all kept on his PC. `Winston/winston/day.py` supplies it and saves every change.
 
-Serve `desk/` and open it in a browser. It opens on the busy sample during the day. The "Sample data" label stays until the real briefing is connected.
+Opened any other way (serve `desk/` in a browser), it shows invented days under a "Sample data" label and saves nothing.
+
+## What is live
+
+- **Tasks**, in `tasks.db` in Winston's data folder. "Later" hides a task until tomorrow and leaves its due date alone. "I'm waiting on" takes it off today.
+- **What Winston asks him**: approvals and troubleshooting questions come first on Today, one at a time, with every detail listed. A request that ran out isn't offered again; Winston says so once.
+- **Winston's work**: what he's doing and has done, in plain words.
+- **Appointments**, once he has signed in to Microsoft with "See your appointments". Read every 5 minutes, never saved. Not yet tried on a real calendar.
+- **Find a file**: searches the folders Winston may use and opens the file. Programs are only ever shown in their folder.
+- **Ask Winston** understands "remind me to…" with a plain date at the end, "find…", "Just let Nate know…" and questions about what he can do. For anything else he says he can't answer here yet, and offers to put it on the list.
+
+The Calendar page appears once a calendar is connected. The Email page is only in the sample: nothing real feeds it yet.
 
 **Developer preview:** `index.html?preview` adds switches for a quiet or very busy day, the time of day (including the morning briefing), and something urgent.
 
@@ -28,17 +39,14 @@ The previous home screen is in `desk/Old UI/`. Nothing uses it, so it can be del
 | --- | --- |
 | `../index.html`, `today.css` | The page and its look |
 | `today.js` | What shows when, and the buttons |
+| `Winston/winston/day.py` | The real day behind it. Tested by `Winston/tests/test_day.py` |
 | `winston.js` | 3D Winston. He needs internet for now; without it, his picture shows |
 | `make_sample.py` | Makes `sample-days.js`, using the real priority rules in temporary stores |
 
-## Connecting it later
+## Not connected yet
 
-- `day.brief` has the same shape as `brief()` in `core/winston_core/priorities.py`, so the real briefing can replace it.
-- Events, email, finished work and suggestions need their own sources. Their sample shapes are in `make_sample.py`.
-- Done, Later and "Is this still needed?" must be saved through the task store.
-- The clock is fixed for each time of day. Use the real time.
-- The Ask bar, "Yes please" and "Remind me in 10 minutes" only show a message.
+- Tasks from email, WhatsApp, voice and cases. The Pi can't add to this list yet, so "remind me" by voice doesn't reach it.
+- Emails that need an answer, and suggestions.
+- Urgent interruptions, and "Remind me in 10 minutes". Both are only in the sample.
 
-## Fix before urgent items can interrupt
-
-The priority rules treat any task containing "fire" as a safety matter. "Renew the fire extinguisher contract" was ranked urgent, so it would interrupt. The rules were not changed here.
+"Renew the fire extinguisher contract" is no longer ranked as a fire: see `NOT_DANGER` in `priorities.py`.

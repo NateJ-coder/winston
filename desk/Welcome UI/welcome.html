@@ -39,17 +39,14 @@
 
     <aside class="sheet" id="sheet" aria-label="Details" hidden>
       <div id="m365Panel" hidden>
-        <h2>Microsoft 365</h2>
         <!-- The existing Microsoft 365 component. Its hooks and behaviour belong to m365.js; Welcome only listens. -->
         <div data-m365>
-          <p>Optional. Connect Outlook, Calendar, OneDrive, SharePoint or selected Teams resources. Microsoft opens its own secure sign-in; Winston saves the connection only on this PC.</p>
-          <label>Account or mailbox<select data-m365-account></select></label>
+          <label>Which account?<select data-m365-account></select></label>
           <div data-m365-details></div>
           <ul data-m365-accounts></ul>
           <div class="m365-actions">
             <button class="button main" type="button" data-m365-connect disabled>Connect Microsoft 365</button>
-            <button class="button" type="button" data-m365-verify>Verify selected access</button>
-            <button class="button" type="button" data-m365-skip>Skip for now</button>
+            <button class="button" type="button" data-m365-skip hidden>Skip for now</button>
           </div>
           <p role="status" data-m365-status>Open the Winston app to connect.</p>
         </div>
@@ -57,9 +54,6 @@
       <div id="summaryPanel" hidden>
         <h2>What we chose</h2>
         <dl id="summary"></dl>
-        <div class="links">
-          <a href="personalise.html">Personalise more: voice, toolbox, taps and desk</a>
-        </div>
       </div>
     </aside>
 

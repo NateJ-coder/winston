@@ -7,7 +7,9 @@ Keep real file names, folder paths and passwords out of this file.
 ## The walkthrough
 
 **Redesigned 7 December 2026.** `welcome.html` is now the short first-run Welcome: hello, voice and personality,
-introduction, face (optional), voice recognition (only when it exists), Microsoft 365, and Finish. See `HANDOFF.md` for
+introduction, face (optional), voice recognition (only when it exists), Microsoft 365, the first things on his list,
+"Just let Nate know", and Finish. **Shortened 22 December:** it counts five steps, skips any step that isn't possible yet,
+and leaves the microphone and the exact Microsoft choices to Settings. See `HANDOFF.md` for
 the sequence, what is live, the runtime events still to wire, and the preview fixtures.
 
 The longer walkthrough below now lives in `personalise.html`, the screen for making Winston his own. It can be reopened

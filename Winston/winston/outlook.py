@@ -376,7 +376,7 @@ class Microsoft365:
                     raise TemporaryConnectionProblem("Microsoft is temporarily unavailable. Please retry.")
                 if error in (None, "invalid_grant", "interaction_required", "login_required", "consent_required"):
                     raise SignInRequired("Microsoft requires sign-in or consent for this capability.")
-                raise ConnectionProblem("Microsoft could not renew access. Check the app configuration in Setup.")
+                raise ConnectionProblem("Microsoft could not renew access. Check the app configuration in Settings.")
             with self.lock:
                 if not owner or self.registry.get(account_id) is not owner:
                     raise ConnectionProblem("The Microsoft connection changed. Please retry.")
@@ -602,6 +602,25 @@ class Microsoft365:
             "state": "verified",
             "result": result,
         }
+
+    def calendar_account(self):
+        """The first signed-in mailbox whose calendar he agreed to share, or None."""
+        with self.lock:
+            return next((item["mailbox"] for _, item in sorted(self.registry.items())
+                         if item.get("state") == "signed_in"
+                         and {"calendar_read", "calendar_write"} & set(item.get("capabilities") or {})), None)
+
+    def appointments(self, mailbox, start, end):
+        """Subject, time and place only, which is all Calendars.ReadBasic allows. Nothing is saved."""
+        account_id = _account_key(mailbox.casefold())
+        with self.lock:
+            asked = set((self.registry.get(account_id) or {}).get("capabilities") or {})
+        capability = "calendar_read" if "calendar_read" in asked else "calendar_write"
+        token = self._token(account_id, CAPABILITIES[capability]["scopes"])
+        return graph(token, "/users/" + quote(mailbox, safe="@.") + "/calendarView", {
+            "startDateTime": start.isoformat(), "endDateTime": end.isoformat(), "$top": "50",
+            "$orderby": "start/dateTime", "$select": "subject,start,end,location,isAllDay,isCancelled",
+        }).get("value", [])
 
     def check_one(self, mailbox=MAILBOX):
         """Pin one mailbox item per account. Repeated checks reuse its ID."""

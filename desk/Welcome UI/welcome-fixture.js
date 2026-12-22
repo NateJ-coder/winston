@@ -112,6 +112,7 @@ const WelcomeFixture = (() => {
       return { complete: true, stage: "finish", settings: db.settings };
     },
     async "welcome-settings"() { return db.settings; },
+    async "day-add"(body) { return { handled: true, task: { id: String(Math.random()), text: body.text, due_at: null } }; },
     async "voice-prepare"() { await wait(600); return { ok: true }; },
     async "voice-say"(body) { await wait(Math.max(1200, 55 * String(body.text || "").length)); return { ok: true, simulated: true }; },
     async "voice-stop"() { return { ok: true }; },

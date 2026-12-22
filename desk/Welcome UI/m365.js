@@ -23,8 +23,26 @@
     return data;
   }
 
+  // What each choice means to him. Anything not listed keeps Microsoft's own wording.
+  const PLAIN = {
+    outlook_index: "See your list of emails: who, about what, and when", outlook_read: "Read your emails",
+    outlook_draft: "Prepare drafts for you to check", outlook_send: "Send an email, after you say yes each time",
+    calendar_read: "See your appointments: what, when and where", calendar_write: "Book meetings, after you say yes each time",
+    onedrive: "Read the OneDrive folder you choose", sharepoint: "Read the SharePoint folder you choose",
+    teams_chat: "Read the Teams chat you choose", teams_channel: "Read the Teams channel you choose",
+  };
   function capabilityList(catalog) {
-    detail.replaceChildren();
+    const more = document.createElement("details");
+    more.className = "m365-more";
+    more.innerHTML = "<summary>Choose exactly what I may use</summary>";
+    const sum = document.createElement("p");
+    sum.className = "m365-sum";
+    const say = () => {
+      const chosen = [...detail.querySelectorAll("input[type=checkbox]:checked")].map(x => (PLAIN[x.value] || x.value).split(":")[0].split(",")[0]);
+      sum.textContent = chosen.length ? "I'd be able to: " + chosen.map(x => x[0].toLowerCase() + x.slice(1)).join("; ") + "." : "Nothing is chosen yet.";
+    };
+    detail.replaceChildren(sum, more);
+    detail.addEventListener("change", say);
     const groups = [
       ["Outlook", ["outlook_index", "outlook_read", "outlook_draft", "outlook_send"]],
       ["Calendar", ["calendar_read", "calendar_write"]],
@@ -42,17 +60,15 @@
         input.type = "checkbox";
         input.value = key;
         input.checked = ["outlook_index", "calendar_read"].includes(key);
-        label.append(input, " " + capability.label);
-        if (["outlook_send", "calendar_write"].includes(key)) {
-          label.append(document.createElement("br"), " Requires a separate Winston confirmation.");
-        }
+        label.append(input, " " + (PLAIN[key] || capability.label));
         fieldset.append(label);
       });
-      detail.append(fieldset);
+      more.append(fieldset);
     });
     const resource = document.createElement("label");
-    resource.innerHTML = "Microsoft folder, site, chat or channel link (only if selected)<input type=text data-m365-resource placeholder='Paste a familiar Microsoft link'>";
-    detail.append(resource);
+    resource.innerHTML = "Link to that folder, chat or channel, if you chose one<input type=text data-m365-resource placeholder='Paste the link here'>";
+    more.append(resource);
+    say();
   }
 
   function render(data) {
@@ -62,7 +78,7 @@
     if (!account.options.length) account.replaceChildren(...catalog.accounts.map(item => {
       const option = document.createElement("option");
       option.value = item.label;
-      option.textContent = item.label + (item.kind === "primary" ? " · first account" : " · check for alias/shared access");
+      option.textContent = item.label + (item.kind === "primary" ? "" : " (second mailbox)");
       return option;
     }));
     data.accounts.forEach(saved => {
@@ -70,7 +86,8 @@
       const verified = Object.values(saved.capabilities || {}).filter(x => x.state === "verified").length;
       const disconnect = document.createElement("button");
       disconnect.type = "button";
-      disconnect.textContent = "Disconnect " + saved.mailbox;
+      disconnect.textContent = "Disconnect";
+      disconnect.setAttribute("aria-label", "Disconnect " + saved.mailbox);
       disconnect.onclick = () => refresh("microsoft365-disconnect", {mailbox: saved.mailbox});
       // Hosts style the three states by shape and colour; the first word says it as well.
       row.dataset.state = saved.waiting ? "waiting" : saved.state === "signed_in" ? "ok" : "attention";
@@ -80,19 +97,19 @@
       const word = saved.waiting ? "Connecting" : warmLabels[saved.readiness] ||
         (saved.state === "signed_in" ? "Sign-in saved" : "Needs attention");
       const label = document.createElement("span");
-      label.append(document.createElement("strong"), ` ${saved.mailbox}: ${saved.state.replaceAll("_", " ")}; ${verified} verified `);
+      label.append(document.createElement("strong"), ` ${saved.mailbox}` + (verified ? `, ${verified} checked ` : " "));
       label.firstChild.textContent = word + " ·";
       row.append(label, disconnect);
       if (saved.sample_check) {
         const proof = document.createElement("small");
         const labels = {
-          passed: "Inbox check passed. Winston read and rechecked the same message’s metadata.",
-          empty: "Inbox access confirmed. The inbox is empty.",
-          pending: "Winston will check one message’s metadata automatically.",
+          passed: "I can see your inbox.",
+          empty: "I can see your inbox. It's empty.",
+          pending: "I'll check your inbox in a moment.",
         };
         proof.textContent = labels[saved.sample_check] || "";
         if (saved.sample_check === "pending" && ["check_setup", "needs_sign_in"].includes(saved.readiness)) {
-          proof.textContent = "Inbox check needs attention. Reconnect this account in Setup to try again.";
+          proof.textContent = "I can't see your inbox yet. Connect this account again.";
         }
         row.append(proof);
       }
@@ -104,11 +121,11 @@
       accounts.append(row);
     });
     status.textContent = data.browser_pending
-      ? "Finish Microsoft sign-in in the browser, then return here."
-      : data.working ? "Checking your saved Microsoft connection."
+      ? "Finish signing in on the Microsoft page, then come back here."
+      : data.working ? "Checking your Microsoft sign-in."
       : data.accounts.some(saved => saved.state === "signed_in")
-        ? "Microsoft 365 connections are saved on this PC. Each account’s checks appear below."
-        : "Optional. Sign in with Microsoft to connect the work services you choose. Winston can't see your Outlook or Calendar until you connect.";
+        ? "Your sign-in is saved on this PC only."
+        : "I can't see your email or calendar until you connect.";
     connect.disabled = data.working;
   }
 
@@ -144,7 +161,7 @@
     const resource = detail.querySelector("[data-m365-resource]").value;
     refresh("microsoft365-verify", {mailbox: account.value, capability, resource});
   };
-  skip.onclick = () => { status.textContent = "Microsoft 365 stays disconnected. You can connect later in Setup."; };
+  skip.onclick = () => { status.textContent = "That's fine. You can connect any time in Settings."; };
   refresh("microsoft365-status");
   addEventListener("pagehide", () => clearTimeout(timer));
 })();

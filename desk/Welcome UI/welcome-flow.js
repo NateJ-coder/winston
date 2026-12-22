@@ -2,7 +2,9 @@
 // welcome.js draws it; welcome-runtime.js talks to Winston.
 const WelcomeFlow = (() => {
   /** Saved stages, in order. "preparing" sits between style and intro but is never saved. */
-  const STAGES = ["hello", "style", "intro", "face", "voiceid", "microsoft365", "feedback", "finish"];
+  const STAGES = ["hello", "style", "intro", "face", "voiceid", "microsoft365", "day", "feedback", "finish"];
+  /** What he sees as steps. Recognising his face and voice is one step, and is skipped when it isn't possible yet. */
+  const STEP = { style: 1, intro: 2, face: 2, voiceid: 2, microsoft365: 3, day: 4, feedback: 5 }, STEPS = 5;
 
   /** The same three manners as toolbox.js; voice is selected separately. */
   const STYLES = [
@@ -82,8 +84,8 @@ const WelcomeFlow = (() => {
 
   function m365Intro(keys) {
     const asked = topics(keys);
-    const first = asked.length ? `You've asked me to help with ${list(asked)}. ` : "Choose what I may help with. ";
-    return first + "When you're ready, choose Connect Microsoft 365. Microsoft will open a window for you to sign in. I'll wait here.";
+    const first = asked.length ? `I can help with ${list(asked)}. ` : "Choose what I may help with. ";
+    return first + "Choose Connect Microsoft 365, and Microsoft will open a window for you to sign in. I'll wait here.";
   }
 
   /**
@@ -93,8 +95,8 @@ const WelcomeFlow = (() => {
   function m365Result(account, checks = {}) {
     if (!account || account.state !== "signed_in") {
       const message = String(account?.message || "");
-      if (/did not finish|cancel/i.test(message)) return "Sign-in didn't finish. That's fine. You can try again now, or later from Setup.";
-      return "I couldn't connect Microsoft 365 just then. You can try again now, or later from Setup.";
+      if (/did not finish|cancel/i.test(message)) return "Sign-in didn't finish. That's fine. You can try again now, or later from Settings.";
+      return "I couldn't connect Microsoft 365 just then. You can try again now, or later from Settings.";
     }
     const good = [], admin = [], other = [];
     for (const [group, word] of PHRASES) {
@@ -109,8 +111,8 @@ const WelcomeFlow = (() => {
     const parts = [];
     if (good.length) parts.push(`${cap(list(good))} ${good.length > 1 ? "are" : "is"} connected.`);
     if (admin.length) parts.push(`${cap(list(admin))} ${admin.length > 1 ? "need" : "needs"} your administrator's approval.`);
-    if (other.length) parts.push(`I couldn't check ${list(other)} yet. You'll find ${other.length > 1 ? "them" : "it"} in Setup.`);
-    return parts.length ? parts.join(" ") : "You're signed in to Microsoft 365. I'll check each service in Setup.";
+    if (other.length) parts.push(`I couldn't check ${list(other)} yet. You'll find ${other.length > 1 ? "them" : "it"} in Settings.`);
+    return parts.length ? parts.join(" ") : "You're signed in to Microsoft 365. I'll check each service in Settings.";
   }
 
   // ------------------------------------------------------------ resuming
@@ -129,7 +131,7 @@ const WelcomeFlow = (() => {
   /** A caption needs this long on screen when there is no voice to time it. */
   const readingTime = line => Math.max(1800, Math.min(9000, 62 * String(line).length));
 
-  return { STAGES, STYLES, EXAMPLE, RECOGNISE, FACE_LINE, style, voiceChoice, greeting, text, faceOutcome, previewHint,
+  return { STAGES, STEP, STEPS, STYLES, EXAMPLE, RECOGNISE, FACE_LINE, style, voiceChoice, greeting, text, faceOutcome, previewHint,
     topics, m365Intro, m365Result, resumeAt, next, previous, readingTime };
 })();
 if (typeof module === "object") module.exports = WelcomeFlow;

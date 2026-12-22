@@ -284,7 +284,7 @@ def main():
             helper._execute({"kind": "select_screen", "payload": {}})
             denied = False
         except RuntimeError as exc:
-            denied = "disabled in Setup" in str(exc)
+            denied = "disabled in Settings" in str(exc)
     check("disabled screen access opens no crosshair", denied and not select.called)
 
     passed = sum(ok for _, ok, _ in RESULTS)

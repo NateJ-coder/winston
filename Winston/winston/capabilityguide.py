@@ -26,7 +26,7 @@ WALKS = {
     "screen_observe": ("screenshot|screen shot|look at my screen",
                        "Ask for one screen capture and specify which display to use. Approve the capture when prompted.", ""),
     "outlook_confirmed_send": ("send an email|send email|send mail|send a draft|send an attachment|send an e mail|send emails",
-                               "Connect the sending mailbox in Setup → Microsoft 365. Prepare the draft, review the sender, recipients, text and attachments, then confirm the exact version in Winston.", ""),
+                               "Connect the sending mailbox in Settings → Microsoft 365. Prepare the draft, review the sender, recipients, text and attachments, then confirm the exact version in Winston.", ""),
     "azores_financials_draft": ("attach a report|attach a file|draft an email|email draft|financial statements|azores report",
                                "Try “Find the Azores report.” Choose the year, then open the unsent draft and inspect its attachment.", ""),
     "doc_search": ("find a file|find a document|find a report|search for files|search files",
@@ -36,11 +36,11 @@ WALKS = {
     "file_ocr": ("read a scan|read a scanned|ocr",
                  "Choose the scanned image or PDF from an approved folder and approve local OCR.", ""),
     "lookup": ("research|look something up|lookup|look up|citations",
-               "In Winston’s Home, choose Open Lookup, enter your question, then select a claim to see its supporting passage.", "desk"),
+               "Open Find a file, choose Look up a fact instead, enter your question, then select a claim to see its supporting passage.", "desk"),
     "Fixed touch gestures": ("touch pad|touch controls|tap controls|double tap|three taps|get your attention",
-                             "Open Setup → Try the four gestures. One tap controls listening or interrupts speech, two open Today or a briefing, three select the screen, and a hold asks about meeting recording.", "desk"),
+                             "Open Settings → Tapping my head. One tap controls listening or interrupts speech, two open Today or a briefing, three select the screen, and a hold asks about meeting recording.", "desk"),
     "Windows microphone routing": ("microphone|change mic|test my mic|default input",
-                                   "Open Setup → Microphone. Choose Follow Windows input or pin a device, start the meter, speak, then stop the test.", "desk"),
+                                   "Open Settings → Microphone. Choose Follow Windows input or pin a device, start the meter, speak, then stop the test.", "desk"),
     "Meeting recording": ("transcribe a meeting|record a meeting|meeting transcription",
                           "Holding the pad opens the recording question. This build has no verified recording backend.", ""),
     "feedback": ("let nate know|report a bug|report an issue|feature request|suggest a feature|contact nate|tell nate|help with a bug",
@@ -148,13 +148,13 @@ def explain(query, registered, *, channel="desk", connected=None, practice=False
     else:
         answer = instructions or (entry["description"] + " For example: “" + entry["example"] + "”.")
         if name == "outlook_confirmed_send" and mail_ready is not True:
-            answer += " Check the chosen account in Setup before sending."
+            answer += " Check the chosen account in Settings before sending."
         if entry["approval"] == "ask" and not any(s in answer.lower() for s in ("approve", "confirm")):
             answer += " I’ll ask for your approval first."
         if state == "registered" and channel == "whatsapp" and name != "azores_financials_draft":
             answer += " Use the desk app for this operation."
         if state == "registered" and connected is False:
-            answer += " The worker is disconnected; reconnect it in Setup before running the job."
+            answer += " The worker is disconnected; reconnect it in Settings before running the job."
         if practice:
             answer += " You’re in practice mode."
     return {"answer": answer, "matches": [name], "capability": entry}

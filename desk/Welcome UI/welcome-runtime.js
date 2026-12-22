@@ -117,11 +117,14 @@ const WelcomeRuntime = (() => {
   };
   const speaker = { enroll() { return api("speaker-enroll", { consent: true }, { timeout: 60000 }); } };
 
+  /** Puts something on his list. It is on Today when Welcome is finished. */
+  const addTask = text => api("day-add", { text });
+
   const m365 = {
     status() { return api("microsoft365-status"); },
     verify(mailbox, capability, resource) { return api("microsoft365-verify", { mailbox, capability, resource }, { timeout: 30000 }); },
   };
 
   return { connected, refresh, get caps() { return caps; }, get status() { return status; }, load, progress, finish, local,
-    voice, camera, speaker, m365 };
+    voice, camera, speaker, m365, addTask };
 })();

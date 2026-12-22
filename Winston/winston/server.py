@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote
 
-from . import APP_VERSION, audio, fileindex, lookup_answers as lookup, navindex, ocr, paths, practice, sshtools, touch, winutil
+from . import APP_VERSION, audio, day, fileindex, lookup_answers as lookup, navindex, ocr, paths, practice, sshtools, touch, winutil
 from .fixtures import create_sample_folder
 from .jobs import azores
 from .outlook import Outlook, ConnectionProblem, MAILBOX
@@ -39,6 +39,7 @@ class App:
         self.practice = practice.Practice(cfg, worker)
         self.practice_mode = False
         self.outlook = Outlook(paths.data_dir() / "outlook")
+        self.appointments = day.Appointments(self.outlook)
 
     # ---------------------------------------------------------------- window
     def url(self):
@@ -165,6 +166,8 @@ class App:
 
     def action(self, name, body):
         w, cfg = self.worker, self.cfg
+        if name == "day" or name.startswith("day-"):
+            return day.action(self, name, body)
         if name in ("voice-prepare", "voice-preview", "voice-stop"):
             return w.voice_request(name.removeprefix("voice-"), body.get("voice"))
         if name == "voice-say":
@@ -531,7 +534,7 @@ class App:
         return settings
 
     # First-run Welcome. Progress is saved as Craige goes; only welcome-finish marks it complete.
-    WELCOME_STAGES = ("hello", "style", "intro", "face", "voiceid", "microsoft365", "feedback", "finish")
+    WELCOME_STAGES = ("hello", "style", "intro", "face", "voiceid", "microsoft365", "day", "feedback", "finish")
     WELCOME_PROGRESS_KEYS = ("name", "voice", "personality", "choices")
 
     def welcome_state(self):
@@ -597,8 +600,11 @@ class App:
                                  "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
                                  "img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
                                  "connect-src 'self' blob:")
-                self.end_headers()
-                self.wfile.write(data)
+                try:
+                    self.end_headers()
+                    self.wfile.write(data)
+                except ConnectionError:      # he moved to another page before the answer was ready
+                    self.close_connection = True
 
             def _authed(self):
                 return self._host_ok() and secrets.compare_digest(self.headers.get("X-Winston-Token", ""), app.token)

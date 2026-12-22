@@ -3,210 +3,172 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Winston</title>
+  <title>Winston settings</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="assets/winston-theme.css">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <div id="demoBanner" class="demo-banner" hidden>LOCAL DEMO · synthetic data · simulated Pi — no real connection</div>
-
+  <!-- Settings. His day, his questions and Winston's work are on Today (desk/index.html), under the same menu.
+       Each setting is one line that says how it is now, and opens for more. Anything technical is under "For Nate". -->
   <header class="top">
-    <div class="brand"><span class="brand-mark">W</span><span class="brand-name">WINSTON</span></div>
-    <nav class="tabs" role="tablist">
-      <button class="tab active" data-tab="home">Home</button>
-      <button class="tab" data-tab="setup">Setup</button>
-      <button class="tab" data-tab="activity">Activity</button>
+    <nav class="tabs" aria-label="Main">
+      <a class="tab" href="/Desk/index.html">Today</a>
+      <a class="tab" href="/Desk/index.html?page=tasks">Tasks</a>
+      <a class="tab" href="/Desk/index.html?page=find">Find a file</a>
+      <a class="tab" href="/Desk/index.html?page=work">Winston’s work</a>
+      <a class="tab active" href="/" aria-current="page">Settings</a>
     </nav>
+    <span class="example" id="demoBanner" hidden>Practice</span>
   </header>
 
   <main>
-    <section class="hero">
-      <div class="hero-copy">
-        <div class="availability" id="stateLine"><i id="stateDot"></i><span id="stateLabel">Starting…</span></div>
-        <h1 id="heroTitle">Winston is getting ready</h1>
-        <p id="stateDetail" class="detail"></p>
-        <div class="hero-actions">
-          <button class="button secondary" id="openLookup">Open Lookup</button>
-          <button class="button primary" id="pauseBtn">Pause</button>
-          <button class="button secondary" id="retryBtn" hidden>Retry now</button>
+  <div class="settings">
+    <div class="head">
+      <h1>Settings</h1>
+      <p id="heroTitle" class="detail">One moment…</p>
+      <button class="button secondary" id="retryBtn" hidden>Try again now</button>
+    </div>
+
+    <h2>Your things</h2>
+    <details class="card" id="microsoft">
+      <summary>Email and calendar<span class="now" id="m365Now"></span></summary>
+      <div data-m365>
+        <p>Sign in to Microsoft once, and I can show your appointments and help with your email. Microsoft opens its own window for your password. I never see it.</p>
+        <label>Which account?<select data-m365-account></select></label>
+        <div data-m365-details></div>
+        <ul data-m365-accounts></ul>
+        <div class="row">
+          <button class="button primary" type="button" data-m365-connect disabled>Connect Microsoft 365</button>
+          <button class="button secondary" type="button" data-m365-verify>Check it works</button>
+          <button type="button" data-m365-skip hidden>Not now</button>
         </div>
+        <p class="muted" data-m365-status role="status"></p>
       </div>
-      <img class="avatar" src="winston-avatar.png" alt="">
-    </section>
+    </details>
 
-    <!-- HOME -->
-    <section class="view active" data-view="home">
-      <div class="card" id="currentCard" hidden>
-        <div class="card-heading"><h3>Working on</h3><span class="tag" id="currentId"></span></div>
-        <ol class="steps" id="steps"></ol>
+    <details class="card" id="files">
+      <summary>Your documents<span class="now" id="filesNow"></span></summary>
+      <p>I only look in the folder you choose, and I never move or change your files.</p>
+      <div id="folderInfo" class="kv"></div>
+      <div class="row">
+        <button class="button primary" id="chooseFolder">Choose a folder…</button>
+        <button class="button secondary" id="openDrafts">Open my drafts folder</button>
       </div>
+      <div id="draftsInfo" class="kv"></div>
+    </details>
 
-      <div class="card setup-nudge" id="setupNudge" hidden>
-        <h3>Finish setup</h3>
-        <p>Choose the documents folder Winston may read. You can create a synthetic sample folder to try it.</p>
-        <button class="button primary" data-goto="setup">Open Setup</button>
+    <h2>Winston</h2>
+    <div class="card plain">
+      <label class="switch"><input type="checkbox" id="muteWinston"><span></span>Quiet: show words on screen instead of speaking</label>
+    </div>
+    <div class="card plain">
+      <label class="switch"><input type="checkbox" id="startAtSignIn"><span></span>Start by myself when this PC is turned on</label>
+    </div>
+    <div class="card plain">
+      <label class="switch"><input type="checkbox" id="screenAnalysis"><span></span>Let me look at a part of your screen when you tap three times</label>
+    </div>
+    <details class="card" id="micCard">
+      <summary>Microphone<span class="now" id="micNow"></span></summary>
+      <div data-microphone></div>
+    </details>
+    <details class="card" id="taps">
+      <summary>Tapping my head<span class="now">What each tap does</span></summary>
+      <dl class="taps" id="tapSummary"></dl>
+      <button class="button secondary" id="tapSettings">Try them</button>
+      <!-- Shown only while a hold is waiting for his answer. -->
+      <div id="meetingActions" hidden>
+        <p id="meetingStatus"></p>
+        <div class="row"><button class="button primary" id="meetingConfirm">Begin recording</button><button class="button secondary" id="meetingDecline">Not now</button></div>
       </div>
+    </details>
+    <details class="card" id="camera">
+      <summary>Recognising your face<span class="now" id="cameraTag"></span></summary>
+      <p id="cameraStatus"></p>
+      <label class="switch"><input type="checkbox" id="cameraChecks"><span></span>Use my camera to check it’s you</label>
+      <p class="muted">A photo can fool a camera, so your face alone never lets anything important happen. I still ask you first.</p>
+      <button class="text-button danger" id="deleteFace">Delete my face from Winston</button>
+    </details>
+    <details class="card" id="welcomeCard">
+      <summary>How I speak, and Welcome<span class="now">Go through it again</span></summary>
+      <p>Welcome sets my manner and voice. Going through it again keeps everything you’ve already set up.</p>
+      <button class="button secondary" id="restartWelcome" type="button">Restart Welcome…</button>
+    </details>
 
-      <div class="card" id="desktopCard">
-        <div class="card-heading"><h3>Desktop access</h3><span class="tag" id="desktopTag"></span></div>
+    <h2>Behind the scenes</h2>
+    <details class="card" id="technical">
+      <summary>For Nate<span class="now" id="techNow"></span></summary>
+
+      <section>
+        <h3>Desk unit <span class="tag" id="enrollTag"></span></h3>
+        <p id="stateDetail" class="muted"></p>
+        <p class="muted" id="enrollIntro"></p>
+        <div class="row"><button class="button secondary" id="pauseBtn">Pause</button></div>
+        <details class="inner">
+          <summary>Connect to the Pi</summary>
+          <form id="enrollForm" class="form" autocomplete="off">
+            <label>Pi address<input name="host" placeholder="name or IP address" required></label>
+            <div class="form-row">
+              <label>Port<input name="port" value="22" inputmode="numeric"></label>
+              <label>Worker account<input name="user" placeholder="account on the Pi" required></label>
+            </div>
+            <button class="button secondary" type="submit">Read Pi identity</button>
+          </form>
+          <div id="enrollStep2" hidden>
+            <p><strong>The Pi presented:</strong></p>
+            <ul id="fpList" class="fp"></ul>
+            <p>Give this line to the Pi administrator. It lets this device's own key run only the Winston job interface:</p>
+            <textarea id="akLine" readonly rows="4"></textarea>
+            <button class="text-button" id="copyAk" type="button">Copy line</button>
+            <label>Fingerprint shown <em>on the Pi itself</em><input id="fpConfirm" placeholder="SHA256:…"></label>
+            <button class="button primary" id="enrollConfirm" type="button">Confirm and enroll</button>
+          </div>
+          <p id="enrollMsg" class="msg"></p>
+          <button class="text-button" id="useDemo" hidden>Use local demo instead</button>
+        </details>
+      </section>
+
+      <section>
+        <h3>This PC <span class="tag" id="desktopTag"></span></h3>
         <p id="desktopStatus" class="muted"></p>
-        <label class="switch"><input type="checkbox" id="muteWinston"><span></span>Mute Winston</label>
-        <p class="muted small">While muted, what he would say and his notifications show on screen instead, top left.</p>
-      </div>
+      </section>
 
-      <div class="card" id="tapCard">
-        <div class="card-heading"><h3>Touch controls</h3><button class="text-button" id="tapSettings">Try the four gestures…</button></div>
-        <p id="tapSummary" class="muted"></p>
-      </div>
-
-      <div class="card" id="indexCard">
-        <div class="card-heading"><h3>PC search and local analysis</h3><span class="tag" id="indexTag"></span></div>
+      <section>
+        <h3>File search <span class="tag" id="indexTag"></span></h3>
         <p id="indexStatus" class="muted"></p>
-        <p id="analysisStatus" class="muted small"></p>
-      </div>
-
-      <div class="card">
-        <div class="card-heading"><h3>Waiting for your confirmation</h3></div>
-        <div id="approvals" class="jobs"><p class="muted">No exact action is waiting.</p></div>
-      </div>
-
-      <div class="card">
-        <div class="card-heading"><h3>Troubleshooting</h3></div>
-        <div id="troubleshooting" class="jobs"><p class="muted">Nothing is being troubleshot.</p></div>
-      </div>
-
-      <div class="card">
-        <div class="card-heading"><h3>Camera and voice privacy</h3><span class="tag" id="cameraTag"></span></div>
-        <p id="cameraStatus" class="muted"></p>
-        <label class="toggle"><input type="checkbox" id="cameraChecks"> Enable camera checks after Pi confirmation and face enrollment</label>
-        <div class="row">
-          <button class="button secondary" id="deleteFace">Delete face profile</button>
-        </div>
-
-        <p class="muted small">A photo can fool the camera. Winston still requires trusted confirmation for sensitive actions. Voice verification is separate and is pending in this build.</p>
-      </div>
-
-      <div class="card" id="meetingCard">
-        <div class="card-heading"><h3>Meeting recording</h3><span class="tag" id="meetingTag">NOT RECORDING</span></div>
-        <p class="muted" id="meetingStatus"></p>
-        <div class="row" id="meetingActions" hidden>
-          <button class="button primary" id="meetingConfirm">Begin recording</button>
-          <button class="button secondary" id="meetingDecline">Not now</button>
-        </div>
-      </div>
-
-      <div class="card demo-card" id="demoCard" hidden>
-        <div class="card-heading"><h3>Try it (simulated Pi)</h3><span class="tag sim">SIMULATED</span></div>
-        <p class="muted">These buttons stand in for the Pi until it is enrolled. Every document and person is synthetic.</p>
-        <button class="button primary wide" id="demoSubmit">Prepare Unit 3 Azores email draft</button>
-        <div class="demo-grid">
-          <button class="button secondary" id="demoLink">Drop connection</button>
-          <button class="button secondary" id="demoIdentity">Simulate Pi identity change</button>
-          <button class="button secondary" id="demoRedeliver">Pi re-sends last job</button>
-          <button class="button secondary" id="demoReset">Clear demo queue</button>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-heading"><h3>Recent jobs</h3><button class="text-button" id="openDrafts">Drafts folder →</button></div>
-        <div id="jobs" class="jobs"><p class="muted">No jobs yet.</p></div>
-      </div>
-    </section>
-
-    <!-- SETUP -->
-    <section class="view" data-view="setup">
-      <div class="card">
-        <div class="card-heading"><h3>Welcome</h3></div>
-        <p class="muted small">Start Welcome again without removing saved preferences, camera choices or Microsoft connections.</p>
-        <button class="button secondary" id="restartWelcome" type="button">Restart Welcome…</button>
-      </div>
-      <div class="card">
-        <div class="card-heading"><h3>Microphone</h3></div>
-        <div data-microphone></div>
-      </div>
-      <div class="card">
-        <div class="card-heading"><h3>Microsoft 365</h3></div>
-        <div data-m365>
-          <p>Optional. Connect the selected Outlook mailbox, Calendar, OneDrive, SharePoint or Teams resources. Tokens remain protected on this PC.</p>
-          <label>Account or mailbox<select data-m365-account></select></label>
-          <div data-m365-details></div>
-          <ul data-m365-accounts></ul>
-          <div class="row">
-            <button class="button primary" type="button" data-m365-connect disabled>Connect Microsoft 365</button>
-            <button class="button secondary" type="button" data-m365-verify>Verify selected access</button>
-            <button class="button secondary" type="button" data-m365-skip>Skip for now</button>
-          </div>
-          <p class="muted" data-m365-status role="status"></p>
-        </div>
-      </div>
-      <div class="card">
-        <div class="card-heading"><h3><span class="num">1</span> Documents folder</h3></div>
-        <div id="folderInfo" class="kv"></div>
-        <div class="row">
-          <button class="button primary" id="chooseFolder">Choose folder…</button>
-          <button class="button secondary" id="createSample">Create sample folder…</button>
-        </div>
-        <p class="muted small">Winston only reads the folder you choose. If it is renamed or moved, choose it again here and waiting jobs continue.</p>
-      </div>
-
-      <div class="card">
-        <div class="card-heading"><h3><span class="num">2</span> Connect to the Pi</h3><span class="tag" id="enrollTag"></span></div>
-        <p class="muted small" id="enrollIntro"></p>
-        <form id="enrollForm" class="form" autocomplete="off">
-          <label>Pi address<input name="host" placeholder="name or IP address" required></label>
-          <div class="form-row">
-            <label>Port<input name="port" value="22" inputmode="numeric"></label>
-            <label>Worker account<input name="user" placeholder="account on the Pi" required></label>
-          </div>
-          <button class="button secondary" type="submit">Read Pi identity</button>
-        </form>
-        <div id="enrollStep2" hidden>
-          <p class="small"><strong>The Pi presented:</strong></p>
-          <ul id="fpList" class="fp"></ul>
-          <p class="small">Give this line to the Pi administrator. It lets this device's own key run only the Winston job interface:</p>
-          <textarea id="akLine" readonly rows="4"></textarea>
-          <button class="text-button" id="copyAk" type="button">Copy line</button>
-          <label class="small">Fingerprint shown <em>on the Pi itself</em><input id="fpConfirm" placeholder="SHA256:…"></label>
-          <button class="button primary" id="enrollConfirm" type="button">Confirm and enroll</button>
-        </div>
-        <p id="enrollMsg" class="msg"></p>
-        <button class="text-button" id="useDemo" hidden>Use local demo instead</button>
-      </div>
-
-      <div class="card">
-        <div class="card-heading"><h3><span class="num">3</span> Start with Windows</h3></div>
-        <label class="switch"><input type="checkbox" id="startAtSignIn"><span></span>Start Winston when I sign in</label>
-        <p class="muted small">Runs as you in the tray. A lightweight per-user watchdog restarts crashed workers, without administrator rights.</p>
-      </div>
-
-      <div class="card">
-        <div class="card-heading"><h3>PC coverage</h3></div>
+        <p id="analysisStatus" class="muted"></p>
         <label class="switch"><input type="checkbox" id="wholePc"><span></span>Index paths on every fixed drive</label>
-        <p class="muted small">System and application areas are metadata-only. Document areas may be extracted or OCRed privately. Source files are never moved.</p>
-        <label class="switch"><input type="checkbox" id="screenAnalysis"><span></span>Allow explicit, one-capture screen analysis</label>
-        <p class="muted small">Required for “Select part of my screen”. Captures exist only in the signed-in session and are never sent to a non-local provider.</p>
-      </div>
+        <p class="muted">System and application areas are metadata-only. Document areas may be extracted or OCRed privately. Source files are never moved.</p>
+      </section>
 
-      <div class="card">
-        <div class="card-heading"><h3>Drafts</h3></div>
-        <div id="draftsInfo" class="kv"></div>
-        <div class="row"><button class="button primary" id="finishSetup">Done</button></div>
-      </div>
-    </section>
+      <section>
+        <h3>Practice</h3>
+        <p class="muted">Made-up documents and people, for trying Winston out.</p>
+        <button class="button secondary" id="createSample">Create sample folder…</button>
+        <div id="demoCard" hidden>
+          <p class="muted">These buttons stand in for the Pi until it is enrolled.</p>
+          <div class="row">
+            <button class="button secondary" id="demoSubmit">Prepare Unit 3 Azores email draft</button>
+            <button class="button secondary" id="demoLink">Drop connection</button>
+            <button class="button secondary" id="demoIdentity">Simulate Pi identity change</button>
+            <button class="button secondary" id="demoRedeliver">Pi re-sends last job</button>
+            <button class="button secondary" id="demoReset">Clear demo queue</button>
+          </div>
+        </div>
+      </section>
 
-    <!-- ACTIVITY -->
-    <section class="view" data-view="activity">
-      <div class="card">
-        <div class="card-heading"><h3>Activity</h3><span class="muted small" id="pidInfo"></span></div>
+      <section>
+        <h3>Log <span class="muted" id="pidInfo"></span></h3>
         <ul id="events" class="events"></ul>
-      </div>
-    </section>
+      </section>
+    </details>
+  </div>
+  <img class="avatar" src="winston-avatar.png" alt="">
   </main>
 
   <footer class="foot">
-    <span class="muted small">Closing this window keeps Winston running in the tray.</span>
-    <button class="text-button danger" id="quitBtn">Quit Winston…</button>
+    <span class="muted">Closing this window doesn’t stop Winston.</span>
+    <button class="text-button danger" id="quitBtn">Turn Winston off…</button>
   </footer>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -214,6 +176,5 @@
   <script src="app.js"></script>
   <script src="/Welcome%20UI/microphone.js"></script>
   <script src="/Welcome%20UI/m365.js"></script>
-  <script src="/Welcome%20UI/outlook.js"></script>
 </body>
 </html>

@@ -230,7 +230,7 @@ class DesktopHelper:
                     cfg = getattr(self.app, "cfg", None)
                     if cfg is not None and not cfg.get("screen_analysis_enabled", False):
                         raise UnsupportedDesktopAction(
-                            "Screen selection is disabled in Setup. Turn on explicit screen analysis "
+                            "Screen selection is disabled in Settings. Turn on explicit screen analysis "
                             "and tap again."
                         )
                     from . import screenoverlay

@@ -20,20 +20,19 @@
     root.dataset.mounted = "true";
     root.className += " microphone";
     root.innerHTML = `
-      <p class="muted">Windows captures with its main Sound input. Pi playback is a separate output and is not changed here.</p>
       <fieldset>
-        <legend>Microphone routing</legend>
-        <label class="radio-row"><input type="radio" name="microphone-mode" value="follow"> <span><strong>Follow Windows input</strong><small>Use the device selected in Windows Settings → System → Sound → Input.</small></span></label>
-        <label class="radio-row"><input type="radio" name="microphone-mode" value="pinned"> <span><strong>Use a specific microphone</strong><small>Keep using this device even if the Windows default changes.</small></span></label>
+        <legend>Which microphone should I use?</legend>
+        <label class="radio-row"><input type="radio" name="microphone-mode" value="follow"> <span><strong>The one Windows uses</strong><small>This suits most people.</small></span></label>
+        <label class="radio-row"><input type="radio" name="microphone-mode" value="pinned"> <span><strong>Always this one</strong><small>Even if Windows changes to another.</small></span></label>
       </fieldset>
-      <label data-microphone-picker-label>Specific microphone<select data-microphone-device></select></label>
+      <label data-microphone-picker-label>Microphone<select data-microphone-device></select></label>
       <p class="muted" data-microphone-configured></p>
       <div class="row">
-        <button class="button primary" type="button" data-microphone-start>Start microphone test</button>
+        <button class="button primary" type="button" data-microphone-start>Test it</button>
         <button class="button secondary" type="button" data-microphone-stop hidden>Stop</button>
       </div>
       <div class="mic-meter" aria-label="Microphone input level"><span data-microphone-meter></span></div>
-      <p role="status" data-microphone-status>Microphone test stopped. Nothing is recording.</p>`;
+      <p role="status" data-microphone-status>Nothing is recording.</p>`;
     const modeInputs = [...root.querySelectorAll("input[name=microphone-mode]")];
     const select = root.querySelector("[data-microphone-device]");
     const pickerLabel = root.querySelector("[data-microphone-picker-label]");

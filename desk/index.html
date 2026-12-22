@@ -36,11 +36,13 @@
       <button data-page="today">Today</button>
       <button data-page="tasks">Tasks</button>
       <button data-page="calendar">Calendar</button>
-      <button data-page="email">Email</button>
-      <a id="worker-settings" href="/?view=setup" hidden>Settings</a>
+      <button data-page="email" data-sample>Email</button>
+      <button data-page="find" data-live hidden>Find a file</button>
+      <button data-page="work" data-live hidden>Winston’s work</button>
+      <a id="worker-settings" href="/" hidden>Settings</a>
     </nav>
-    <!-- Remove this label when the real briefing is connected. -->
-    <p class="status"><span class="example">Sample data</span> <span id="clock"></span></p>
+    <!-- Shown for the invented days, and as "Practice" while Winston has no desk unit. His own list never carries it. -->
+    <p class="status"><span class="example" id="label">Sample data</span> <span id="clock"></span></p>
   </header>
 
   <script>
