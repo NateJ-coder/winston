@@ -93,6 +93,27 @@ def main():
     found = held.press(0) + held.due(0.79) + held.due(0.8) + held.release(2)
     check("a long press emits one held gesture and release adds nothing", found == ["hold"])
 
+    def played(*reads):
+        """Raw gpiomon text, as (text, when it was read), through the same steps as the service."""
+        rest, gestures, waiting, found = winston_touch.Resting(0, 1000.0), winston_touch.Gestures(), "", []
+        for text, now in reads:
+            edges, waiting = winston_touch.read_edges(waiting, text, now)
+            for level, at in edges:
+                if rest.edge(level, at):
+                    gestures = winston_touch.Gestures()
+                found += gestures.press(at) if level != rest.idle else gestures.release(at)
+            found += gestures.due(now)
+        return found
+
+    check("a tap whose press and release arrive together is a tap, not a hold",
+          played(("rising 1010.0\nfalling 1010.12\n", 1011.0)) == ["one"])
+    check("a line cut in half between two reads is still one edge",
+          played(("rising 10", 1010.0), ("10.0\nfalling 1010.1", 1010.1), ("2\n", 1010.2), ("", 1011.0)) == ["one"])
+    check("a sensor that turns out to rest high is understood from its next touch",
+          played(("rising 1001.0\n", 1001.0), ("falling 1150.0\nrising 1150.1\nfalling 1150.3\nrising 1150.4\n", 1151.5)) == ["two"])
+    check("a long press doesn't change which way round it is",
+          played(("rising 1010.0\n", 1010.0), ("", 1011.0), ("falling 1013.0\n", 1013.0), ("rising 1090.0\nfalling 1090.1\n", 1091.0)) == ["hold", "one"])
+
     wake = winston_touch.WakeBoundary(30)
     initially_resting = wake.resting(100)
     wake.wake(100)

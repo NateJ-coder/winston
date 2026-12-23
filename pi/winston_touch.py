@@ -81,6 +81,46 @@ class Gestures:
         return 1.0
 
 
+class Resting:
+    """Which level means nobody is touching. Some sensors rest low and some high, so it is read at the start.
+
+    That reading can be wrong: a hand on the pad, or a signal wire that was loose then and is fixed now. A level that
+    has lasted a minute is the resting one, because nobody holds the pad that long.
+    """
+
+    def __init__(self, level: int, since: float, settle: float = 60.0):
+        self.idle, self.level, self.since, self.settle = level, level, since, settle
+
+    def edge(self, level: int, now: float) -> bool:
+        """Note a change. True when it shows that the resting level was wrong until now."""
+        wrong = level != self.level and self.level != self.idle and now - self.since >= self.settle
+        if wrong:
+            self.idle = self.level
+        if level != self.level:
+            self.level, self.since = level, now
+        return wrong
+
+
+def read_edges(waiting: str, data: str, now: float) -> tuple[list[tuple[int, float]], str]:
+    """Every complete line from gpiomon as (level, when), and what is left of an unfinished one.
+
+    All of them are taken at once, each with its own time. Reading one line per wake-up left a quick release unread
+    behind its press, and a tap came out as a hold.
+    """
+    *lines, rest = (waiting + data).split("\n")
+    edges = []
+    for line in lines:
+        kind, _, at = line.strip().partition(" ")
+        if kind not in ("rising", "falling"):
+            continue
+        try:
+            when = float(at)
+        except ValueError:
+            when = now
+        edges.append((1 if kind == "rising" else 0, when if 0 <= now - when < 60 else now))
+    return edges, rest
+
+
 def write_atomic(path: Path, data: dict):
     fd, name = tempfile.mkstemp(prefix=f".{path.stem}.", suffix=".part", dir=path.parent)
     try:
@@ -265,11 +305,11 @@ def main():
     monitor = subprocess.Popen(
         [
             "gpiomon", "-c", args.chip, "-C", "winston-touch", "--debounce-period", "30ms",
-            "-F", "%E", "-E", "realtime", str(args.line),
+            "-F", "%E %S", "-E", "realtime", str(args.line),
         ],
         stdout=subprocess.PIPE,
-        text=True,
     )
+    resting, waiting = Resting(idle, time.time()), ""
     gestures = Gestures(args.double_tap_seconds, args.hold_seconds)
     wake = WakeBoundary(args.idle_after)
     selector = selectors.DefaultSelector()
@@ -278,7 +318,7 @@ def main():
     def publish(found: str, when: float):
         wake.idle_after = idle_seconds(state, device, args.idle_after)
         event = event_for_gesture(
-            found, when, device=device, idle_level=idle, wake=wake,
+            found, when, device=device, idle_level=resting.idle, wake=wake,
             presence=lambda: _presence(
                 args.face_provider, profile=args.face_profile, root=args.face_root
             ),
@@ -292,26 +332,25 @@ def main():
 
     try:
         while monitor.poll() is None:
+            edges = []
+            if selector.select(gestures.next_due(time.time())):
+                data = os.read(monitor.stdout.fileno(), 65536)
+                if not data:
+                    break                       # gpiomon has gone; systemd starts this again
+                edges, waiting = read_edges(waiting, data.decode("ascii", "replace"), time.time())
+            for level, when in edges:
+                if resting.edge(level, when):
+                    gestures = Gestures(args.double_tap_seconds, args.hold_seconds)
+                    print(f"RESTING level is {resting.idle} after all", flush=True)
+                if level != resting.idle and gestures.pressed_at is None and gestures.count == 0:
+                    event = interrupt_event(when, device=device, idle_level=resting.idle)
+                    write_atomic(events / f"{event['id']}.json", event)
+                    if args.voice_socket:
+                        threading.Thread(target=_interrupt_voice_async, args=(args.voice_socket,), daemon=True).start()
+                for found in gestures.press(when) if level != resting.idle else gestures.release(when):
+                    publish(found, when)
             now = time.time()
             for found in gestures.due(now):
-                publish(found, now)
-            ready = selector.select(gestures.next_due(time.time()))
-            if not ready:
-                continue
-            edge = monitor.stdout.readline().strip()
-            if not edge:
-                continue
-            now = time.time()
-            level = 1 if edge == "rising" else 0 if edge == "falling" else None
-            if level is None:
-                continue
-            if level != idle and gestures.pressed_at is None and gestures.count == 0:
-                event = interrupt_event(now, device=device, idle_level=idle)
-                write_atomic(events / f"{event['id']}.json", event)
-                if args.voice_socket:
-                    threading.Thread(target=_interrupt_voice_async, args=(args.voice_socket,), daemon=True).start()
-            emitted = gestures.press(now) if level != idle else gestures.release(now)
-            for found in emitted:
                 publish(found, now)
     finally:
         selector.close()

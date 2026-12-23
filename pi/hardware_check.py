@@ -197,7 +197,7 @@ def touch(card):
     stray = watch(8, idle)
     result("hands off, microphones off", not stray, "steady." if not stray else f"{len(stray)} touch(es) nobody made. Look for a loose joint on power or ground.")
     if idle:
-        show("     note: the pin rests high. The usual sensor rests low, so check that the signal wire is on pin 11.")
+        show("     the sensor rests high and drops when touched. Winston handles that either way.")
     total = 0
     for name, words, wanted, seconds in (("one tap", "Tap it once.", 1, 4), ("two taps", "Tap it twice.", 2, 4), ("three taps", "Three times.", 3, 5),
                                          ("press and hold", "Press, and hold for two seconds.", "hold", 6)):
@@ -279,6 +279,21 @@ def usb_trouble():
     return [line for line in said.splitlines() if re.search(r"usb .*(error|disconnect|not accepting|unable to enumerate|over-?current)", line, re.I)] if code == 0 else []
 
 
+def usb_short():
+    """Looks before anything else: a port that keeps cutting out means the cable in it is shorted. True when it is."""
+    count = lambda: sum("over-current" in line for line in usb_trouble())
+    before = count()
+    time.sleep(5)
+    after = count()
+    if after > before:
+        say("Stop. Unplug the camera now. That USB port is still drawing too much current.")
+        result("USB port", False, f"still cutting out: {after} times since the start, {after - before} of them in the last 5 seconds.")
+        return True
+    result("USB port", not after, "no overload." if not after else f"cut out {after} times earlier, but it's quiet now.")
+    show("     cameras seen: " + (", ".join(name for _, name, _ in cameras()) or "none"))
+    return False
+
+
 def camera():
     found = cameras()
     trouble = usb_trouble()
@@ -335,6 +350,9 @@ def main():
     show(f"Winston's Pi, {run('uptime', '-p')[1].strip()}")
     power = run("vcgencmd", "get_throttled")[1].strip()
     result("power", None if "=" not in power else power.endswith("=0x0"), "good since it started." if power.endswith("=0x0") else f"{power}. The supply dipped, or this can't be read.")
+    if usb_short() and "camera" in parts:
+        parts.remove("camera")
+        show("     the camera test is skipped until the cable is fixed.")
     card = mic_card(run("arecord", "-l")[1])
     for part, work in (("mics", microphones), ("touch", lambda: touch(card)), ("camera", camera)):
         if part not in parts:
