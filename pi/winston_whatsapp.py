@@ -670,6 +670,9 @@ class WhatsappGateway:
                         + (f" with {attachment}." if attachment else ".")
                         + " Review the exact details in Winston before confirming send."
                     )
+                elif status["state"] == "rejected" and "switched this off" in str(status.get("message") or ""):
+                    completed.append((conversation, str(status["message"])[:300], "off"))    # his own choice, not a fault for Nate
+                    continue
                 else:
                     if "is not an approved folder on this PC" in str(status.get("message") or ""):
                         message = ("I couldn't search: the Pi and PC disagree about the approved folder. "

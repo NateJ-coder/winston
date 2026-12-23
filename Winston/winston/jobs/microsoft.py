@@ -1,20 +1,24 @@
 """Typed Microsoft 365 jobs executed by the authenticated Windows worker."""
 from __future__ import annotations
 
+from ..outlook import ConnectionProblem
+from .azores import JobError
+
 KIND = "microsoft365_check_one"
 
 
 def run(job_id, params, ctx):
     mailbox = params.get("mailbox")
     if mailbox not in ("craig@sectionalts.co", "craig@stsec.co"):
-        from .azores import JobError
         raise JobError("Choose one explicitly approved Microsoft 365 mailbox")
     connector = getattr(ctx.w, "m365", None)
     if connector is None:
-        from .azores import JobError
         raise JobError("This Windows worker has no authenticated Microsoft 365 component")
     ctx.step("Checking your inbox")
-    result = connector.check_one(mailbox)
+    try:
+        result = connector.check_one(mailbox)
+    except ConnectionProblem as exc:       # not signed in, or no internet: said as it is
+        raise JobError(str(exc)) from None
     summary = {
         "action": "microsoft365_check_one",
         "mailbox": mailbox,

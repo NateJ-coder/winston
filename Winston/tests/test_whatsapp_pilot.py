@@ -161,6 +161,18 @@ class Pilot(unittest.TestCase):
         self.assertEqual(self.provider.messages.create.call_args.kwargs["body"], "Done. Size of my cards: Large.")
         self.assertIn("unavailable", self.message("Make your cards bigger", role="maintainer"))
 
+    def test_what_he_switched_off_is_said_and_nate_is_not_alarmed(self):
+        brain = self.gateway.dialogue = Mock()
+        brain.plan.return_value = ("search_files", {"query": "levy letter"})
+        self.message("Find the levy letter")
+        job_file = next((self.jobs / "queue").glob("*.json"))
+        job_file.write_text(json.dumps(json.loads(job_file.read_text()) | {"state": "done"}))
+        said = "You've switched this off: Find and open files. You can switch it on again in Settings."
+        (self.jobs / "results" / job_file.name).write_text(json.dumps({"status": "rejected", "message": said, "result": None}))
+        self.gateway.complete_jobs()
+        self.gateway.send_pending()
+        self.assertEqual(self.provider.messages.create.call_args.kwargs["body"], said)
+
     def test_what_he_chose_on_the_pc_reaches_whatsapp_and_the_touch_service(self):
         from winston_job_gate import Gate
         from winston_touch import idle_seconds

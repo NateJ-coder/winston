@@ -17,3 +17,5 @@ Run the offline tests with the worker's Python. They do not touch a running Wins
 ```powershell
 .\Winston\.venv\Scripts\python.exe run_tests.py
 ```
+
+`Winston/tests/test_every_tool.py` puts all 18 live tools through the real path (request, his yes, the Pi's gate, the PC, the result) with invented data. It proves that a tool works once something asks for it. WhatsApp can ask for a file search, the Azores draft and a preference; the rest can so far only be asked for with `pi/winston_jobs.py call`.

@@ -211,6 +211,10 @@ python3 $J summary-note --device <device-id> --title "Genesis review" \
   --body "..." --source <verified-ref>
 ```
 
+`open-file`, `edit-copy`, `ocr-file`, `observe-screen`, `watch-screen`,
+`describe-selection` and `troubleshoot` need Craige's yes on the PC. The command
+prints an approval ID; the job starts once he agrees (`jobs` then lists it).
+
 Each desktop action is durable and attempted by the signed-in user's helper.
 The operator receives completion only after that helper reports `done`; an
 unavailable desktop remains a visible, explicit failure rather than being

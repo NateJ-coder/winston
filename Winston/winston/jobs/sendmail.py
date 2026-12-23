@@ -6,6 +6,7 @@ from email import policy
 from email import message_from_bytes
 from pathlib import Path
 
+from ..outlook import ConnectionProblem
 from .azores import JobError
 
 
@@ -47,14 +48,17 @@ def run(job_id, params, ctx):
         and str(saved.get("mailbox") or "").casefold() == str(params["mailbox"]).casefold()
         else None
     )
-    sent = connector.confirmed_send(
-        job_id=job_id,
-        mailbox=params["mailbox"],
-        eml_path=draft_file,
-        input_sha256=input_sha256,
-        approved_preview=approved,
-        existing_draft_id=existing_draft_id,
-    )
+    try:
+        sent = connector.confirmed_send(
+            job_id=job_id,
+            mailbox=params["mailbox"],
+            eml_path=draft_file,
+            input_sha256=input_sha256,
+            approved_preview=approved,
+            existing_draft_id=existing_draft_id,
+        )
+    except ConnectionProblem as exc:
+        raise JobError(f"{exc} The email was not sent.") from None
     return {
         "job_id": job_id, "kind": KIND,
         "job_status": "partial" if sent["state"] == "unknown" else "completed",

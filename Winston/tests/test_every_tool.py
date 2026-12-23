@@ -1,0 +1,391 @@
+"""Every working tool, from the request on the Pi to the result on the Pi, with practice data.
+
+REAL:   pi/winston_jobs.py (the request), pi/winston_job_gate.py as its own program (the restricted line to the PC), the
+        PC's worker with its approval store, every job's own code, Chrome on a practice website.
+PLAYED: the network (a local pipe instead of SSH), the screen (a drawn picture, so nothing of the real screen is read),
+        Microsoft (answers the way Outlook does, odd sizes and line endings included), and the hands that open windows.
+
+Nothing is sent, and no file outside a temporary folder is read or changed.
+"""
+from __future__ import annotations
+
+import base64
+import importlib
+import json
+import os
+import queue
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+from pathlib import Path
+from unittest.mock import patch
+
+HERE = Path(__file__).resolve().parent
+PROJECT = HERE.parents[1]
+sys.path[:0] = [str(HERE), str(HERE.parent), str(PROJECT / "pi"), str(PROJECT / "core")]
+
+import test_browser_task as practice_web  # noqa: E402  (its pages and its server)
+import release_acceptance as ra  # noqa: E402  (its documents and its stand-in hands; it picks a temporary home)
+import winston_jobs as wj  # noqa: E402
+from PIL import Image, ImageDraw, ImageFont, ImageGrab  # noqa: E402
+from winston import browser as br, docsearch, fileindex, outlook, preferences, showme  # noqa: E402
+from winston import worker as wmod  # noqa: E402
+from winston.config import Config  # noqa: E402
+from winston.jobs import files, web  # noqa: E402
+from winston.transport import SshTransport  # noqa: E402
+from winston_core import toollibrary  # noqa: E402
+
+TMP = Path(os.environ["WINSTON_HOME"]).parent
+STATE = TMP / "pi-state"
+DEVICE = "win-everytool"
+RESULTS, TOUCHED = [], set()
+
+
+def check(name, ok, detail=""):
+    RESULTS.append(bool(ok))
+    print(f"{'PASS' if ok else 'FAIL'} {name}" + ("" if ok else f" - {ascii(detail)[:600]}"), flush=True)
+
+
+class Pipe(SshTransport):
+    label = "Local pipe to the real job gate"
+
+    def connect(self):
+        self.close()
+        self.proc = subprocess.Popen([sys.executable, str(PROJECT / "pi" / "winston_job_gate.py"), "--device", DEVICE, "--state-dir", str(STATE)],
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", bufsize=1)
+        self._lines, self._stderr = queue.Queue(), []
+        threading.Thread(target=self._pump, args=(self.proc.stdout, self._lines), daemon=True).start()
+        threading.Thread(target=self._pump_err, args=(self.proc.stderr,), daemon=True).start()
+        return self.request({"op": "hello", "device": self.device_id, "version": "0.1.0"}, timeout=20)
+
+
+def until(look, seconds=60, what="something"):
+    end = time.time() + seconds
+    while time.time() < end:
+        if found := look():
+            return found
+        time.sleep(0.1)
+    raise AssertionError(f"timed out waiting for {what}")
+
+
+def finished(job_id, states=wj.TERMINAL, seconds=90):
+    return until(lambda: (s := wj.job_status(STATE, job_id))["state"] in states and s, seconds, job_id)
+
+
+def jobs_named(request_id):
+    return [j for j in wj.list_jobs(STATE, DEVICE) if j["request_id"] == request_id]
+
+
+def ask(worker, tool, inputs, states=wj.TERMINAL):
+    """Ask for it the way Winston does. When the rule is "ask", check that nothing starts before he says yes."""
+    TOUCHED.add(tool)
+    request_id = f"{tool}-{uuid.uuid4().hex[:6]}"
+    out = wj.submit_call(STATE, DEVICE, tool, inputs, request_id=request_id)
+    if wj.RELEASE_TOOLS[tool]["approval"] == "ask":
+        row = until(lambda: next((a for a in worker.store.approval_requests() if a["id"] == out["approval_id"]), None), 40, "the question on the PC")
+        if out["state"] != "pending" or jobs_named(request_id):
+            raise AssertionError(f"{tool} started without his yes")
+        worker.store.approve_request(row["id"])
+        out = worker.approve_pending(row["id"])
+        worker.store.finish_approval_request(row["id"], "released")
+    return finished(out["job_id"], states)
+
+
+# ------------------------------------------------------------------ the played parts
+def picture(*_args, **_kwargs):
+    image = Image.new("RGB", (1000, 500), "white")
+    draw, font = ImageDraw.Draw(image), ImageFont.truetype("arial.ttf", 34)
+    draw.text((40, 40), "Practice window", fill="black", font=font)
+    draw.text((40, 120), "Upload failed error 404", fill="black", font=font)
+    return image
+
+
+class Microsoft:
+    """Outlook as it really answers: attachment sizes include overhead, text comes back with Windows line endings, and
+    asking for a file's contents by name in $select is refused, because not every kind of attachment has them."""
+
+    def __init__(self):
+        self.draft, self.sent, self.dropped = None, 0, False
+
+    def __call__(self, token, path, params=None, method="GET", payload=None, prefer_text=False):
+        if path == "/me":
+            return {"id": "me", "mail": outlook.MAILBOX, "userPrincipalName": outlook.MAILBOX, "proxyAddresses": []}
+        if path.endswith("/mailFolders/inbox/messages"):
+            return {"value": [{"id": "mail-1", "receivedDateTime": "2026-12-23T08:00:00Z"}]}
+        if path.endswith("/send"):
+            self.sent += 1
+            if self.dropped:
+                raise outlook.TemporaryConnectionProblem("Microsoft Graph could not be reached. Try again when online.")
+            return {}
+        if method == "POST":
+            self.draft = payload
+            return {"id": "draft-1", "internetMessageId": "<practice@example.invalid>"}
+        if path.endswith("/attachments"):
+            if "contentBytes" in (params or {}).get("$select", ""):
+                raise outlook.ConnectionProblem("Could not find a property named 'contentBytes' on type 'microsoft.graph.attachment'.")
+            return {"value": [{"@odata.type": "#microsoft.graph.fileAttachment", "id": "a", "name": a["name"], "contentBytes": a["contentBytes"],
+                               "size": len(base64.b64decode(a["contentBytes"])) + 122} for a in self.draft["attachments"]]}
+        if path.endswith("/messages/draft-1"):
+            body = "\r\n".join(line.rstrip() for line in self.draft["body"]["content"].splitlines()) + "\r\n"
+            return {"id": "draft-1", "isDraft": True, **{k: self.draft[k] for k in ("subject", "toRecipients", "ccRecipients", "bccRecipients")},
+                    "body": {"contentType": "text", "content": body}, "internetMessageId": "<practice@example.invalid>"}
+        return {"id": "mail-1"}
+
+
+# ------------------------------------------------------------------ the checks
+def catalogue():
+    live = {t.name for t in toollibrary.TOOLS if t.status == "live"}
+    kinds = {row["kind"] for row in wj.RELEASE_TOOLS.values()}
+    check("the catalogue, the Pi and the PC name the same tools", live == set(wj.RELEASE_TOOLS) and kinds == set(wmod.JOB_KINDS),
+          (live ^ set(wj.RELEASE_TOOLS), kinds ^ set(wmod.JOB_KINDS)))
+    rule = {name for name, row in wj.RELEASE_TOOLS.items() if (row["approval"] == "ask") != (row["kind"] in wmod.JOB_APPROVALS)}
+    check("the Pi and the PC agree which tools need his yes", not rule, rule)
+    missing = []
+    for tool in toollibrary.TOOLS:
+        if tool.status in ("live", "offline"):
+            module, _, name = tool.code.partition(":")
+            thing = importlib.import_module(module)
+            for part in name.split("."):
+                thing = getattr(thing, part, None)
+            if not callable(thing):
+                missing.append(tool.name)
+    check("every built tool's code is there and can be called", not missing, missing)
+    rest = {t.name for t in toollibrary.TOOLS} - live
+    said = {name: wj.submit_call(STATE, DEVICE, name, {}) for name in rest}
+    check("every other tool says it isn't available and queues nothing", rest == set(wj.UNAVAILABLE_TOOLS)
+          and all(r["state"] == "unavailable" for r in said.values()) and not wj.list_jobs(STATE, DEVICE), rest ^ set(wj.UNAVAILABLE_TOOLS))
+
+
+def documents(worker):
+    found = ask(worker, "doc_search", {"description": "Find final 2022 financial statements for Unit 3 at Azores", "folder": "work-documents"})
+    rows = (found.get("result") or {}).get("candidates") or []
+    right = next((n for n, c in enumerate(rows, 1) if "2022 - FINAL.pdf" in c["path"]), 0)
+    check("doc_search finds the right report", right, found)
+    got = ask(worker, "doc_retrieve", {"from_job": found["job_id"], "pick": right})
+    check("doc_retrieve checks the exact file", got["result"]["retrieval_status"] == "ok", got)
+    paths = ask(worker, "filepath_search", {"query": "Azores Unit 3 review", "folder": "work-documents", "limit": 5})
+    hit = next((c["ref"] for c in (paths.get("result") or {}).get("candidates", []) if "review.xlsx" in c["path"]), "")
+    check("filepath_search finds a file by its name", hit, paths)
+    status = ask(worker, "file_index_status", {})
+    check("file_index_status counts the files", status["result"]["files"]["total"] > 0, status)
+
+    opened = ask(worker, "screen_open_file", {"ref": hit})                       # exactly what the search handed over
+    check("screen_open_file opens what the search found", opened["state"] == "completed" and opened["result"]["action"] == "opened", opened)
+    made = ask(worker, "file_edit_copy", {"ref": hit, "name": "Review changed.xlsx",
+                                          "changes": [{"sheet": "Bills", "cell": "B2", "expect": 2022, "value": 2023}]})
+    copy = Path((made.get("result") or {}).get("path", "missing"))
+    check("file_edit_copy changes a copy and leaves the original", copy.is_file() and copy.parent == files._notes_dir()
+          and ra.openpyxl.load_workbook(copy)["Bills"]["B2"].value == 2023
+          and ra.openpyxl.load_workbook(ra.FIXTURES / "Azores Unit 3 review.xlsx")["Bills"]["B2"].value == 2022, made)
+    note = ask(worker, "screen_summary_note", {"title": "Practice note", "body": "Three units still owe levies.", "sources": [hit]})
+    text = Path((note.get("result") or {}).get("path", "missing"))
+    check("screen_summary_note writes the note with its source", text.is_file() and "review.xlsx" in text.read_text(encoding="utf-8"), note)
+    read = ask(worker, "file_ocr", {"ref": ra.ref(ra.FIXTURES / "Synthetic invoice.png")})
+    check("file_ocr reads a scan", "2022" in (read.get("result") or {}).get("text", ""), read)
+
+
+def screen(worker):
+    off = [ask(worker, tool, inputs) for tool, inputs in (("screen_observe", {"question": "What does it say?"}),
+                                                          ("screen_watch", {"question": "What changed?", "duration": 1, "interval": 0.5}),
+                                                          ("screen_point", {"question": "where do I send this"}))]
+    check("the screen tools refuse while looking is switched off", all(s["state"] == "failed" and "Settings" in s["message"] or "settings" in s["message"]
+                                                                       for s in off), [s.get("message") for s in off])
+    worker.cfg.set("screen_analysis_enabled", True)
+    seen = ask(worker, "screen_observe", {"question": "What does it say?"})
+    check("screen_observe reads the words on the screen", "404" in (seen.get("result") or {}).get("observed_text", ""), seen)
+    watched = ask(worker, "screen_watch", {"question": "What changed?", "duration": 1, "interval": 0.5})
+    check("screen_watch watches and stops by itself", (watched.get("result") or {}).get("frames"), watched)
+    latest = ask(worker, "screen_describe_latest", {"question": "What was that?"})
+    check("screen_describe_latest uses what was just watched", (latest.get("result") or {}).get("kind") == "screen_watch", latest)
+
+    button = {"kind": "button", "name": "Send", "password": False, "off": False, "rect": (600, 400, 760, 450)}
+    drawn = []
+    with patch.object(showme, "front_window", lambda: 0), patch.object(showme, "window_rect", lambda _h: (0, 0, 1000, 500)), \
+            patch.object(showme, "controls", lambda _h: [button]), patch.object(showme.screenoverlay, "point", lambda *a: drawn.append(a)):
+        shown = ask(worker, "screen_point", {"question": "where do I click to send"})
+    check("screen_point puts the box on the right button", shown["state"] == "completed" and drawn and drawn[0][1] == button["rect"], shown)
+
+
+def problem(worker):
+    asked = ask(worker, "troubleshoot", {"symptom": "The upload button gives an error", "app": "Practice app", "goal": "Upload a file"},
+                states=wj.TERMINAL | {"needs_input"})
+    check("troubleshoot asks its first question", asked["state"] == "needs_input" and asked["progress"]["text"].endswith("?"), asked)
+    first = asked["progress"]["text"]
+    worker.troubleshoot_reply(asked["job_id"], reply="Upload failed error 404")
+    again = until(lambda: (s := wj.job_status(STATE, asked["job_id"])) and (s["state"] in wj.TERMINAL
+                  or s["state"] == "needs_input" and s["progress"]["text"] != first) and s, 90, "the next question")
+    check("his answer takes troubleshoot to the next step", again["state"] == "needs_input", again)
+    worker.troubleshoot_reply(asked["job_id"], action="cancel")
+    ended = finished(asked["job_id"])
+    check("troubleshoot ends when he stops it", ended["state"] in wj.TERMINAL and ended["result"], ended)
+
+
+def mail(worker):
+    worker.m365 = None
+    none = ask(worker, "microsoft365_check_one", {"mailbox": outlook.MAILBOX})
+    worker.m365 = outlook.Microsoft365(TMP / "m365")
+    before = ask(worker, "microsoft365_check_one", {"mailbox": outlook.MAILBOX})
+    check("microsoft365_check_one says plainly that he hasn't signed in", none["state"] == before["state"] == "failed" and "Connect" in before["message"]
+          and "Problem" not in before["message"], (none.get("message"), before.get("message")))
+
+    draft = ask(worker, "azores_financials_draft", {"building": "Azores", "unit": "3", "years": [2021, 2022], "root_id": "work-documents",
+                                                    "owner_register": "Owners register.csv"})
+    result = draft.get("result") or {}
+    check("azores_financials_draft makes one unsent draft", draft["state"] == "completed" and Path(result["draft_file"]).is_file()
+          and result["recipient"] == "jane.sample@example.com", draft)
+    send = {"from_job": draft["job_id"], "mailbox": outlook.MAILBOX, **result["approval_preview"]}
+    early = ask(worker, "outlook_confirmed_send", send)
+    check("outlook_confirmed_send says plainly that he hasn't signed in", early["state"] == "failed" and "Connect" in early["message"]
+          and "Required" not in early["message"], early.get("message"))
+
+    server = Microsoft()
+    worker.m365.registry[outlook._account_key(outlook.MAILBOX)] = {"state": "signed_in", "mailbox": outlook.MAILBOX,
+                                                                   "capabilities": {"outlook_draft": {"state": "verified"}}}
+    with patch.object(worker.m365, "_token", lambda *_a: "practice"), patch.object(outlook, "graph", server):
+        inbox = ask(worker, "microsoft365_check_one", {"mailbox": outlook.MAILBOX})
+        check("microsoft365_check_one checks the inbox once he has", (inbox.get("result") or {}).get("indexed") == 1, inbox)
+        wrong = ask(worker, "outlook_confirmed_send", send | {"to": ["someone.else@example.invalid"]})
+        check("outlook_confirmed_send refuses anything but the draft he saw", wrong["state"] == "failed" and server.sent == 0, wrong)
+        with patch.object(server, "dropped", True):
+            unsure = ask(worker, "outlook_confirmed_send", send)
+        check("outlook_confirmed_send doesn't call it failed when the line drops as it sends", unsure["state"] == "partial"
+              and unsure["result"]["state"] == "unknown" and "do not resend" in unsure["message"], unsure)
+        server.sent = 0
+        went = ask(worker, "outlook_confirmed_send", send)
+        check("outlook_confirmed_send sends exactly that draft, once", went["state"] == "completed" and server.sent == 1
+              and server.draft["toRecipients"][0]["emailAddress"]["address"] == "jane.sample@example.com", went)
+
+
+def website(worker):
+    server = practice_web.http.server.ThreadingHTTPServer(("127.0.0.1", 0), practice_web.Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/"
+    worker.cfg.set("browser_sites", {"shop": {"label": "Practice shop", "url": url, "hosts": ["127.0.0.1"]}})
+    web.save_route(practice_web.BrowserTests.ROUTE | {"site": "shop"})
+    profile = Path(tempfile.mkdtemp(prefix="winston-every-tool-browser-"))
+
+    def hidden(site, **more):
+        return br.Browser(site, headless=True, profile=profile, beat=0.05, **more)
+
+    def close():
+        with hidden(br.find_site("Practice shop", worker.cfg.get("browser_sites"))) as b:
+            b.browser.new_browser_cdp_session().send("Browser.close")
+    with patch.object(web, "Browser", hidden):
+        done = ask(worker, "browser_task", {"site": "Practice shop", "task": "Open complaints", "details": [{"name": "building", "value": "Tarragona"}]})
+        check("browser_task does a saved job on a website", "3 open complaints" in (done.get("result") or {}).get("found", ""), done)
+        new = ask(worker, "browser_task", {"site": "Practice shop", "task": "Something never done before"})
+        check("browser_task says plainly when it needs Claude's key", new["state"] == "failed" and "isn't switched on" in new["message"], new)
+    closing = threading.Thread(target=close)
+    closing.start()
+    closing.join(30)
+    server.shutdown()
+
+
+def preference(worker):
+    changed = ask(worker, "preference_change", {"request": "Make your cards bigger"})
+    check("preference_change changes it", preferences.get(worker.cfg, "card_size") == "large", changed)
+    check("preference_change tells the Pi what it did", "Large" in str((changed.get("result") or {}).get("headline")), changed)
+    lost = ask(worker, "preference_change", {"request": "Paint the moon on Thursdays"})
+    check("preference_change admits it when it didn't understand", "not sure" in str((lost.get("result") or {}).get("headline")), lost)
+
+
+BAD = {
+    "doc_search": {"description": "", "folder": "work-documents"}, "doc_retrieve": {"from_job": "job-nothing", "pick": 1},
+    "filepath_search": {"query": "", "folder": "work-documents"}, "file_index_status": {"extra": True}, "screen_open_file": {"ref": ""},
+    "file_edit_copy": {"ref": "work-documents:nothing.xlsx", "name": "../out.xlsx", "changes": []}, "screen_summary_note": {"title": "", "body": "x"},
+    "file_ocr": {"ref": "work-documents:nothing.png"}, "screen_observe": {"question": ""}, "screen_watch": {"question": "x", "duration": 31},
+    "screen_describe_latest": {"question": 7}, "screen_point": {"question": " "}, "troubleshoot": {"symptom": ""},
+    "azores_financials_draft": {"building": "Azores", "unit": "3", "years": [], "root_id": "work-documents"},
+    "microsoft365_check_one": {"mailbox": "stranger@example.invalid"}, "browser_task": {"site": "my bank", "task": "pay"},
+    "preference_change": {"request": " "},
+    "outlook_confirmed_send": {"from_job": "job-nothing", "mailbox": outlook.MAILBOX, "to": ["a@example.invalid"], "subject": "x", "body": "x", "attachments": []},
+}
+
+
+def refusals(worker):
+    check("there is a bad request to try for every tool", set(BAD) == set(wj.RELEASE_TOOLS))
+    ran, crashed = [], []
+    for tool, inputs in BAD.items():
+        try:
+            end = ask(worker, tool, inputs)
+        except wj.JobToolError:
+            continue
+        if end["state"] not in ("failed", "rejected"):
+            ran.append((tool, end["state"]))
+        elif "Error:" in (end["message"] or ""):
+            crashed.append((tool, end["message"]))
+    check("a bad request is refused by every tool", not ran, ran)
+    check("and in words, not as a crash", not crashed, crashed)
+
+    sneaked = []
+    for tool, row in wj.RELEASE_TOOLS.items():
+        if row["approval"] == "ask":
+            job = wj._submit(wj.State(STATE), None, DEVICE, row["kind"], dict(BAD[tool]))
+            end = finished(job["job_id"])
+            if end["state"] != "rejected" or "approval" not in end["message"]:
+                sneaked.append((tool, end))
+    check("the PC refuses every tool that needs his yes and doesn't have it", not sneaked, sneaked)
+
+    preferences.change(worker, "help_find", "off")
+    closed = ask(worker, "file_index_status", {}), ask(worker, "doc_search", {"description": "levy", "folder": "work-documents"})
+    check("what he switched off stays off, and the rest goes on", closed[0]["state"] == "completed" and closed[1]["state"] == "rejected"
+          and "switched this off" in closed[1]["message"], closed)
+
+
+def command_line():
+    """The shorter commands in pi/README.md must ask him too. Without that the PC refuses them, every time."""
+    ref = "work-documents:Azores Unit 3 review.xlsx"
+    for words in (["open-file", ref], ["ocr-file", ref], ["observe-screen", "What is this?"], ["watch-screen", "What changed?"],
+                  ["describe-selection"], ["troubleshoot", "It is slow"],
+                  ["edit-copy", ref, "--name", "x.xlsx", "--changes-json", '[{"sheet":"Bills","cell":"B2","expect":2022,"value":1}]']):
+        run = subprocess.run([sys.executable, str(PROJECT / "pi" / "winston_jobs.py"), "--state-dir", str(TMP / "cli-state"), "--json", *words, "--device", DEVICE],
+                             capture_output=True, text=True, encoding="utf-8")
+        out = json.loads(run.stdout) if run.stdout.strip() else {}
+        check(f"the {words[0]} command asks him first", run.returncode == 0 and out.get("state") == "pending", run.stdout + run.stderr)
+
+
+def main():
+    ra.make_fixtures()
+    notes = TMP / "notes"
+    notes.mkdir(parents=True, exist_ok=True)
+    files._notes_dir = lambda: notes
+    docsearch.register_root("work-documents", str(ra.FIXTURES))
+    fileindex.register_roots({"work-documents": str(ra.FIXTURES)})
+    fileindex.refresh(DEVICE)
+    for state in (STATE, TMP / "cli-state"):
+        wj.add_device(state, DEVICE, ["work-documents"], "practice PC")
+    catalogue()
+    command_line()
+
+    cfg = Config()
+    cfg.set("device_id", DEVICE)
+    cfg.set("mode", "pi")
+    cfg.update_pi(host="local-pipe", port=22, user="practice", enrolled=True)
+    cfg.set("drafts_dir", str(TMP / "drafts"))
+    cfg.set_root("work-documents", "Practice documents", str(ra.FIXTURES))
+    wmod.SshTransport = Pipe
+    worker = wmod.Worker(cfg)
+    hands = ra.DiskDesktopHelper(worker.store)
+    with patch.object(ImageGrab, "grab", picture):
+        worker.start()
+        hands.thread.start()
+        try:
+            for part in (documents, screen, problem, mail, website, preference, refusals):
+                try:
+                    part(worker)
+                except Exception as exc:
+                    check(f"{part.__name__} ran to the end", False, f"{type(exc).__name__}: {exc}")
+        finally:
+            hands.stop.set()
+            worker.stop()
+    check("every working tool was tried", TOUCHED == set(wj.RELEASE_TOOLS), set(wj.RELEASE_TOOLS) - TOUCHED)
+    print(f"\n{sum(RESULTS)}/{len(RESULTS)} passed")
+    return 0 if all(RESULTS) else 1
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    raise SystemExit(main())

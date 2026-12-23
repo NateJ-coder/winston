@@ -7,6 +7,12 @@ from .azores import JobError
 KIND = "preference_change"
 
 
+def _answer(job_id, said, status="completed", changed=False):
+    """`summary` is the only part the Pi gets, so what he hears back on WhatsApp has to be in it."""
+    return {"job_id": job_id, "kind": KIND, "job_status": status, "headline": said, "changed": changed,
+            "summary": {"action": KIND, "headline": said, "changed": changed}}
+
+
 def run(job_id, params, ctx):
     text = params.get("request")
     if not isinstance(text, str) or not text.strip() or len(text) > 500:
@@ -14,8 +20,8 @@ def run(job_id, params, ctx):
     ctx.step("Finding the setting you mean")
     result = preferences.say(ctx.w, text)
     if not result["handled"]:
-        return {"headline": "I'm not sure which setting you mean. They're all in Settings, under How you like things.", "job_status": "partial", "changed": False}
+        return _answer(job_id, "I'm not sure which setting you mean. They're all in Settings, under How you like things.", "partial")
     said = result["said"]
     if result.get("choices"):
         said += " " + ", ".join(c["label"] for c in result["choices"]) + "?"
-    return {"headline": said, "changed": bool(result.get("undo"))}
+    return _answer(job_id, said, changed=bool(result.get("undo")))

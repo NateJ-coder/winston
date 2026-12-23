@@ -85,6 +85,23 @@ def graph(token, path, params=None, method="GET", payload=None, prefer_text=Fals
     return response.json() if response.content else {}
 
 
+def _same_text(one, other) -> bool:
+    """The same words on the same lines. Outlook gives text back with its own line endings."""
+    def lines(text):
+        return [line.rstrip() for line in str(text or "").strip().splitlines()]
+    return lines(one) == lines(other)
+
+
+def _stored_attachments(token, message_path) -> list[dict]:
+    """What Outlook really holds, measured from the bytes: the size it reports includes its own overhead."""
+    # No $select: Microsoft refuses one that names contentBytes, because not every kind of attachment has it.
+    out = []
+    for item in graph(token, message_path + "/attachments").get("value", []):
+        data = base64.b64decode(item.get("contentBytes") or "")
+        out.append({"name": str(item.get("name") or ""), "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)})
+    return out
+
+
 def _account_key(value: str) -> str:
     return hashlib.sha256(value.casefold().encode()).hexdigest()[:16]
 
@@ -813,14 +830,13 @@ class Microsoft365:
                              params={"$select": "id,isDraft,parentFolderId,subject,body,toRecipients,ccRecipients,bccRecipients"},
                              prefer_text=True)
             folder = graph(token, f"/users/{quote(mailbox)}/mailFolders/drafts", params={"$select": "id"})
-            attachments = graph(token, f"/users/{quote(mailbox)}/messages/{quote(draft_id, safe='')}/attachments",
-                                params={"$select": "id,name,size,contentBytes"}).get("value", [])
+            actual_attachments = _stored_attachments(token, f"/users/{quote(mailbox)}/messages/{quote(draft_id, safe='')}")
             if (readback.get("id") != draft_id or readback.get("isDraft") is not True
                     or not folder.get("id") or readback.get("parentFolderId") != folder["id"]):
                 raise ConnectionProblem("The Outlook item could not be verified in the Drafts folder.")
             if (str(readback.get("subject") or "").strip() != preview["subject"].strip()
                     or str((readback.get("body") or {}).get("contentType") or "").casefold() != "text"
-                    or str((readback.get("body") or {}).get("content") or "").strip() != preview["body"].strip()):
+                    or not _same_text((readback.get("body") or {}).get("content"), preview["body"])):
                 raise ConnectionProblem("The Outlook draft subject or body does not match the local draft.")
             for field, graph_field in (("to", "toRecipients"), ("cc", "ccRecipients"), ("bcc", "bccRecipients")):
                 expected = [address.casefold() for _, address in email.utils.getaddresses(preview[field])]
@@ -828,11 +844,6 @@ class Microsoft365:
                           for item in readback.get(graph_field, [])]
                 if actual != expected:
                     raise ConnectionProblem("The Outlook draft recipients do not match the local draft.")
-            actual_attachments = [{
-                "name": str(item.get("name") or ""),
-                "sha256": hashlib.sha256(base64.b64decode(item.get("contentBytes") or "", validate=True)).hexdigest(),
-                "bytes": int(item.get("size") or 0),
-            } for item in attachments]
             if actual_attachments != preview["attachments"]:
                 raise ConnectionProblem("The Outlook draft attachment bytes do not match the local draft.")
             return {"state": "verified_unsent", "draft_id": draft_id, "mailbox": mailbox}
@@ -934,10 +945,7 @@ class Microsoft365:
             params={"$select": "id,isDraft,subject,body,toRecipients,ccRecipients,bccRecipients,internetMessageId"},
             prefer_text=True,
         )
-        stored_attachments = graph(
-            token, f"/users/{quote(mailbox)}/messages/{quote(draft_id)}/attachments",
-            params={"$select": "id,name,size,contentBytes"},
-        ).get("value", [])
+        stored_attachments = _stored_attachments(token, f"/users/{quote(mailbox)}/messages/{quote(draft_id)}")
         actual = {
             "to": [
                 (x.get("emailAddress") or {}).get("address", "")
@@ -945,11 +953,7 @@ class Microsoft365:
             ],
             "subject": str(readback.get("subject") or ""),
             "body": str((readback.get("body") or {}).get("content") or ""),
-            "attachments": [{
-                "name": str(item.get("name") or ""),
-                "sha256": hashlib.sha256(base64.b64decode(item.get("contentBytes") or "")).hexdigest(),
-                "bytes": int(item.get("size") or 0),
-            } for item in stored_attachments],
+            "attachments": stored_attachments,
         }
         expected_addresses = [
             address for _, address in email.utils.getaddresses(preview["to"])
@@ -959,7 +963,7 @@ class Microsoft365:
         if actual["subject"].strip() != preview["subject"].strip():
             raise ConnectionProblem("Microsoft's draft subject changed. Nothing was sent.")
         if (str((readback.get("body") or {}).get("contentType") or "").casefold() != "text"
-                or actual["body"].strip() != preview["body"].strip()):
+                or not _same_text(actual["body"], preview["body"])):
             raise ConnectionProblem("Microsoft's draft body changed. Nothing was sent.")
         if actual["attachments"] != preview["attachments"]:
             raise ConnectionProblem("Microsoft's draft attachment bytes changed. Nothing was sent.")
@@ -973,7 +977,17 @@ class Microsoft365:
                 raise ConnectionProblem("Microsoft's draft recipient list changed. Nothing was sent.")
 
         self._outbox_upsert(job_id, state="submitting")
-        graph(token, f"/users/{quote(mailbox)}/messages/{quote(draft_id)}/send", method="POST")
+        try:
+            graph(token, f"/users/{quote(mailbox)}/messages/{quote(draft_id)}/send", method="POST")
+        except TemporaryConnectionProblem:
+            # The line dropped after the request left, so it may have gone. Never call that a failure: he'd send it twice.
+            return {
+                "ok": False, "state": "unknown", "job_id": job_id, "mailbox": mailbox, "draft_id": draft_id,
+                "message": "Microsoft may have accepted this send. Do not resend; reconcile Sent Items first.",
+            }
+        except ConnectionProblem:
+            self._outbox_upsert(job_id, state="draft_saved")         # refused outright: nothing went
+            raise
         self._outbox_upsert(job_id, state="accepted")
         return {
             "ok": True, "state": "accepted_by_microsoft", "job_id": job_id,

@@ -1247,43 +1247,49 @@ def main(argv=None):
             out = submit_index_status(sd, args.device, args.request_id)
             text = _submitted(out)
         elif args.cmd == "open-file":
-            out = submit_open_file(sd, args.device, args.ref, args.request_id, args.screen)
-            text = _submitted(out)
+            out = submit_call(sd, args.device, "screen_open_file", _given(ref=args.ref, screen=args.screen), request_id=args.request_id)
+            text = _proposed(out)
         elif args.cmd == "edit-copy":
             try:
                 changes = json.loads(args.changes_json)
             except ValueError:
                 raise JobToolError("--changes-json must contain valid JSON")
-            out = submit_edit_copy(sd, args.device, args.ref, args.name, changes, args.request_id)
-            text = _submitted(out)
+            out = submit_call(sd, args.device, "file_edit_copy", _given(ref=args.ref, name=args.name, changes=changes), request_id=args.request_id)
+            text = _proposed(out)
         elif args.cmd == "summary-note":
             out = submit_summary_note(sd, args.device, args.title, args.body, args.source, args.request_id)
             text = _submitted(out)
         elif args.cmd == "ocr-file":
-            out = submit_ocr(sd, args.device, args.ref, args.request_id)
-            text = _submitted(out)
+            out = submit_call(sd, args.device, "file_ocr", _given(ref=args.ref), request_id=args.request_id)
+            text = _proposed(out)
         elif args.cmd == "observe-screen":
-            out = submit_observe(
-                sd, args.device, args.question, args.display, args.request_id, args.foreground
-            )
-            text = _submitted(out)
-        elif args.cmd == "watch-screen":
-            out = submit_watch(
-                sd, args.device, args.question, args.duration, args.interval, args.request_id
-            )
-            text = _submitted(out)
-        elif args.cmd == "describe-selection":
-            out = submit_describe_latest(sd, args.device, args.question, args.request_id)
-            text = _submitted(out)
-        elif args.cmd == "troubleshoot":
-            out = submit_troubleshoot(
-                sd, args.device, args.symptom, goal=args.goal, app=args.app,
-                service=args.service, bandwidth_url=args.bandwidth_url,
+            out = submit_call(
+                sd, args.device, "screen_observe",
+                _given(question=args.question, display=args.display, foreground=args.foreground),
                 request_id=args.request_id,
             )
-            text = _submitted(out)
-            if out.get("pc_offline"):
-                text += "\nPC worker appears offline. " + out["pi_can_establish"]
+            text = _proposed(out)
+        elif args.cmd == "watch-screen":
+            out = submit_call(
+                sd, args.device, "screen_watch",
+                _given(question=args.question, duration=args.duration, interval=args.interval),
+                request_id=args.request_id,
+            )
+            text = _proposed(out)
+        elif args.cmd == "describe-selection":
+            out = submit_call(sd, args.device, "screen_describe_latest", _given(question=args.question), request_id=args.request_id)
+            text = _proposed(out)
+        elif args.cmd == "troubleshoot":
+            out = submit_call(
+                sd, args.device, "troubleshoot",
+                _given(symptom=args.symptom, goal=args.goal, app=args.app, service=args.service,
+                       bandwidth_url=args.bandwidth_url),
+                request_id=args.request_id,
+            )
+            text = _proposed(out)
+            seen = device_last_seen(sd, args.device)
+            if not seen or time.time() - seen > 75:
+                text += "\nThe PC looks offline, so nobody sees the question until it is back."
         elif args.cmd == "troubleshoot-answer":
             out = answer_troubleshoot(
                 sd, args.job_id, args.reply, args.action, args.reply_id
@@ -1307,6 +1313,18 @@ def main(argv=None):
         return 2
     print(json.dumps(out, indent=1) if args.json else text)
     return 0
+
+
+def _given(**values):
+    """Only what was filled in on the command line."""
+    return {key: value for key, value in values.items() if value not in (None, "")}
+
+
+def _proposed(out):
+    """These tools need Craige's yes on the PC, so a command only puts the question to him."""
+    if out.get("job_id"):
+        return _submitted(out)
+    return f"{out['state']}\nrequest ID {out['request_id']}; approval ID {out['approval_id']}; {out['message']}"
 
 
 def _submitted(out):
