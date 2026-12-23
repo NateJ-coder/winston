@@ -147,13 +147,15 @@ def _controls(hwnd) -> list[dict]:
             for kind in KINDS:
                 one = uia.CreatePropertyCondition(30003, kind)
                 which = one if which is None else uia.CreateOrCondition(which, one)
-            root, rows, before = uia.ElementFromHandle(hwnd), [], -1
-            # A browser only starts listing the page's buttons once somebody asks, so it is asked again.
-            tries = 5 if win32gui.GetClassName(hwnd).startswith(("Chrome_", "Mozilla")) else 1
+            root, rows, before, same = uia.ElementFromHandle(hwnd), [], -1, 0
+            # A browser only starts listing the page's buttons once somebody asks, so it is asked again, until the list
+            # has stopped growing for a second. On a busy PC the page itself can be that late.
+            tries = 9 if win32gui.GetClassName(hwnd).startswith(("Chrome_", "Mozilla")) else 1
             for turn in range(tries):
                 found = root.FindAllBuildCache(4, which, wanted)
                 rows = [found.GetElement(n) for n in range(found.Length)]
-                if turn and len(rows) == before:
+                same = same + 1 if len(rows) == before else 0
+                if same == 2:
                     break
                 before = len(rows)
                 if turn < tries - 1:
