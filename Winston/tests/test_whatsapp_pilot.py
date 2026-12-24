@@ -175,36 +175,42 @@ class Pilot(unittest.TestCase):
         brain = self.gateway.dialogue = Mock()
         brain.plan.return_value = ("write_email", {"to": "Antonio", "subject": "Plumber", "message": "Dear Antonio, the plumber comes on Friday."})
         self.checkin()
-        self.assertIn("won't be sent", self.message("Draft an email to Antonio saying the plumber comes on Friday").replace("’", "'"))
-        self.assertEqual(self.finish(headline="Drafted, not sent.")["params"]["then"], "draft")
+        self.assertIn("won’t be sent", self.message("Draft an email to Antonio saying the plumber comes on Friday"))
+        draft = self.finish(headline="Drafted, not sent.", draft_file="x")
         self.assertEqual(self.provider.messages.create.call_args.kwargs["body"], "Drafted, not sent.")
-        self.assertIn("press Send it", self.message("Send an email to Antonio saying the plumber comes on Friday"))
-        self.assertEqual(self.finish(headline="Ready to go.")["params"]["then"], "send")
-        self.assertIn("won't be sent", self.message("Email Antonio that the plumber comes on Friday").replace("’", "'"))
-        self.assertEqual(self.finish(headline="Drafted.")["params"]["then"], "draft")
+        self.assertEqual(draft["params"]["_consent"]["words"], ["Draft an email to Antonio saying the plumber comes on Friday"])
+        said = "Send an email to Antonio saying the plumber comes on Friday"
+        self.assertIn("sending it now", self.message(said))
+        job = self.finish(headline="Sent.", sent=True, body="Dear Antonio, the plumber comes on Friday.")
+        self.assertEqual((job["params"]["_consent"]["words"], job["params"]["_consent"]["channel"]), ([said], "whatsapp"))
+        self.assertEqual(self.provider.messages.create.call_args.kwargs["body"], "Sent.\n\nDear Antonio, the plumber comes on Friday.")
+        self.assertIn("already gone", self.message("send it"))
+        self.assertIn("won’t be sent", self.message("Email Antonio that the plumber comes on Friday"))
+        self.finish(headline="Drafted.")
+        self.assertIn("won’t be sent", self.message("Send an email to Bev saying the plumber comes on Friday"), "the model named somebody he didn't")
+        self.finish(headline="Drafted.")
+        self.assertIn("attach", self.message("Send an email to Antonio with the invoice attached"))
 
-    def test_send_it_puts_the_draft_on_his_pc_and_never_sends_from_here(self):
+    def test_send_it_sends_the_draft_he_was_told_about(self):
         brain = self.gateway.dialogue = Mock()
         brain.plan.return_value = ("write_email", {"to": "[email]", "subject": "Lift", "message": "The lift is fixed. Call [number]."})
         self.assertIn("preview", self.message("send it"))
         self.message("Draft an email to a@example.com saying the lift is fixed, call 082 555 0101")
-        preview = {"to": ["a@example.com"], "cc": [], "bcc": [], "subject": "Lift", "body": "The lift is fixed.", "attachments": []}
-        job = self.finish(headline="Drafted.", sending_mailbox="craig@sectionalts.co", approval_preview=preview)
+        job = self.finish(headline="Drafted.", draft_file="x")
         self.assertEqual((job["params"]["to"], job["params"]["message"]), ("a@example.com", "The lift is fixed. Call 082 555 0101."))
-        self.assertIn("on your PC to check", self.message("Yes, send it"))
-        waiting = [json.loads(p.read_text()) for p in (self.jobs / "approvals").glob("*.json")]
-        self.assertEqual([(a["tool"], a["params"]["body"], a["state"]) for a in waiting], [("outlook_confirmed_send", "The lift is fixed.", "pending")])
-        self.assertGreater(waiting[0]["expires_at"] - time.time(), 11 * 3600)
-        self.assertEqual(len(list((self.jobs / "queue").glob("*.json"))), 1)
+        self.assertIn("Sending it now", self.message("Yes, send it"))
+        send = self.finish(headline="Sent.", sent=True)
+        self.assertEqual((send["params"]["from_job"], send["params"]["_consent"]["words"]), (job["id"], ["Yes, send it"]))
+        self.assertIn("unavailable", self.message("write it", role="maintainer"))
 
     def test_an_address_given_when_asked_keeps_his_first_word(self):
         brain = self.gateway.dialogue = Mock()
         brain.plan.side_effect = [("reply", {"text": "What is his address?"}),
                                   ("write_email", {"to": "Sipho", "subject": "Keys", "message": "The keys are ready."})]
         self.message("Send an email to Sipho saying the keys are ready")
-        self.message("sipho@example.com")
+        self.assertIn("sending it now", self.message("sipho@example.com"))
         job = json.loads(next((self.jobs / "queue").glob("*.json")).read_text())
-        self.assertEqual((job["params"]["to"], job["params"]["then"]), ("Sipho <sipho@example.com>", "send"))
+        self.assertEqual((job["params"]["to"], len(job["params"]["_consent"]["words"])), ("Sipho <sipho@example.com>", 2))
 
     def test_what_he_switched_off_is_said_and_nate_is_not_alarmed(self):
         brain = self.gateway.dialogue = Mock()

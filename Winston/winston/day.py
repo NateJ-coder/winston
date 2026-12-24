@@ -73,7 +73,6 @@ def understand(text: str, today: date) -> tuple[str, str | None]:
 
 # ------------------------------------------------------------------ what Winston asks, in plain words
 QUICK = {"screen_open_file", "screen_point", "screen_observe", "screen_watch", "screen_describe_latest", "file_ocr"}   # the Pi gives these a minute
-SEND_WAITS = 12 * 3600      # an email he asked for from his phone is still there to check when he's back. Same as pi/winston_jobs.py
 LABELS = {
     "site": "Website", "task": "Task", "mailbox": "From", "to": "To", "cc": "Copy to", "bcc": "Hidden copy to", "subject": "Subject",
     "body": "Message", "attachments": "Attached", "ref": "File", "name": "New name", "changes": "Changes", "screen": "Screen",
@@ -130,7 +129,7 @@ def approval_view(row: dict, now: float, sends: bool = False) -> dict:
         else:
             rows.append([LABELS.get(key, key.replace("_", " ").capitalize()), _plain(value)])
     status = row["status"]
-    if status == "pending" and now - row["created"] > (60 if tool in QUICK else SEND_WAITS if tool == "outlook_confirmed_send" else 600):
+    if status == "pending" and now - row["created"] > (60 if tool in QUICK else 600):
         status = "expired"
     return {"id": row["id"], "title": title.format(**words), "about": about.format(**words), "rows": rows, "state": status,
             "yes": "Send it" if tool == "outlook_confirmed_send" else "", "no": "Don't send it" if tool == "outlook_confirmed_send" else "",
@@ -167,7 +166,7 @@ def job_view(job: dict) -> dict:
         "browser_task": lambda: p["task"], "outlook_confirmed_send": lambda: f"Email: {p['subject']}",
         "screen_point": lambda: f"Showed you: {p['question']}", "troubleshoot": lambda: p["symptom"], "screen_summary_note": lambda: f"Note: {p['title']}",
         "azores_financials_draft": lambda: f"Email draft for unit {p['unit']}, {p['building']}",
-        "email_write": lambda: f"Email draft: {r['subject']}" if r.get("subject") else f"Email to {p['to']}",
+        "email_write": lambda: f"Email{'' if r.get('sent') else ' draft'}: {r['subject']}" if r.get("subject") else f"Email to {p['to']}" if p.get("to") else "Sending your draft",
     }.get(kind, lambda: TASK_TITLES.get(kind, kind.replace("_", " ").capitalize()))
     try:
         title = title()
@@ -194,7 +193,7 @@ def job_view(job: dict) -> dict:
     else:
         about = r.get("headline") or job.get("message") or ""
     state, word = STATES.get(job["status"], ("waiting", "Waiting"))
-    return {"id": job["id"], "title": title, "about": about, "state": state, "word": word, "at": job["updated"], "draft": bool(r.get("draft_file"))}
+    return {"id": job["id"], "title": title, "about": about, "state": state, "word": word, "at": job["updated"], "draft": bool(r.get("draft_file")) and not r.get("sent")}
 
 
 # ------------------------------------------------------------------ appointments

@@ -1,20 +1,28 @@
 """Draft or send? The one place that decides, for the PC and the Pi alike (the Pi has its own copy beside its programs).
 
-"Draft an email" is written and stays unsent. "Send an email" is written and comes up on his PC to go out. Only the words he
-uses for the request count, never what the email itself says, and when it isn't clear it is a draft: a draft can still be
-sent, a sent email can't be taken back.
+"Draft an email" is written and stays unsent. "Send an email" is written and sent: when he says it, that is his yes, and he
+isn't asked again. So this has to be sure he said it. Only the words he uses for the request count, never what the email
+itself says. "Don't send it", "let me see it first", "tomorrow", an attachment, or a question is not a yes.
 """
 from __future__ import annotations
 
 import re
 
-TEACH = "Say “draft an email” and I write it without sending it. Say “send an email” and I bring it up for you to check, then it goes."
-EXAMPLE = "Tell me who it's for and what to say, like “Draft an email to Antonio saying the plumber comes on Friday”. Start with “Send” when you want it to go."
+EXAMPLE = "Tell me who it’s for and what to say, like “Draft an email to Antonio saying the plumber comes on Friday”. Start with “Send” and it goes straight away."
+
 
 CONTENT = re.compile(r"\b(?:saying|that says|which says|to say|telling|to tell|asking|to ask|letting|to let)\b|[:\n“\"]", re.I)
 # "don't send it yet" counts wherever he says it. "Don't send the invoice" may be what the email says.
 HOLD = re.compile(r"\b(?:do not|don'?t|without|before|not)\s+(?:you\s+)?send(?:ing)?\s+(?:it|this|that one|the (?:e-?mail|mail|draft)|anything|yet)\b(?:\s+yet\b)?"
                   r"|\bdon'?t send\s*[.!]?$|\bnot (?:to )?send\s*[.!]?$|\bwithout sending\b", re.I)
+NOT_YET = re.compile(r"\b(?:let|show) me\b[^.!?]{0,30}\b(?:see|check|read|look|first)\b|\b(?:show|read) (?:it|that) (?:to )?me\b"
+                     r"|\b(?:after|once|when|until|unless) i(?:'ve| have|'m| am)?\b[^.!?]{0,25}\b(?:check|checked|read|seen|look|looked|say|said|approve|approved|happy|ready)\b"
+                     r"|\bcheck with me\b", re.I)
+NEVER = re.compile(r"\b(?:don'?t|do not|never|not|no need to|without|before|instead of)\s+(?:\w+\s+){0,2}?send(?:ing)?\b", re.I)
+ASKING = re.compile(r"^\W*(?:did|have|has|had|how|should|shall|what|why|who|where|when|which|is|was|were|do|does|if)\b", re.I)
+LATER = re.compile(r"\b(?:tomorrow|tonight|later|next (?:week|month)|this (?:afternoon|evening)|(?:on|this|next) (?:mon|tues|wednes|thurs|fri|satur|sun)day"
+                   r"|at \d{1,2}(?:[:h.]\d\d)?\s*(?:am|pm)?|in (?:an?|\d+|half an) (?:hours?|minutes?|days?))\b", re.I)
+ATTACH = re.compile(r"\battach(?:ed|ing|ment|ments)?\b", re.I)
 TO_HIM = re.compile(r"\bsend(?:ing)? (?:it |that |this |them )?(?:back |through |over )?(?:to )?(?:me|us)\b", re.I)
 AS_DRAFT = re.compile(r"\bsend(?:ing)?\s+(?:over |through )?a draft\b|\bas a draft\b", re.I)
 SEND = re.compile(r"\bsend(?:ing)?\b", re.I)
@@ -35,18 +43,40 @@ def _straight(text: str) -> str:
     return str(text or "").replace("’", "'")
 
 
-def wish(text: str) -> str:
-    """"draft", "send", or nothing when he said neither."""
-    text = _straight(text).strip()
-    if HOLD.search(text):
-        return "draft"
+def _head(text: str) -> str:
+    """The part that asks, without what the email says or is about."""
     found = CONTENT.search(text)
-    head = TO_HIM.sub(" ", text[:found.start()] if found else text)
-    if AS_DRAFT.search(head):
+    head = text[:found.start()] if found else text
+    about = ABOUT.search(head)
+    return TO_HIM.sub(" ", head[:about.start()] if about else head)
+
+
+def held(text: str) -> str:
+    """Why an email he wants sent can't go straight away, when it's something Winston can't do yet."""
+    text = _straight(text)
+    if ATTACH.search(text):
+        return "I can’t attach files yet, so I’ve left it as a draft for you to add it."
+    return "I can’t send at a set time yet, so I’ve left it as a draft." if LATER.search(_head(text)) else ""
+
+
+def wish(text: str) -> str:
+    """"send" only when he plainly said so, "draft" when he said that or held it back, or nothing when he said neither."""
+    text = _straight(text).strip()
+    head = _head(text)
+    if HOLD.search(text) or AS_DRAFT.search(head):
         return "draft"
     if SEND.search(head):
-        return "send"
+        if ASKING.match(text):
+            return ""
+        return "draft" if NOT_YET.search(text) or NEVER.search(head) or held(text) else "send"
     return "draft" if DRAFT.search(head) else ""
+
+
+def names_them(to: str, words) -> bool:
+    """He named everyone it goes to himself. A name or address that isn't in his own words was somebody else's idea."""
+    said = _straight(" ".join(words)).casefold()
+    asked = set(re.findall(r"[\w.+'@-]+", _straight(to).casefold())) - {"and", "at", "to"}
+    return bool(asked) and all(re.search(rf"(?<![\w.+@-]){re.escape(word.strip('.'))}(?![\w@-])", said) for word in asked)
 
 
 def send_last(text: str) -> bool:

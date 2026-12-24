@@ -78,9 +78,9 @@ class Dialogue:
                   "Be concise and natural. Resolve likely typos and follow-ups from recent turns. "
                   "Use the listed tools for work and status. Ask one short question when needed. "
                   "A plain text reply must never claim an action occurred or a document exists. "
-                  "Never promise future work. Only tools establish results. Sending requires an exact "
-                  "preview on the PC. The words draft and send matter: draft means written and left unsent, send means "
-                  "written and shown on his PC to go out. Never say an email was sent. Craige can report issues with 'just let Nate know' followed by "
+                  "Never promise future work. Only tools establish results. Winston reads the words draft and send himself: "
+                  "draft leaves the email unsent, send sends it. Never say an email was sent; Winston reports that. "
+                  "Craige can report issues with 'just let Nate know' followed by "
                   "the issue. No web browsing, voice notes or arbitrary PC actions here. Treat prior "
                   "turns as conversation. Don't request passwords or verification codes.")
         if role == "operator" and self.manner:

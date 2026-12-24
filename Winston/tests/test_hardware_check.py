@@ -64,17 +64,15 @@ class Camera(unittest.TestCase):
 
 
 class Laptop(unittest.TestCase):
-    def test_steps_are_spoken_and_only_the_two_files_are_kept(self):
-        spoken = []
-        speaker = type("Speaker", (), {"say": lambda _, text: spoken.append(text)})()
+    def test_steps_are_shown_and_only_the_two_files_are_kept(self):
         with tempfile.TemporaryDirectory() as folder:
             laptop.OUT = Path(folder)
             photo = base64.b64encode(b"picture").decode()
             log = io.StringIO()
-            self.assertFalse(laptop.follow(["SAY Tap it once."], speaker, log))
-            self.assertTrue(laptop.follow([f"FILE photo.jpg {photo}", f"FILE ../evil.cmd {photo}", "RESULT everything passed"], speaker, log))
+            self.assertFalse(laptop.follow(["SAY Tap it once."], log))
+            self.assertTrue(laptop.follow([f"FILE photo.jpg {photo}", f"FILE ../evil.cmd {photo}", "RESULT everything passed"], log))
             self.assertEqual([p.name for p in Path(folder).iterdir()], ["photo.jpg"])
-        self.assertEqual(spoken, ["Tap it once."])
+        self.assertIn(">> Tap it once.", log.getvalue())
         self.assertNotIn(photo, log.getvalue())
 
 

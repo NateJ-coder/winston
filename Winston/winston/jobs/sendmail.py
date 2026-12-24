@@ -13,6 +13,19 @@ from .azores import JobError
 KIND = "outlook_confirmed_send"
 
 
+def deliver(key, result, mailbox, approved, ctx) -> dict:
+    """Hand one checked draft to Outlook. The same `key` never sends twice, whatever happens in between."""
+    draft_file, saved = result["draft_file"], result.get("outlook_draft") or {}
+    try:
+        return ctx.w.m365.confirmed_send(
+            job_id=key, mailbox=mailbox, eml_path=draft_file, input_sha256=hashlib.sha256(Path(draft_file).read_bytes()).hexdigest(),
+            approved_preview=approved,
+            existing_draft_id=saved.get("draft_id") if saved.get("state") == "verified_unsent"
+            and str(saved.get("mailbox") or "").casefold() == str(mailbox).casefold() else None)
+    except ConnectionProblem as exc:
+        raise JobError(f"{exc} The email was not sent.") from None
+
+
 def run(job_id, params, ctx):
     connector = getattr(ctx.w, "m365", None)
     if connector is None:
@@ -25,7 +38,6 @@ def run(job_id, params, ctx):
     if not draft_file or not Path(draft_file).is_file():
         raise JobError("The exact local draft is unavailable. Rebuild it before sending.")
     raw = Path(draft_file).read_bytes()
-    input_sha256 = hashlib.sha256(raw).hexdigest()
     preview = connector._message_preview(message_from_bytes(raw, policy=policy.default))
     approved = {
         "to": list(params.get("to") or []),
@@ -42,23 +54,7 @@ def run(job_id, params, ctx):
     ):
         raise JobError("The source job's attachment does not match the exact draft attachment")
     ctx.step("Sending the email")
-    saved = result.get("outlook_draft") or {}
-    existing_draft_id = (
-        saved.get("draft_id") if saved.get("state") == "verified_unsent"
-        and str(saved.get("mailbox") or "").casefold() == str(params["mailbox"]).casefold()
-        else None
-    )
-    try:
-        sent = connector.confirmed_send(
-            job_id=job_id,
-            mailbox=params["mailbox"],
-            eml_path=draft_file,
-            input_sha256=input_sha256,
-            approved_preview=approved,
-            existing_draft_id=existing_draft_id,
-        )
-    except ConnectionProblem as exc:
-        raise JobError(f"{exc} The email was not sent.") from None
+    sent = deliver(job_id, result, params["mailbox"], approved, ctx)
     return {
         "job_id": job_id, "kind": KIND,
         "job_status": "partial" if sent["state"] == "unknown" else "completed",

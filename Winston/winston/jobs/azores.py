@@ -20,7 +20,7 @@ from pathlib import Path
 
 from pypdf import PdfReader, PdfWriter
 
-from ..outlook import MAILBOX, SECOND_MAILBOX, ConnectionProblem
+from ..outlook import ConnectionProblem
 
 KIND = "azores_financials_draft"
 
@@ -145,7 +145,7 @@ def run(job_id: str, params: dict, ctx) -> dict:
         if data.get("job_id") == job_id:
             ctx.log(f"Output for {job_id} already exists - reusing it, no new draft created")
             data["reused_existing_output"] = True
-            return ready_to_send(_save_outlook_draft(data, ctx, existing), ctx, params.get("then"))
+            return drafted(_save_outlook_draft(data, ctx, existing))
 
     ctx.step("Finding the folder")
     root = ctx.root_path(params["root_id"])
@@ -286,7 +286,7 @@ def run(job_id: str, params: dict, ctx) -> dict:
     if final_dir.exists():  # leftover without a valid verification file
         shutil.rmtree(final_dir)
     partial.rename(final_dir)
-    return ready_to_send(_save_outlook_draft(result, ctx, final_dir / "verification.json"), ctx, params.get("then"))
+    return drafted(_save_outlook_draft(result, ctx, final_dir / "verification.json"))
 
 
 def pick_sender(ctx) -> dict:
@@ -299,23 +299,10 @@ def pick_sender(ctx) -> dict:
     return ctx.sender
 
 
-def ready_to_send(result, ctx, then):
-    """He said "draft" or he said "send". Only "send" marks it ready, and even then nothing goes before his yes on this PC."""
-    from .. import preferences
+def drafted(result) -> dict:
+    """What he is told about a draft: who it's for, and that it hasn't gone."""
     who = " and ".join(result.get("to_names") or [(result.get("owner") or {}).get("name") or result["recipient"]])
-    what = f"“{result['subject']}” to {who}"
-    if then != "send":
-        return result | {"then": "draft", "send_ready": False,
-                         "headline": f"Drafted, not sent: {what}. Say “send it” when you want it to go."}
-    if ctx.simulated:
-        why = "This is practice, so nothing goes out."
-    elif preferences.get(ctx.w.cfg, "help_send") == "off":
-        why = "Sending email is switched off in Settings."
-    elif getattr(ctx.w, "m365", None) is None or result["sending_mailbox"].casefold() not in {MAILBOX, SECOND_MAILBOX}:
-        why = "Your Outlook isn't connected for sending yet. You can do that in Settings."
-    else:
-        return result | {"then": "send", "send_ready": True, "headline": f"Ready to go: {what}. Check it on your PC and press Send it."}
-    return result | {"then": "send", "send_ready": False, "headline": f"I've written {what}, but I can't send it. {why}"}
+    return result | {"headline": f"Drafted, not sent: “{result['subject']}” to {who}. Say “send it” when you want it to go."}
 
 
 def _save_outlook_draft(result, ctx, verification):

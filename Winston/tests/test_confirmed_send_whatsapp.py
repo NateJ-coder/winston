@@ -242,7 +242,7 @@ def main():
     gateway.process_one()
     gateway.send_pending()
     check("bare WhatsApp yes never grants send approval",
-          "connected for sending" in transport.sent[-1]["body"] and len(list((state_dir / "approvals").glob("*.json"))) == 1)
+          "no finished draft" in transport.sent[-1]["body"] and len(list((state_dir / "queue").glob("*.json"))) == 1)
 
     completion = gateway.notify(
         "operator", "job_completed", "Draft completed; review in Winston.", template_sid=None

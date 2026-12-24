@@ -98,7 +98,7 @@ How it should feel:
 
 | Tool | What it does | He might say | Runs on | May do | Approval | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| `email_write` | Writes an email from what he says. It never sends: “send” brings the finished email to him to check first. | Draft an email to Antonio saying the plumber comes on Friday | PC | create | none | live |
+| `email_write` | Writes an email from what he says. “Draft” leaves it unsent. “Send”, in his own words, sends it. | Send an email to Antonio saying the plumber comes on Friday | PC | create | none | live |
 | `microsoft365_check_one` | Checks one explicitly selected Microsoft mailbox and reuses the same message on replay. | Check one email in Craig's work inbox | PC | read | none | live |
 | `outlook_confirmed_send` | Creates and verifies the exact Outlook draft, then sends only the frozen confirmed payload. | Send the Azores draft after I confirm it | PC | contact | ask | live |
 | `mail_saved` | Reads saved email files. | Read what the owner sent | either | read | none | offline |
@@ -114,7 +114,7 @@ How it should feel:
 
 How it should feel:
 
-- `email_write`: Draft always means unsent. Send always means he sees the exact email first.
+- `email_write`: His word is the yes. He isn't asked again, he has a few seconds to stop it, and he is told exactly what went.
 - `outlook_confirmed_send`: Craige sees sender, every recipient, subject, body and attachment fingerprint before confirming.
 - `contact_find`: Two people called Alex means ask which one.
 - `outlook_read`: Unread email stays unread.
@@ -197,7 +197,7 @@ How it should feel:
 | `screen_point` | question | `winston.jobs.files:run_point` |
 | `troubleshoot` | symptom, device (optional), app (optional), goal (optional), service (optional), bandwidth_url (optional) | `winston.jobs.troubleshoot:run` |
 | `azores_financials_draft` | nothing | `winston.jobs.azores:run` |
-| `email_write` | to, message, subject (optional), then (optional) | `winston.jobs.writemail:run` |
+| `email_write` | to, message, subject (optional) | `winston.jobs.writemail:run` |
 | `microsoft365_check_one` | mailbox | `winston.jobs.microsoft:run` |
 | `outlook_confirmed_send` | from_job, mailbox, to, cc (optional), bcc (optional), subject, body, attachments | `winston.jobs.sendmail:run` |
 | `document_create` | name, title, paragraphs, table (optional) | `winston.filetools:create_document` |

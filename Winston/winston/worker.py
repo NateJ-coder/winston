@@ -799,7 +799,7 @@ def _summary(result):
         k: result.get(k)
         for k in (
             "draft_file", "recipient", "sending_mailbox", "attachment",
-            "sources_in_order", "subject", "body", "approval_preview", "outlook_draft", "then", "send_ready", "headline",
+            "sources_in_order", "subject", "body", "approval_preview", "outlook_draft", "headline", "sent",
         )
     }
 

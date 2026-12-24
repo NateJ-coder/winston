@@ -26,7 +26,7 @@ SHOWN = (
     ("today", "Today", "I open your day"),
     ("look", "Look", "You show me part of your screen"),
     ("draft", "Draft", "An email. I write it and don't send it"),
-    ("send", "Send", "An email. You check it, then it goes"),
+    ("send", "Send", "An email. I write it and send it"),
     ("listen", "Listen", "I open the microphone"),
     ("mic_off", "Mic off", "I close the microphone"),
     ("meeting", "Meeting", "I ask about recording it"),
@@ -151,28 +151,32 @@ def run(app, name: str, said: dict | None = None) -> str:
 
 
 def email(app, text: str) -> dict | None:
-    """"Draft an email ...", "send an email ..." and "send it". None when the line is about something else."""
+    """"Draft an email ...", "send an email ..." and "send it". None when the line is about something else.
+
+    He is signed in at his own PC and typed it himself, so "send" is his yes. Nothing more is asked.
+    """
     worker = app.worker
     try:
         if mailwords.send_last(text):
             jobs = worker.store.list(60, source=app.cfg.get("mode"))
-            last = next((j for j in jobs if j["status"] == "completed" and (j.get("result") or {}).get("draft_file")), None)
+            last = next((j for j in jobs if j["status"] in ("completed", "partial") and (j.get("result") or {}).get("draft_file")), None)
             if last is None:
-                return {"handled": True, "keep": True, "said": "I haven't drafted anything yet. " + mailwords.EXAMPLE}
-            if any(j["kind"] == "outlook_confirmed_send" and j["params"].get("from_job") == last["id"] and j["status"] in ("completed", "partial") for j in jobs):
+                return {"handled": True, "keep": True, "said": "I haven’t drafted anything yet. " + mailwords.EXAMPLE}
+            if last["result"].get("sent"):
                 return {"handled": True, "said": "That one has already gone. Please look in Outlook before sending it again."}
-            worker.email_request(job_id=last["id"])
-            return {"handled": True, "said": "I'm bringing it up for you to check. It goes when you press Send it."}
+            worker.email_request(text=text, from_job=last["id"])
+            return {"handled": True, "said": "Sending it. Say “stop” in the next few seconds if you change your mind."}
         found = mailwords.request(text)
         if found is None:
             return None
         if not found["to"] or not found["message"]:
             return {"handled": True, "keep": True, "said": mailwords.EXAMPLE}
-        worker.email_request(**found)
+        worker.email_request(text=text, **{k: found[k] for k in ("to", "subject", "message")})
     except RuntimeError as exc:
         return {"handled": True, "keep": True, "said": str(exc)}
-    return {"handled": True, "said": "I'm writing it. I'll show it to you, and it goes when you press Send it." if found["then"] == "send"
-            else "I'm drafting it. It won't be sent unless you tell me “send it”."}
+    if found["then"] == "send":
+        return {"handled": True, "said": "I’m writing it and sending it. Say “stop” if you change your mind."}
+    return {"handled": True, "said": mailwords.held(text) if "send" in text.casefold() and mailwords.held(text) else "I’m drafting it. It won’t be sent unless you tell me “send it”."}
 
 
 def say(app, text: str) -> dict:

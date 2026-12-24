@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,16 +20,23 @@ from winston import commands, mailwords, outlook  # noqa: E402
 from winston.jobs import writemail  # noqa: E402
 import whatsapp_dialogue  # noqa: E402
 
+writemail.SECONDS_TO_STOP = 0.05
+
 WISH = {
     "draft": ["Draft an email to Antonio saying the plumber comes on Friday", "please draft a mail to Bev", "Can you draft an email to the trustees?",
               "Draft an email to Bob saying please send me the invoice", "Draft an email asking Bob to send the keys", "Draft an email to Bob, but don't send it",
               "Send an email to Bob saying hello, but don’t send it yet", "Send it to me as a draft", "Send me a draft", "Draft it. Do not send",
-              "Write to Bob without sending it", "Draft the Azores report for 2022", "Draft an email: send the money today"],
+              "Write to Bob without sending it", "Draft the Azores report for 2022", "Draft an email: send the money today",
+              "Don't send an email to Bob", "Send an email to Bob saying hello, but let me see it first", "Send Bob an email saying hi once I've checked it",
+              "Send an email to Bob tomorrow saying hello", "Send an email to Bob on Monday about parking", "Send Bob an email with the invoice attached",
+              "Never send emails to Bob", "Send it at 9"],
     "send": ["Send an email to Antonio saying the plumber comes on Friday", "please send Bob an email", "Send the draft", "Send it", "Draft an email to Bob and send it",
              "Send an email to Bob saying don't send the invoice", "Send an email to Bob saying the draft minutes are ready", "Send the Azores report for 2022",
-             "Send an email to Bob: draft minutes attached"],
+             "Send an email to Bob: the draft minutes are done",
+             "Send an email to Bob about the meeting on Friday saying we start at nine", "Can you send an email to Bob saying hello?", "Yes, send it please"],
     "": ["Email Bob that the lift is fixed", "Write an email to Bob", "Send me the Azores report", "Find the Azores report", "What did Bob say?",
-         "Email Bob saying please send the invoice"],
+         "Email Bob saying please send the invoice", "Did you send the email to Bob?", "Should I send an email to Bob?", "How do I send an email?",
+         "Is it safe to send the draft"],
 }
 REQUEST = {
     "Draft an email to Antonio saying the plumber comes on Friday": ("draft", "Antonio", "", "the plumber comes on Friday"),
@@ -78,9 +86,10 @@ class Desk(unittest.TestCase):
             email_request=lambda **f: self.asked.append(f), store=SimpleNamespace(list=lambda n, source: self.jobs)))
 
     def test_draft_and_send_say_what_will_happen(self):
-        self.assertIn("won't be sent", commands.email(self.app, "Draft an email to Antonio saying hello")["said"].replace("’", "'"))
-        self.assertIn("press Send it", commands.email(self.app, "Send an email to Antonio saying hello")["said"])
-        self.assertEqual([a["then"] for a in self.asked], ["draft", "send"])
+        self.assertIn("won’t be sent", commands.email(self.app, "Draft an email to Antonio saying hello")["said"])
+        self.assertIn("sending it", commands.email(self.app, "Send an email to Antonio saying hello")["said"])
+        self.assertIn("attach", commands.email(self.app, "Send an email to Antonio with the invoice attached saying hello")["said"])
+        self.assertEqual([a["text"][:4] for a in self.asked], ["Draf", "Send", "Send"], "his exact line goes along each time")
 
     def test_a_missing_part_is_asked_for_and_his_words_stay(self):
         out = commands.email(self.app, "Send an email to Antonio")
@@ -91,8 +100,8 @@ class Desk(unittest.TestCase):
         self.assertIn("haven't drafted", commands.email(self.app, "send it")["said"].replace("’", "'"))
         self.jobs[:] = [{"id": "job-1", "kind": "email_write", "status": "completed", "params": {}, "result": {"draft_file": "x"}}]
         commands.email(self.app, "send it")
-        self.assertEqual(self.asked, [{"job_id": "job-1"}])
-        self.jobs.insert(0, {"id": "job-2", "kind": "outlook_confirmed_send", "status": "completed", "params": {"from_job": "job-1"}, "result": {}})
+        self.assertEqual(self.asked, [{"text": "send it", "from_job": "job-1"}])
+        self.jobs.insert(0, {"id": "job-2", "kind": "email_write", "status": "completed", "params": {}, "result": {"draft_file": "x", "sent": True}})
         self.assertIn("already gone", commands.email(self.app, "send it")["said"])
         self.assertEqual(len(self.asked), 1)
 
@@ -102,15 +111,24 @@ class Config(dict):
         self[key] = value
 
 
-def context(connector=None, **cfg):
+def context(connector=None, store=None, stop=lambda: None, **cfg):
     data = Config(welcome_settings={"name": "Craige"}, **cfg)
-    return SimpleNamespace(w=SimpleNamespace(cfg=data, m365=connector), drafts_dir=str(Path(HOME) / "drafts"), simulated=False,
+    return SimpleNamespace(w=SimpleNamespace(cfg=data, m365=connector, store=SimpleNamespace(get=(store if store is not None else {}).get)), _checkpoint=stop, drafts_dir=str(Path(HOME) / "drafts"), simulated=False,
                            sender={"name": "Winston demo sender", "address": "demo.sender@example.invalid"}, step=lambda t: None, log=lambda t: None,
                            now_iso=lambda: dt.datetime.now().isoformat())
 
 
 class Connected:
-    """An Outlook that is signed in but can't be reached, so the draft stays on this PC."""
+    """An Outlook that is signed in. Counts what is sent, and never sends the same thing twice, like the real one."""
+
+    def __init__(self):
+        self.sent = []
+
+    def confirmed_send(self, *, job_id, eml_path, approved_preview, **_):
+        again = job_id in self.sent
+        self.sent += [] if again else [job_id]
+        return {"state": "accepted_by_microsoft", "reused": again}
+
     _message_preview = staticmethod(outlook.Microsoft365._message_preview)
 
     def selected_draft_mailbox(self):
@@ -145,14 +163,60 @@ class Writing(unittest.TestCase):
         both = self.write("job-h", to="Antonio and Sipho Dlamini")
         self.assertEqual(both["recipient"], "antonio@example.invalid, sipho@example.invalid")
 
-    def test_draft_is_never_ready_and_send_is_only_ready_when_it_can_go(self):
-        ready = context(Connected())
-        self.assertEqual([self.write("job-i", ready)["send_ready"], self.write("job-j", ready, then="send")["send_ready"]], [False, True])
-        self.assertIn("not sent", self.write("job-i", ready)["headline"])
-        for ctx, why in ((context(), "isn’t connected"), (context(Connected(), preferences={"help_send": "off"}), "switched off")):
-            out = self.write("job-k", ctx, then="send")
-            self.assertEqual((out["send_ready"], why.replace("’", "'") in out["headline"].replace("’", "'")), (False, True), out["headline"])
-        self.assertEqual(json.loads((Path(HOME) / "drafts/job-j/verification.json").read_text())["sent"], False)
+    def said(self, *words, channel="whatsapp", ago=0):
+        return {"_consent": {"channel": channel, "words": list(words), "at": time.time() - ago}}
+
+    def test_his_send_sends_it_and_nothing_else_does(self):
+        mail = Connected()
+        ctx = context(mail)
+        sent = self.write("job-i", ctx, **self.said("Send an email to Antonio at antonio@example.invalid saying the plumber comes on Friday"))
+        self.assertEqual((sent["sent"], mail.sent), (True, ["job-i"]))
+        self.assertIn("Sent: “The plumber comes on Friday” to Antonio", sent["headline"])
+        for name, extra in {
+            "nobody said anything": {},
+            "he said draft": self.said("Draft an email to Antonio at antonio@example.invalid"),
+            "he said neither": self.said("Email Antonio at antonio@example.invalid that the plumber comes"),
+            "he wants to see it": self.said("Send an email to Antonio at antonio@example.invalid, but let me see it first"),
+            "somebody else was added": self.said("Send an email to Bev saying the plumber comes on Friday"),
+            "it was said yesterday": self.said("Send an email to Antonio at antonio@example.invalid", ago=86400),
+            "it came another way": self.said("Send an email to Antonio at antonio@example.invalid", channel="email"),
+            "a voice nobody checked": self.said("Send an email to Antonio at antonio@example.invalid", channel="voice"),
+            "only a claim": {"_consent": True}, "the old way": {"then": "send"},
+        }.items():
+            with self.subTest(name):
+                out = self.write("job-" + name.replace(" ", "-"), ctx, **extra)
+                self.assertEqual((out.get("sent"), mail.sent), (False, ["job-i"]))
+                self.assertIn("not sent", out["headline"])
+
+    def test_send_it_sends_that_draft_once(self):
+        mail, store = Connected(), {}
+        ctx = context(mail, store)
+        store["job-l"] = {"id": "job-l", "status": "completed", "result": self.write("job-l", ctx)}
+        with self.assertRaises(writemail.JobError):
+            writemail.run("job-m", {"from_job": "job-l", **self.said("don't send it")}, ctx)
+        out = writemail.run("job-n", {"from_job": "job-l", **self.said("Yes, send it")}, ctx)
+        self.assertEqual((out["sent"], out["job_id"], mail.sent), (True, "job-n", ["job-l"]))
+        with self.assertRaises(writemail.JobError) as twice:
+            writemail.run("job-o", {"from_job": "job-l", **self.said("send it")}, ctx)
+        self.assertIn("already gone", str(twice.exception))
+        self.assertEqual(mail.sent, ["job-l"])
+
+    def test_he_can_stop_it_and_the_draft_stays(self):
+        class Stop(writemail.JobError):
+            status = "cancelled"
+
+        def stop():
+            raise Stop("Stopped at your request.")
+        mail = Connected()
+        out = self.write("job-p", context(mail, stop=stop), **self.said("Send an email to Antonio at antonio@example.invalid"))
+        self.assertEqual((out["sent"], mail.sent), (False, []))
+        self.assertIn("still a draft", out["headline"])
+
+    def test_why_it_cannot_go_is_said(self):
+        words = self.said("Send an email to Antonio at antonio@example.invalid")
+        for name, ctx, why in (("q", context(), "isn’t connected"), ("r", context(Connected(), preferences={"help_send": "off"}), "switched off")):
+            out = self.write("job-" + name, ctx, **words)
+            self.assertEqual((out["sent"], why in out["headline"]), (False, True), out["headline"])
 
 
 class Private(unittest.TestCase):

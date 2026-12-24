@@ -1,7 +1,10 @@
-"""Write an ordinary email from what he said. This job never sends anything.
+"""Write an ordinary email from what he said, and send it when he said "send".
 
-"Draft an email" leaves it unsent. "Send an email" writes the same draft and marks it ready to go; the Pi then asks him to
-check that exact email on this PC, and only his yes there starts the job that sends (sendmail.py).
+"Draft an email" leaves it unsent. "Send an email" sends it: his own word is the yes, so he isn't asked again. The Pi passes his
+exact words along (`_consent`), and this job reads them itself before anything goes. It sends only when he plainly said send,
+named the people himself, and said it recently. Anything less is a draft, and "send it" then sends that draft.
+
+For a few seconds before it goes he can still stop it: Esc twice, a tap on Winston's head, or "stop".
 
 An address he has given once is kept in addresses.json in Winston's data folder, so next time the name is enough.
 """
@@ -13,13 +16,18 @@ import json
 import os
 import re
 import shutil
+import time
 from email.message import EmailMessage
 from pathlib import Path
 
-from .. import paths, preferences
-from .azores import JobError, _save_outlook_draft, pick_sender, ready_to_send
+from .. import mailwords, outlook, paths, preferences
+from .azores import JobError, _save_outlook_draft, drafted, pick_sender
+from .sendmail import deliver
 
 KIND = "email_write"
+CHANNELS = ("desk", "whatsapp")      # typed at his own PC, or from his own WhatsApp number (checked on the Pi)
+FRESH = 12 * 3600                    # his PC may have been asleep; after this he is asked again rather than surprised
+SECONDS_TO_STOP = 8
 ADDRESS = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
 GREETING = re.compile(r"^(?:dear|hi|hello|hey|good (?:morning|afternoon|evening|day)|morning|afternoon)\b", re.I)
 SIGNED = re.compile(r"(?:^|\n)\s*(?:kind |warm |best )?(?:regards|wishes|sincerely|yours \w+|thanks|thank you|cheers),?\s*(?:\n.*)?$", re.I)
@@ -112,21 +120,20 @@ def title(subject: str, message: str) -> str:
 
 
 def run(job_id, params, ctx):
+    if params.get("from_job"):
+        return _send_that_one(job_id, params, ctx)
     message, subject = params.get("message"), params.get("subject") or ""
-    then = params.get("then", "draft")
     if not isinstance(message, str) or not message.strip() or len(message) > 5000:
         raise JobError("Tell me what the email should say.")
     if not isinstance(subject, str) or len(subject) > 200 or not isinstance(params.get("to"), str) or len(params["to"]) > 500:
         raise JobError("Tell me who the email is for, and what it's about.")
-    if then not in ("draft", "send"):
-        raise JobError("Say “draft an email” or “send an email”.")
     out_root = Path(ctx.drafts_dir)
     folder = out_root / job_id
     done = folder / "verification.json"
     if done.is_file():                                  # asked for once, written once
         result = json.loads(done.read_text(encoding="utf-8"))
         if result.get("job_id") == job_id:
-            return _finish(result | {"reused_existing_output": True}, ctx, done, then)
+            return _finish(result | {"reused_existing_output": True}, params, ctx, done)
 
     ctx.step("Finding the address")
     try:
@@ -169,8 +176,71 @@ def run(job_id, params, ctx):
     (partial / "verification.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     shutil.rmtree(folder, ignore_errors=True)
     partial.rename(folder)
-    return _finish(result, ctx, done, then)
+    return _finish(result, params, ctx, done)
 
 
-def _finish(result, ctx, verification, then):
-    return ready_to_send(_save_outlook_draft(result, ctx, verification), ctx, then)
+# ------------------------------------------------------------------ sending, on his word
+def said_send(params) -> list:
+    """His own words when they are a plain, recent "send", otherwise nothing."""
+    yes = params.get("_consent")
+    if not isinstance(yes, dict) or yes.get("channel") not in CHANNELS or not isinstance(yes.get("at"), (int, float)):
+        return []
+    words = yes.get("words")
+    if not isinstance(words, list) or not words or not all(isinstance(w, str) for w in words) or not -300 < time.time() - yes["at"] < FRESH:
+        return []
+    return words if next(filter(None, map(mailwords.wish, words)), "") == "send" else []
+
+
+def _cannot_send(result, ctx) -> str:
+    if ctx.simulated:
+        return "This is practice, so nothing goes out."
+    if preferences.get(ctx.w.cfg, "help_send") == "off":
+        return "Sending email is switched off in Settings."
+    if getattr(ctx.w, "m365", None) is None or result["sending_mailbox"].casefold() not in {outlook.MAILBOX, outlook.SECOND_MAILBOX}:
+        return "Your Outlook isn’t connected for sending yet. You can do that in Settings."
+    return ""
+
+
+def _finish(result, params, ctx, verification):
+    result = drafted(_save_outlook_draft(result, ctx, verification))
+    words = said_send(params)
+    if not words or not mailwords.names_them(params["to"], words):
+        return result
+    return _send(job_id=result["job_id"], key=result["job_id"], result=result, ctx=ctx)
+
+
+def _send_that_one(job_id, params, ctx):
+    """"Send it": the draft he was just told about."""
+    if not said_send(params):
+        raise JobError("Say “send it” and it goes.")
+    source = ctx.w.store.get(str(params["from_job"])) or {}
+    result = source.get("result") or {}
+    if source.get("status") != "completed" or not result.get("draft_file") or not Path(result["draft_file"]).is_file():
+        raise JobError("I can’t find that draft any more. Please ask me to write it again.")
+    if result.get("sent"):
+        raise JobError("That one has already gone. Please look in Outlook before sending it again.")
+    return _send(job_id=job_id, key=result["job_id"], result=result, ctx=ctx) | {"from_job": source["id"]}
+
+
+def _send(*, job_id, key, result, ctx):
+    who, result = " and ".join(result.get("to_names") or [(result.get("owner") or {}).get("name") or result["recipient"]]), result | {"job_id": job_id, "kind": KIND}
+    what = f"“{result['subject']}” to {who}"
+    if why := _cannot_send(result, ctx):
+        return result | {"headline": f"I’ve written {what}, but I can’t send it. {why}"}
+    try:
+        ctx.step(f"Sending {what}. Press Esc twice to stop it")
+        end = time.monotonic() + SECONDS_TO_STOP
+        while time.monotonic() < end:
+            ctx._checkpoint()
+            time.sleep(0.1)
+    except JobError as stopped:
+        if stopped.status != "cancelled":
+            raise
+        return result | {"headline": f"Stopped in time. {what[:1].upper() + what[1:]} is still a draft."}
+    out = deliver(key, result, result["sending_mailbox"], result["approval_preview"], ctx)
+    if out["state"] == "unknown":
+        return result | {"sent": True, "job_status": "partial", "send_result": out,
+                         "headline": f"I can’t tell whether {what} went. Please look in Outlook before sending it again."}
+    if out.get("reused"):
+        raise JobError("That one has already gone. Please look in Outlook before sending it again.")
+    return result | {"sent": True, "send_result": out, "headline": f"Sent: {what}."}

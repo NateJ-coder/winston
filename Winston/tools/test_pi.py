@@ -1,8 +1,8 @@
 """Try the Pi's microphones, touch sensor and camera from this laptop. Usually started with "Test Winston Pi.cmd".
 
-    python Winston/tools/test_pi.py [--wait] [--silent] [mics] [touch] [camera]
+    python Winston/tools/test_pi.py [--wait] [mics] [touch] [camera]
 
-It waits for the Pi, asks once for the key's passphrase, and speaks each step so hands can stay on the bench.
+It waits for the Pi, asks once for the key's passphrase, and shows each step on the screen. Nothing is spoken.
 pi/hardware_check.py does the work on the Pi. The results, a photo and a short recording stay on this laptop, in
 %LOCALAPPDATA%\\Temp\\winston-pi-check, and the next run replaces them.
 """
@@ -21,34 +21,9 @@ from update_pi import ALIAS, ROOT, find_pi  # noqa: E402
 
 OUT = Path(os.environ.get("LOCALAPPDATA", ".")) / "Temp" / "winston-pi-check"
 FILES = {"voice.wav", "photo.jpg"}          # nothing else may come back
-SPEAK = ("Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
-         "while ($null -ne ($l = [Console]::In.ReadLine())) { $s.Speak($l) }")
 
-
-class Speaker:
-    def __init__(self, silent=False):
-        self.process = None if silent else subprocess.Popen(
-            ["powershell", "-NoProfile", "-Command", SPEAK], stdin=subprocess.PIPE, text=True, creationflags=0x08000000)
-
-    def say(self, text):
-        if self.process and self.process.poll() is None:
-            try:
-                self.process.stdin.write(text + "\n")
-                self.process.stdin.flush()
-            except OSError:
-                pass
-
-    def close(self):
-        if self.process:
-            try:
-                self.process.stdin.close()
-                self.process.wait(15)
-            except (OSError, subprocess.TimeoutExpired):
-                self.process.kill()
-
-
-def follow(lines, speaker, log) -> bool:
-    """Show what the Pi reports, speak its SAY lines and keep its files. True when it got to the end."""
+def follow(lines, log) -> bool:
+    """Show what the Pi reports and keep its files. True when it got to the end."""
     finished = False
     for line in lines:
         line = line.rstrip("\r\n")
@@ -60,7 +35,6 @@ def follow(lines, speaker, log) -> bool:
             else:
                 continue
         elif line.startswith("SAY "):
-            speaker.say(line[4:])
             line = "  >> " + line[4:]
         finished = finished or line.startswith("RESULT ")
         print(line, flush=True)
@@ -85,8 +59,6 @@ def main(argv=None) -> int:
         return 1
     shutil.rmtree(OUT, ignore_errors=True)
     OUT.mkdir(parents=True, exist_ok=True)
-    speaker = Speaker("--silent" in args)
-    speaker.say("The Pi is on. Please type your passphrase.")
     print(f"Found the Pi at {host}. Type the passphrase when it asks (nothing shows while you type).", flush=True)
     script = (ROOT / "pi" / "hardware_check.py").read_bytes().replace(b"\r\n", b"\n")
     pi = subprocess.Popen(["ssh", "-T", "-o", f"HostName={host}", "-o", "ConnectTimeout=10", ALIAS, " ".join(["python3 -u -", *parts])],
@@ -97,12 +69,11 @@ def main(argv=None) -> int:
     except OSError:
         pass                                # refused before it could start; the exit code below says so
     with open(OUT / "result.txt", "w", encoding="utf-8") as log:
-        finished = follow((line.decode("utf-8", "replace") for line in pi.stdout), speaker, log)
+        finished = follow((line.decode("utf-8", "replace") for line in pi.stdout), log)
         code = pi.wait()
         if not finished:
             print(f"The test didn't finish (ssh said {code}). Run it again; nothing was changed on the Pi.")
             log.write(f"DID NOT FINISH {code}\n")
-    speaker.close()
     return 0 if finished else 1
 
 

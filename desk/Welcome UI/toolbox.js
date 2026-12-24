@@ -20,7 +20,7 @@ const Toolbox = (() => {
     { name: "Email and messages", help: [
       { name: "Drafting emails", about: "Say “draft an email” and I write it without sending it.",
         tools: ["mail_saved", "contact_find", "draft_create", "draft_revise", "draft_approve", "draft_discard", "outlook_read", "outlook_draft", "microsoft365_check_one", "email_write"] },
-      { name: "Sending email", about: "Say “send an email” and I show it to you first. It goes when you press Send it.", off: true,
+      { name: "Sending email", about: "Say “send an email” and I write it and send it. Your word is enough.", off: true,
         tools: ["outlook_confirmed_send"] },
       { name: "Messages when I’m out", about: "Let you know if something can’t wait.", tools: ["away_mode"] },
     ] },

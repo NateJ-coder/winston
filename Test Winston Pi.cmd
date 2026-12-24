@@ -1,5 +1,5 @@
 @echo off
-rem Tries the Pi's microphones, touch sensor and camera, and speaks each step. Waits if the Pi is still off.
+rem Tries the Pi's microphones, touch sensor and camera, and shows each step here. Waits if the Pi is still off.
 rem To repeat one part: "Test Winston Pi.cmd" touch   (or mics, or camera)
 title Test Winston's Pi
 cd /d "%~dp0"

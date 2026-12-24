@@ -368,11 +368,11 @@
         small: true,
         body: [support("With emails, I go by the word you use."),
           way("“Draft an email to Antonio saying the plumber comes on Friday.”", "I write it and leave it unsent. Say “send it” later if you want it to go."),
-          way("“Send an email to Antonio saying the plumber comes on Friday.”", "I write it and show it to you. It goes when you press Send it."),
+          way("“Send an email to Antonio saying the plumber comes on Friday.”", "I write it and send it. Say “stop” in the first few seconds if you change your mind."),
           note("Type it in Ask Winston, or send it to me on WhatsApp.")],
         answers: [primary("Got it", () => go("day"))],
       });
-      narrator.say("With emails, I go by the word you use. Draft means I write it and leave it unsent. Send means I show it to you, and then it goes.");
+      narrator.say("With emails, I go by the word you use. Draft means I write it and leave it unsent. Send means it goes, straight away.");
     },
 
     /** The first things on his list, so Today is his from the start. */
@@ -735,7 +735,7 @@
       ["Recognising you", camera],
       state.choices.voiceId === "enrolled" && ["Your voice", voiceId],
       ["Email and calendar", microsoft],
-      ["Your words", "“Draft” writes an email and leaves it unsent. “Send” shows it to you, then it goes."],
+      ["Your words", "“Draft” writes an email and leaves it unsent. “Send” writes it and sends it."],
       state.jotted.length > 0 && ["Your list", `${state.jotted.length} ${state.jotted.length === 1 ? "thing" : "things"} to start with`],
       ["Briefings", `At ${w.briefingMorning} and ${w.briefingEvening}`],
       ["Tap my head", "Once to talk to me, twice for Today, three times to show me something on your screen."],
