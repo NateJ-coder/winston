@@ -10,11 +10,11 @@ import threading
 import tkinter as tk
 from dataclasses import dataclass
 
-from . import commands, hud, screenoverlay
+from . import commands, hud, mailwords, screenoverlay
 from .screencoord import active_monitor
 
 WIDTH = 560
-ROWS = 6
+ROWS = 8
 
 
 @dataclass(frozen=True)
@@ -130,6 +130,11 @@ class BarWindow:
         rows = rows_for(line)
         if commands.parse(line) is None and len(rows) == 1:
             line = rows[0][0]                                   # "qui" is enough
+        if line.casefold() in commands.STARTS:                  # he finishes the sentence himself
+            self.words.set(commands.STARTS[line.casefold()])
+            self.box.icursor("end")
+            self.box.focus_force()
+            return self._tell(mailwords.EXAMPLE, ok=True)
         if commands.parse(line) or commands.SHOW_ME.match(line):
             self.close()                                        # out of the way first: it may look at the screen
             threading.Thread(target=self._quickly, args=(line,), name="winston-command", daemon=True).start()

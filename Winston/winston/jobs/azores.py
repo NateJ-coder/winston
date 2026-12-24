@@ -20,7 +20,7 @@ from pathlib import Path
 
 from pypdf import PdfReader, PdfWriter
 
-from ..outlook import ConnectionProblem
+from ..outlook import MAILBOX, SECOND_MAILBOX, ConnectionProblem
 
 KIND = "azores_financials_draft"
 
@@ -145,7 +145,7 @@ def run(job_id: str, params: dict, ctx) -> dict:
         if data.get("job_id") == job_id:
             ctx.log(f"Output for {job_id} already exists - reusing it, no new draft created")
             data["reused_existing_output"] = True
-            return _save_outlook_draft(data, ctx, existing)
+            return ready_to_send(_save_outlook_draft(data, ctx, existing), ctx, params.get("then"))
 
     ctx.step("Finding the folder")
     root = ctx.root_path(params["root_id"])
@@ -213,23 +213,19 @@ def run(job_id: str, params: dict, ctx) -> dict:
     merged_hash = sha256(merged)
 
     ctx.step("Writing the email draft")
-    sender = ctx.sender
-    connector = getattr(getattr(ctx, "w", None), "m365", None)
-    if not ctx.simulated and connector and sender["address"] == "demo.sender@example.invalid":
-        mailbox = connector.selected_draft_mailbox()
-        if mailbox:
-            sender = {"name": "Winston", "address": mailbox}
+    sender = pick_sender(ctx)
     msg = EmailMessage()
     msg["From"] = f'{sender["name"]} <{sender["address"]}>'
     msg["To"] = f'{owner["name"]} <{owner["email"]}>'
-    msg["Subject"] = f"Unit {unit} {building} - financial statements {years[0]} and {years[-1]}"
+    which = " and ".join(str(y) for y in dict.fromkeys((years[0], years[-1])))
+    msg["Subject"] = f"Unit {unit} {building} - financial statements {which}"
     msg["X-Unsent"] = "1"  # Outlook opens this as an unsent draft
     msg["X-Winston-Job"] = job_id
     first = owner["name"].split()[0]
     msg.set_content(
         f"Dear {first},\n\n"
         f"Please find attached the final financial statements for Unit {unit}, {building}, "
-        f"for {years[0]} and {years[-1]}, combined into a single PDF in year order.\n\n"
+        f"for {which}" + (", combined into a single PDF in year order.\n\n" if len(years) > 1 else ".\n\n") +
         f"Kind regards,\n{sender['name']}\n")
     msg.add_attachment(merged.read_bytes(), maintype="application", subtype="pdf", filename=attach_name)
     draft_name = f"Unit {unit} {building} - {years[0]}-{years[-1]} financials - DRAFT.eml"
@@ -290,7 +286,36 @@ def run(job_id: str, params: dict, ctx) -> dict:
     if final_dir.exists():  # leftover without a valid verification file
         shutil.rmtree(final_dir)
     partial.rename(final_dir)
-    return _save_outlook_draft(result, ctx, final_dir / "verification.json")
+    return ready_to_send(_save_outlook_draft(result, ctx, final_dir / "verification.json"), ctx, params.get("then"))
+
+
+def pick_sender(ctx) -> dict:
+    """The mailbox it goes from: the one he connected, or the invented one until he has."""
+    connector = getattr(getattr(ctx, "w", None), "m365", None)
+    if not ctx.simulated and connector and ctx.sender["address"] == "demo.sender@example.invalid":
+        mailbox = connector.selected_draft_mailbox()
+        if mailbox:
+            return {"name": "Winston", "address": mailbox}
+    return ctx.sender
+
+
+def ready_to_send(result, ctx, then):
+    """He said "draft" or he said "send". Only "send" marks it ready, and even then nothing goes before his yes on this PC."""
+    from .. import preferences
+    who = " and ".join(result.get("to_names") or [(result.get("owner") or {}).get("name") or result["recipient"]])
+    what = f"“{result['subject']}” to {who}"
+    if then != "send":
+        return result | {"then": "draft", "send_ready": False,
+                         "headline": f"Drafted, not sent: {what}. Say “send it” when you want it to go."}
+    if ctx.simulated:
+        why = "This is practice, so nothing goes out."
+    elif preferences.get(ctx.w.cfg, "help_send") == "off":
+        why = "Sending email is switched off in Settings."
+    elif getattr(ctx.w, "m365", None) is None or result["sending_mailbox"].casefold() not in {MAILBOX, SECOND_MAILBOX}:
+        why = "Your Outlook isn't connected for sending yet. You can do that in Settings."
+    else:
+        return result | {"then": "send", "send_ready": True, "headline": f"Ready to go: {what}. Check it on your PC and press Send it."}
+    return result | {"then": "send", "send_ready": False, "headline": f"I've written {what}, but I can't send it. {why}"}
 
 
 def _save_outlook_draft(result, ctx, verification):

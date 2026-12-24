@@ -172,8 +172,8 @@ function needBlock(need) {
     const stop = button("Stop looking into it", () => send("troubleshoot-reply", { job_id: need.id, action: "cancel" }, "Stopped.", stop));
     return mainBlock(h("p", { className: "lead" }, `About: ${need.symptom || "the problem you told me about"}`), heading(need.title), answer, h("div", { className: "actions" }, go, stop));
   }
-  const yes = button("Yes, go ahead", () => send("approval-confirm", { approval_id: need.id }, "Thank you. I'm on it.", yes), "main");
-  const no = button("No", () => send("approval-decline", { approval_id: need.id }, "All right, I won't.", no));
+  const yes = button(need.yes || "Yes, go ahead", () => send("approval-confirm", { approval_id: need.id }, need.yes ? "Thank you. It's going now." : "Thank you. I'm on it.", yes), "main");
+  const no = button(need.no || "No", () => send("approval-decline", { approval_id: need.id }, "All right, I won't.", no));
   yes.disabled = need.state === "confirming";
   return mainBlock(h("p", { className: "lead" }, "I need your OK"), heading(need.title), need.about && h("p", { className: "why" }, need.about),
     need.rows.length > 0 && h("dl", { className: "facts" }, need.rows.map(([term, text]) => h("div", {}, h("dt", {}, term), h("dd", {}, text)))),
@@ -528,7 +528,11 @@ $("ask").onsubmit = async event => {
     // One line for everything a tap can do, for when the tap isn’t felt.
     try {
       const result = await api("command", { text: question.value.trim() });
-      if (result.handled) { question.value = ""; if (result.said) tell(result.said + "."); return; }
+      if (result.handled) {                             // "keep": he left something out, so his words stay in the box
+        if (!result.keep) question.value = "";
+        if (result.said) tell(/[.!?”]$/.test(result.said) ? result.said : result.said + ".");
+        return;
+      }
     } catch (error) { return tell(error.message); }
     // Stuck in another program: Winston steps aside, looks at it once and puts a box around the right spot.
     if (/^(?:please )?(?:show me (?:where|how|which)|point (?:to|at|me)|where (?:do|can|must|should) i|which button|i can'?t (?:log|sign|find|see|get|work|open|send|print|save)|i'?m (?:stuck|struggling|lost)|i don'?t know (?:where|how|what)|help me (?:log|sign|find|with this))/i.test(question.value.trim())) {
@@ -616,7 +620,10 @@ if (LIVE) {
   document.querySelectorAll("nav [data-sample]").forEach(b => { b.hidden = true; });
   $("label").textContent = "Practice";
   $("label").hidden = true;
-  $("question").placeholder = "Try “Remind me to phone the plumber on Friday”";
+  const TRY = ["Remind me to phone the plumber on Friday", "Draft an email to Antonio saying the plumber comes on Friday", "Send an email to Antonio saying the plumber comes on Friday"];
+  const turn = (Number(keep.get("try")) || 0) % TRY.length;
+  keep.set("try", turn + 1);
+  $("question").placeholder = `Try “${TRY[turn]}”`;
   load();
   setInterval(load, 3000);
 } else begin("busy", "day");                        // Today opens on the thing that needs him most

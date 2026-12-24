@@ -188,11 +188,13 @@ class App:
             return preferences.action(self, name, body)
         if name == "command":
             text = body.get("text")
-            if not isinstance(text, str) or len(text) > 500:
-                return {"error": "Type it in a sentence."}
+            if not isinstance(text, str) or len(text) > 4000:
+                return {"error": "That's too long for one line. Please make it shorter."}
             from . import commands
             found = commands.parse(text)
-            return {"handled": True, "said": commands.run(self, *found)} if found else {"handled": False}
+            if found:
+                return {"handled": True, "said": commands.run(self, *found)}
+            return commands.email(self, text) or {"handled": False}
         if name in ("voice-prepare", "voice-preview", "voice-stop"):
             return w.voice_request(name.removeprefix("voice-"), body.get("voice"))
         if name == "voice-say":
@@ -590,7 +592,7 @@ class App:
         return settings
 
     # First-run Welcome. Progress is saved as Craige goes; only welcome-finish marks it complete.
-    WELCOME_STAGES = ("hello", "style", "intro", "face", "voiceid", "microsoft365", "day", "feedback", "finish")
+    WELCOME_STAGES = ("hello", "style", "intro", "face", "voiceid", "microsoft365", "email", "day", "feedback", "finish")
     WELCOME_PROGRESS_KEYS = ("name", "voice", "personality", "choices")
 
     def welcome_state(self):

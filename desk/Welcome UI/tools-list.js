@@ -19,6 +19,7 @@ const TOOL_LIST = {
   "screen_point": {"status": "live", "approval": "ask"},
   "troubleshoot": {"status": "live", "approval": "ask"},
   "azores_financials_draft": {"status": "live", "approval": "none"},
+  "email_write": {"status": "live", "approval": "none"},
   "microsoft365_check_one": {"status": "live", "approval": "none"},
   "outlook_confirmed_send": {"status": "live", "approval": "ask"},
   "document_create": {"status": "offline", "approval": "none"},

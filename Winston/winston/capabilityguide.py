@@ -27,9 +27,11 @@ WALKS = {
                        "Ask for one screen capture and specify which display to use. Approve the capture when prompted.", ""),
     "screen_point": ("show me where|where to click|find a button|point at something|point to something",
                      "Leave the program you're stuck in open, then type what you're trying to do in Ask Winston, starting with “Show me where”. I dim the screen and put a box around the right spot.", "desk"),
-    "outlook_confirmed_send": ("send an email|send email|send mail|send a draft|send an attachment|send an e mail|send emails",
-                               "Connect the sending mailbox in Settings → Microsoft 365. Prepare the draft, review the sender, recipients, text and attachments, then confirm the exact version in Winston.", ""),
-    "azores_financials_draft": ("attach a report|attach a file|draft an email|email draft|financial statements|azores report",
+    "outlook_confirmed_send": ("send an email|send email|send mail|send a draft|send an attachment|send an e mail|send emails|send it",
+                               "Say “send an email to”, then who and what. I write it and show it to you on your PC; confirm it there with Send it, and it goes. If you say “draft” instead, it stays unsent. The sending mailbox is connected in Settings → Microsoft 365.", ""),
+    "email_write": ("draft an email|write an email|email draft|email someone|write to someone|draft and send|draft or send|draft and sending|drafting and sending|between draft",
+                    "Two words, two results. “Draft an email to Antonio saying the plumber comes on Friday” writes it and leaves it unsent. “Send an email to Antonio saying …” writes it, shows it to you on your PC, and it goes when you press Send it. After a draft you can still say “send it”.", ""),
+    "azores_financials_draft": ("attach a report|attach a file|financial statements|azores report",
                                "Try “Find the Azores report.” Choose the year, then open the unsent draft and inspect its attachment.", ""),
     "doc_search": ("find a file|find a document|find a report|search for files|search files",
                    "Give the property, year and a detail from the document. Choose the matching version before opening or attaching it.", ""),
@@ -157,7 +159,7 @@ def explain(query, registered, *, channel="desk", connected=None, practice=False
             answer += " Check the chosen account in Settings before sending."
         if entry["approval"] == "ask" and not any(s in answer.lower() for s in ("approve", "confirm")):
             answer += " I’ll ask for your approval first."
-        if state == "registered" and channel == "whatsapp" and name != "azores_financials_draft":
+        if state == "registered" and channel == "whatsapp" and name not in ("azores_financials_draft", "email_write", "outlook_confirmed_send"):
             answer += " Use the desk app for this operation."
         if state == "registered" and connected is False:
             answer += " The worker is disconnected; reconnect it in Settings before running the job."

@@ -28,7 +28,7 @@ HERE = Path(__file__).resolve().parent
 TOOLS = {"winston_job_gate.py": ("winston-job-gate", False), "winston_touch.py": ("winston-touch", False),
          "winston_jobs.py": ("winston_jobs.py", True)}
 WHATSAPP = ("winston_whatsapp.py", "whatsapp_dialogue.py", "winston_maintenance.py", "winston_jobs.py",
-            "capabilityguide.py", "coverage.json")
+            "capabilityguide.py", "coverage.json", "mailwords.py")
 UNITS = {"touch": "winston-touch.service", "whatsapp": "winston-whatsapp.service"}
 
 

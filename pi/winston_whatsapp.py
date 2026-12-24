@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -14,9 +15,17 @@ from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from winston_jobs import (JobToolError, RELEASE_TOOLS, device_last_seen, job_status, knowledge_module, submit_call,
-                          withdraw_job)
+from winston_jobs import (JobToolError, RELEASE_TOOLS, device_last_seen, job_status, knowledge_module, propose_send,
+                          submit_call, withdraw_job)
 import winston_maintenance as maintenance
+from whatsapp_dialogue import restore
+
+try:
+    import mailwords                          # beside this file on the Pi
+except ModuleNotFoundError:                   # in a source checkout it lives with the PC's code
+    spec = importlib.util.spec_from_file_location("mailwords", Path(__file__).resolve().parents[1] / "Winston" / "winston" / "mailwords.py")
+    mailwords = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mailwords)
 
 
 PC_AWAY_SECONDS = 180        # the PC checks in every 20 seconds or so
@@ -455,8 +464,10 @@ class WhatsappGateway:
                                    "the conversation service is unavailable") if item["role"] == "operator" else ""
             return ("My conversation service is temporarily unavailable. You can still text status or cancel. "
                     + alert)
-        if item["role"] != "operator" or name not in {"search_files", "prepare_azores_draft", "change_preference"}:
+        if item["role"] != "operator" or name not in {"search_files", "prepare_azores_draft", "change_preference", "write_email", "send_last_draft"}:
             return "That action is unavailable on this WhatsApp channel."
+        if name == "send_last_draft":
+            return self._send_last(conversation)
         if busy := self._still_busy(conversation):
             return busy
         root = os.environ.get("WINSTON_WHATSAPP_ROOT", "work-documents")
@@ -473,21 +484,29 @@ class WhatsappGateway:
             # In his own words, not a rewording of them: the PC works out which setting he means.
             said = item["body"].strip()
             kind, params, label = "preference_change", {"request": said if len(said) <= 300 and len(said.split()) > 2 else args["request"]}, "change"
+        elif name == "write_email":
+            # Only his own word decides between draft and send, never the model's. When it isn't clear, it's a draft.
+            before = [] if re.search(r"(?i)\be?-?mail|\bdraft|\bsend", item["body"]) else self._said_before(db, item)
+            said = [item["body"], *before]
+            whole = {key: restore(args[key], "\n".join(said)) for key in ("to", "subject", "message")}
+            if None in whole.values():
+                return "I lost track of an address or number there. Please send me the whole email request again in one message."
+            addresses = re.findall(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", "\n".join(said))
+            if "@" not in whole["to"] and len(set(addresses)) == 1 and not re.search(r"(?i),|\band\b", whole["to"]):
+                whole["to"] += f" <{addresses[0]}>"
+            kind, params, label = "email_write", {**whole, "then": next(filter(None, map(mailwords.wish, said)), "draft")}, "email"
         else:
             year = args["year"]
             # The year and the word "draft" must come from Craige himself, but they may be split across
             # his last two messages: "Draft the Azores report" ... "Which year?" ... "2022".
-            recent = [row[0] for row in db.execute(
-                """SELECT body FROM inbound WHERE sender=? AND role=? AND state='done' AND created>?
-                   ORDER BY created DESC LIMIT 1""",
-                (item["sender"], item["role"], time.time() - 600)).fetchall()]
-            said = [item["body"], *recent]
+            said = [item["body"], *self._said_before(db, item)]
+            wish = next(filter(None, map(mailwords.wish, said)), "")
             if not (re.fullmatch(r"(19|20)\d{2}", year)
                     and any(re.search(rf"(?<!\d){year}(?!\d)", text) for text in said)
-                    and any(re.search(r"\bdraft\b", text, re.I) for text in said)):
-                return "To prepare the unsent draft, tell me ‘Draft the Azores Unit 3 report for’ and the year."
+                    and wish):
+                return "To prepare that email, tell me “Draft the Azores Unit 3 report for” and the year. Say “Send” instead when you want it to go."
             kind = "azores_financials_draft"
-            params = {"building": "Azores", "unit": "3", "years": [int(year)], "root_id": root}
+            params = {"building": "Azores", "unit": "3", "years": [int(year)], "root_id": root, "then": wish}
             label = f"Azores Unit 3 draft for {year}"
         try:
             result = submit_call(str(self.state_dir), self.device, kind, params, request_id="whatsapp-" + item["sid"])
@@ -502,9 +521,37 @@ class WhatsappGateway:
         db.execute("""INSERT INTO conversations(sender,role,stage,job_id,updated) VALUES(?,?,'queued',?,?)
                    ON CONFLICT(sender) DO UPDATE SET stage='queued',job_id=excluded.job_id,updated=excluded.updated""",
                    (item["sender"], item["role"], result["job_id"], time.time()))
+        if params.get("then"):
+            return ("I'm writing it now, and it won't be sent." if params["then"] == "draft" else
+                    "I'm writing it now. I'll put it on your PC to check, and it goes when you press Send it there."
+                    ) + (" Your PC looks off or asleep, so it starts when the PC is back." if self._pc_away() else "")
         if self._pc_away():
             return f"I’ve queued the {label}. Your PC looks off or asleep, so it will start when the PC is back."
         return f"I’ve queued the {label} on your PC. I’ll let you know when it finishes."
+
+    @staticmethod
+    def _said_before(db, item):
+        """His previous message, when it was in the last ten minutes: the answer to "Which year?" belongs to it."""
+        return [row[0] for row in db.execute(
+            """SELECT body FROM inbound WHERE sender=? AND role=? AND state='done' AND created>?
+               ORDER BY created DESC LIMIT 1""", (item["sender"], item["role"], time.time() - 600)).fetchall()]
+
+    def _drafted(self, conversation):
+        current = self._job(conversation)
+        return bool(current) and current["kind"] in ("email_write", "azores_financials_draft")
+
+    def _send_last(self, conversation):
+        """"Send it": the draft goes to his PC to be checked. A WhatsApp message alone never sends anything."""
+        current = self._job(conversation)
+        if current is None or current["kind"] not in ("email_write", "azores_financials_draft"):
+            return "I don't have a draft waiting here. Tell me “send an email to” someone and what to say, and I'll put it on your PC to check."
+        if current["state"] not in FINISHED:
+            return "I'm still writing it. Tell me “send it” again when it's done."
+        try:
+            propose_send(str(self.state_dir), current["job_id"], self.device)
+        except JobToolError as problem:
+            return str(problem)
+        return "It's on your PC to check. It goes when you press Send it there." + (" Your PC looks off or asleep right now." if self._pc_away() else "")
 
     def process_one(self):
         with self._lock:
@@ -609,6 +656,8 @@ class WhatsappGateway:
                     db.execute("UPDATE conversations SET stage='queued',job_id=?,updated=? WHERE sender=?",
                                (result["job_id"], time.time(), item["sender"]))
                     reply = f"I queued the {asked[1]} report. I’ll send the outcome when your PC finishes. Sending email requires review in Winston."
+            elif mailwords.send_last(lower) and self._drafted(conversation):
+                reply = self._send_last(conversation)
             elif lower in ("yes", "confirm", "send it") or (
                 lower.startswith("yes") and "send" in lower
             ):
@@ -660,6 +709,8 @@ class WhatsappGateway:
                     message = self._search_result(status)
                 elif status["kind"] == "preference_change" and status["state"] in ("completed", "partial"):
                     message = str(result.get("headline") or "That's changed.")[:600]
+                elif status["kind"] == "email_write" and status["state"] in ("completed", "partial") or result.get("send_ready"):
+                    message = str(result.get("headline") or "Your draft is ready on your PC. It hasn't been sent.")[:600]
                 elif status["state"] == "completed":
                     attachment = (result.get("attachment") or {}).get("name", "")
                     draft_state = (result.get("outlook_draft") or {}).get("state")

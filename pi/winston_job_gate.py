@@ -19,9 +19,11 @@ Jobs live as JSON files under the state directory (on the Pi system disk):
 
 New jobs are published by the operator tool (winston_jobs.py), never by this
 gate. A device can only lease, report progress on, and report results for its
-own jobs (or jobs with no device set). The one thing it may add is the user's
-answer to its own troubleshooting job's current question ({"op":"troubleshoot_reply"}),
-typed in Winston's window on that PC.
+own jobs (or jobs with no device set). It may add two things, both typed by the
+user in Winston's window on that PC: the answer to its own troubleshooting job's
+current question ({"op":"troubleshoot_reply"}), and an email to write for that same
+PC ({"op":"email"}). An email he wants sent becomes a question on his PC. This gate
+never sends one.
 """
 from __future__ import annotations
 
@@ -463,6 +465,17 @@ class Gate:
             except Exception as exc:
                 return {"ok": False, "error": str(exc)}
             return {"ok": True, **out}
+        if op == "email":
+            try:
+                import winston_jobs
+
+                request = "pc-" + str(uuid.UUID(str(msg.get("id"))))
+                if "job_id" in msg:                       # "send it", about a draft he has
+                    return {"ok": True, **winston_jobs.propose_send(self.dir, str(msg["job_id"]), self.device)}
+                inputs = {key: msg[key] for key in ("to", "subject", "message", "then") if msg.get(key)}
+                return {"ok": True, **winston_jobs.submit_call(self.dir, self.device, "email_write", inputs, request_id=request)}
+            except Exception as exc:
+                return {"ok": False, "error": str(exc)}
         if op == "result":
             f, j = self._own_job(msg)
             if not f:
@@ -477,6 +490,15 @@ class Gate:
                 j["status"] = msg.get("status")
                 self._write(res, msg)
             self._write(f, j)
+            # He said "send": the finished email goes back to his PC as a question, with exactly what would go out.
+            if (not dup and j.get("status") == "completed" and (j.get("params") or {}).get("then") == "send"
+                    and (msg.get("result") or {}).get("send_ready") is True):
+                try:
+                    import winston_jobs
+
+                    winston_jobs.propose_send(self.dir, jid, self.device)
+                except Exception as exc:                 # the draft is safe; he can still say "send it"
+                    print(f"send question not made: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
             return {"ok": True, "duplicate": dup}
         return {"ok": False, "error": "unsupported operation"}
 

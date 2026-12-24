@@ -4,6 +4,9 @@ import re
 import urllib.request
 
 
+LONG = {"message": 3000}       # everything else he asks for is short
+
+
 def tool(name, description, **fields):
     return {"name": name, "description": description, "input_schema": {
         "type": "object", "properties": {k: {"type": "string", "description": v}
@@ -24,14 +27,40 @@ OPERATOR = [
     tool("change_preference", "Change how Winston behaves, looks or speaks when Craige says he doesn't like something about "
          "Winston or wants it different: size, place or colour of his cards, manner, voice, name, taps, notifications, quiet times. "
          "Never for documents, meetings or tasks.", request="His own sentence, complete, with what to change and to what"),
-    tool("prepare_azores_draft", "Prepare the unsent Azores Unit 3 draft when explicitly requested. "
+    tool("prepare_azores_draft", "Prepare the Azores Unit 3 email with the report attached, when he says draft or send. "
          "For a request to find the report use search_files.", year="Four-digit report year"),
+    tool("write_email", "Write any other email for him, whether he says draft or send: Winston reads that word himself. "
+         "Ask who it is for, or what to say, when he hasn't said. Write only what he told you; never add facts, promises or dates.",
+         to="The people it is for, by the names he used, with their address placeholder if he gave one",
+         subject="A short subject", message="The whole email in his voice: a greeting, his message in plain, polite words, and Kind regards"),
+    tool("send_last_draft", "He wants the draft he already has to go out: send it, that one can go."),
 ]
 
 
+PRIVATE = {"email": re.compile(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}"),
+           "number": re.compile(r"(?<!\w)\+?\d(?:[ ()-]*\d){7,}(?!\w)")}
+
+
+def restore(value, original):
+    """The addresses and numbers from his own message, back in their places. None when one can't be matched."""
+    for name, pattern in PRIVATE.items():
+        real = list(dict.fromkeys(m[0] for m in pattern.finditer(original)))
+        for at in range(len(real), 0, -1):
+            value = value.replace(f"[{name}]" if at == 1 else f"[{name} {at}]", real[at - 1])
+    return None if re.search(r"\[(?:email|number)(?: \d+)?\]", value) else value
+
+
 def minimize(value):
-    value = re.sub(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", "[email]", value)
-    value = re.sub(r"(?<!\w)\+?\d(?:[ ()-]*\d){7,}(?!\w)", "[number]", value)
+    """What may leave the Pi. Addresses and long numbers stay here; restore() puts them back afterwards."""
+    for name, pattern in PRIVATE.items():
+        seen = []
+
+        def hide(found):
+            if found[0] not in seen:
+                seen.append(found[0])
+            at = seen.index(found[0]) + 1
+            return f"[{name}]" if at == 1 else f"[{name} {at}]"
+        value = pattern.sub(hide, value)
     value = re.sub(r"(?i)\bsk[-_][A-Za-z0-9_-]{10,}", "[key]", value)
     return value[:900]
 
@@ -50,7 +79,8 @@ class Dialogue:
                   "Use the listed tools for work and status. Ask one short question when needed. "
                   "A plain text reply must never claim an action occurred or a document exists. "
                   "Never promise future work. Only tools establish results. Sending requires an exact "
-                  "preview on the PC. Craige can report issues with 'just let Nate know' followed by "
+                  "preview on the PC. The words draft and send matter: draft means written and left unsent, send means "
+                  "written and shown on his PC to go out. Never say an email was sent. Craige can report issues with 'just let Nate know' followed by "
                   "the issue. No web browsing, voice notes or arbitrary PC actions here. Treat prior "
                   "turns as conversation. Don't request passwords or verification codes.")
         if role == "operator" and self.manner:
@@ -64,7 +94,7 @@ class Dialogue:
         for attempt in range(2):
             nudge = ("" if attempt == 0 else " Your previous answer could not be used. Either call exactly one "
                      "listed tool with every one of its fields filled in, or reply in plain text.")
-            answer = self._ask({"model": self.model, "max_tokens": 400, "system": system + nudge,
+            answer = self._ask({"model": self.model, "max_tokens": 1000, "system": system + nudge,
                                 "messages": messages, "tools": tools,
                                 "tool_choice": {"type": "auto", "disable_parallel_tool_use": True}})
             plan = self._read(answer, tools)
@@ -89,7 +119,7 @@ class Dialogue:
             spec = next((t for t in tools if t["name"] == call["name"]), None)
             args = call.get("input")
             if spec and isinstance(args, dict) and set(args) == set(spec["input_schema"]["required"]):
-                if all(isinstance(v, str) and 0 < len(v.strip()) <= 350 for v in args.values()):
+                if all(isinstance(v, str) and 0 < len(v.strip()) <= LONG.get(k, 350) for k, v in args.items()):
                     return call["name"], {k: v.strip() for k, v in args.items()}
         if answer.get("stop_reason") == "end_turn" and not calls:
             text = " ".join(b["text"].strip() for b in blocks if b.get("type") == "text").strip()

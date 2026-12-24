@@ -1,7 +1,7 @@
 {
   "baseline": {
-    "total": 56,
-    "registered": 18
+    "total": 57,
+    "registered": 19
   },
   "rows": [
     {
@@ -364,6 +364,26 @@
       "approval": "none",
       "required_inputs": [],
       "code": "winston.jobs.azores:run"
+    },
+    {
+      "name": "email_write",
+      "group": "Email and messages",
+      "catalog_status": "live",
+      "status": "registered",
+      "entry_point": "Pi typed call / local practice demo",
+      "target": "PC",
+      "prerequisite": "typed inputs",
+      "test_case": "Draft an email to Antonio saying the plumber comes on Friday",
+      "expected": "Writes an email from what he says. It never sends: \u201csend\u201d brings the finished email to him to check first.",
+      "actual": "Present in worker JOB_KINDS and release dispatcher.",
+      "remaining": "Physical/signed-in acceptance where applicable",
+      "aliases": [],
+      "approval": "none",
+      "required_inputs": [
+        "to",
+        "message"
+      ],
+      "code": "winston.jobs.writemail:run"
     },
     {
       "name": "microsoft365_check_one",

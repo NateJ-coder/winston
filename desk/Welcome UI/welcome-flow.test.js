@@ -86,7 +86,8 @@ test("reopening resumes where Craige was, and a finished Welcome opens on Finish
   assert.equal(F.resumeAt({ stage: "preparing" }), "hello");
   assert.equal(F.resumeAt({ stage: "intro", complete: true }), "finish");
   assert.equal(F.next("voiceid"), "microsoft365");
-  assert.equal(F.next("microsoft365"), "day");
+  assert.equal(F.next("microsoft365"), "email");
+  assert.equal(F.next("email"), "day");
   assert.equal(F.next("day"), "feedback");
   assert.equal(F.resumeAt({stage: "day"}), "day");
   assert.equal(F.resumeAt({stage: "feedback"}), "feedback");

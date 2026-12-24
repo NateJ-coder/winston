@@ -21,6 +21,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
@@ -31,7 +32,7 @@ import test_browser_task as practice_web  # noqa: E402  (its pages and its serve
 import release_acceptance as ra  # noqa: E402  (its documents and its stand-in hands; it picks a temporary home)
 import winston_jobs as wj  # noqa: E402
 from PIL import Image, ImageDraw, ImageFont, ImageGrab  # noqa: E402
-from winston import browser as br, docsearch, fileindex, outlook, preferences, showme  # noqa: E402
+from winston import browser as br, commands, day, docsearch, fileindex, outlook, preferences, showme  # noqa: E402
 from winston import worker as wmod  # noqa: E402
 from winston.config import Config  # noqa: E402
 from winston.jobs import files, web  # noqa: E402
@@ -128,9 +129,11 @@ class Microsoft:
                 raise outlook.ConnectionProblem("Could not find a property named 'contentBytes' on type 'microsoft.graph.attachment'.")
             return {"value": [{"@odata.type": "#microsoft.graph.fileAttachment", "id": "a", "name": a["name"], "contentBytes": a["contentBytes"],
                                "size": len(base64.b64decode(a["contentBytes"])) + 122} for a in self.draft["attachments"]]}
+        if path.endswith("/mailFolders/drafts"):
+            return {"id": "drafts"}
         if path.endswith("/messages/draft-1"):
             body = "\r\n".join(line.rstrip() for line in self.draft["body"]["content"].splitlines()) + "\r\n"
-            return {"id": "draft-1", "isDraft": True, **{k: self.draft[k] for k in ("subject", "toRecipients", "ccRecipients", "bccRecipients")},
+            return {"id": "draft-1", "isDraft": True, "parentFolderId": "drafts", **{k: self.draft[k] for k in ("subject", "toRecipients", "ccRecipients", "bccRecipients")},
                     "body": {"contentType": "text", "content": body}, "internetMessageId": "<practice@example.invalid>"}
         return {"id": "mail-1"}
 
@@ -259,6 +262,45 @@ def mail(worker):
               and server.draft["toRecipients"][0]["emailAddress"]["address"] == "jane.sample@example.com", went)
 
 
+def draft_or_send(worker):
+    """The same email asked for with each word, typed in Ask Winston, all the way to where it stops."""
+    app, server = SimpleNamespace(cfg=worker.cfg, worker=worker), Microsoft()
+
+    def newest(kind):
+        return next((j for j in worker.store.list(10) if j["kind"] == kind and j["status"] in wj.TERMINAL), None)
+
+    def questions():
+        return [a for a in worker.store.approval_requests(50) if a["tool"] == "outlook_confirmed_send" and a["status"] == "pending"]
+    with patch.object(worker.m365, "_token", lambda *_a: "practice"), patch.object(outlook, "graph", server):
+        before = len(questions())
+        commands.email(app, "Draft an email to Antonio at antonio@example.invalid saying the plumber comes on Friday")
+        draft = until(lambda: newest("email_write"), 40, "the draft")
+        time.sleep(2)
+        check("“draft an email” writes it, puts it in Outlook Drafts, and asks and sends nothing", draft["result"]["outlook_draft"]["state"] == "verified_unsent"
+              and len(questions()) == before and server.sent == 0, draft)
+        commands.email(app, "Send an email to Antonio saying the plumber comes on Friday")
+        row = until(lambda: next((a for a in questions() if "plumber" in a["action"]["inputs"]["subject"]), None), 60, "the question before it goes")
+        shown = day.approval_view(row, time.time())
+        check("“send an email” comes to him to check first, with nothing sent yet", server.sent == 0 and shown["yes"] == "Send it"
+              and ["To", "Antonio <antonio@example.invalid>"] in shown["rows"], shown)
+        worker.store.approve_request(row["id"])
+        out = worker.approve_pending(row["id"])
+        worker.store.finish_approval_request(row["id"], "released")
+        went = finished(out["job_id"])
+        check("and goes once he says yes", went["state"] == "completed" and server.sent == 1, went)
+        commands.email(app, "Draft an email to Antonio about parking saying the gate is broken")
+        until(lambda: (newest("email_write") or {}).get("result", {}).get("subject") == "Parking", 40, "the second draft")
+        said = commands.email(app, "send it")
+        later = until(lambda: next((a for a in questions() if a["action"]["inputs"]["subject"] == "Parking"), None), 40, "the question after send it")
+        check("“send it” brings up the last draft", "Send it" in said["said"] and later and server.sent == 1, said)
+        worker.decline_pending(later["id"])
+        worker.store.finish_approval_request(later["id"], "declined")
+        commands.email(app, "send it")
+        again = until(lambda: next((a for a in questions() if a["action"]["inputs"]["subject"] == "Parking"), None), 40, "the second question")
+        check("after “Don’t send it” he can still change his mind", again["id"] != later["id"] and server.sent == 1, again)
+    TOUCHED.add("email_write")
+
+
 def website(worker):
     server = practice_web.http.server.ThreadingHTTPServer(("127.0.0.1", 0), practice_web.Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -293,6 +335,7 @@ def preference(worker):
 
 
 BAD = {
+    "email_write": {"to": "Antonio", "message": "x", "then": "burn"},
     "doc_search": {"description": "", "folder": "work-documents"}, "doc_retrieve": {"from_job": "job-nothing", "pick": 1},
     "filepath_search": {"query": "", "folder": "work-documents"}, "file_index_status": {"extra": True}, "screen_open_file": {"ref": ""},
     "file_edit_copy": {"ref": "work-documents:nothing.xlsx", "name": "../out.xlsx", "changes": []}, "screen_summary_note": {"title": "", "body": "x"},
@@ -373,7 +416,7 @@ def main():
         worker.start()
         hands.thread.start()
         try:
-            for part in (documents, screen, problem, mail, website, preference, refusals):
+            for part in (documents, screen, problem, mail, draft_or_send, website, preference, refusals):
                 try:
                     part(worker)
                 except Exception as exc:

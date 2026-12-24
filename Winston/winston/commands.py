@@ -16,7 +16,7 @@ import uuid
 from ctypes import wintypes
 from datetime import datetime, timedelta
 
-from . import preferences, quiet, screenoverlay, touch
+from . import mailwords, preferences, quiet, screenoverlay, touch
 
 # name -> what the command bar shows: the word to type, and what it does.
 SHOWN = (
@@ -25,6 +25,8 @@ SHOWN = (
     ("stop", "Stop", "I stop what I'm doing"),
     ("today", "Today", "I open your day"),
     ("look", "Look", "You show me part of your screen"),
+    ("draft", "Draft", "An email. I write it and don't send it"),
+    ("send", "Send", "An email. You check it, then it goes"),
     ("listen", "Listen", "I open the microphone"),
     ("mic_off", "Mic off", "I close the microphone"),
     ("meeting", "Meeting", "I ask about recording it"),
@@ -46,6 +48,7 @@ PATTERNS = {name: re.compile(pattern) for name, pattern in {
     "three": r"(?:three|3|triple) taps?|tap three times",
     "hold": r"(?:press and )?hold|long press",
 }.items()}
+STARTS = {"draft": "Draft an email to ", "send": "Send an email to "}      # picked in the list, he finishes the sentence
 KINDS = {"listen": "touch_listen_wake", "mic_off": "touch_listen_off", "today": "open_today", "look": "select_screen", "meeting": "meeting_prompt"}
 SHOW_ME = re.compile(r"(?:please )?(?:show me (?:where|how|which)|point (?:to|at|me)|where (?:do|can|must|should) i|which button|i can'?t (?:log|sign|find|see|get|work|open|send|print|save)|"
                      r"i'?m (?:stuck|struggling|lost)|i don'?t know (?:where|how|what)|help me (?:log|sign|find|with this))", re.I)
@@ -147,11 +150,38 @@ def run(app, name: str, said: dict | None = None) -> str:
     return text
 
 
+def email(app, text: str) -> dict | None:
+    """"Draft an email ...", "send an email ..." and "send it". None when the line is about something else."""
+    worker = app.worker
+    try:
+        if mailwords.send_last(text):
+            jobs = worker.store.list(60, source=app.cfg.get("mode"))
+            last = next((j for j in jobs if j["status"] == "completed" and (j.get("result") or {}).get("draft_file")), None)
+            if last is None:
+                return {"handled": True, "keep": True, "said": "I haven't drafted anything yet. " + mailwords.EXAMPLE}
+            if any(j["kind"] == "outlook_confirmed_send" and j["params"].get("from_job") == last["id"] and j["status"] in ("completed", "partial") for j in jobs):
+                return {"handled": True, "said": "That one has already gone. Please look in Outlook before sending it again."}
+            worker.email_request(job_id=last["id"])
+            return {"handled": True, "said": "I'm bringing it up for you to check. It goes when you press Send it."}
+        found = mailwords.request(text)
+        if found is None:
+            return None
+        if not found["to"] or not found["message"]:
+            return {"handled": True, "keep": True, "said": mailwords.EXAMPLE}
+        worker.email_request(**found)
+    except RuntimeError as exc:
+        return {"handled": True, "keep": True, "said": str(exc)}
+    return {"handled": True, "said": "I'm writing it. I'll show it to you, and it goes when you press Send it." if found["then"] == "send"
+            else "I'm drafting it. It won't be sent unless you tell me “send it”."}
+
+
 def say(app, text: str) -> dict:
     """One line from him, whatever it is: {"handled", "said", "choices", "undo"}."""
     found = parse(text)
     if found:
         return {"handled": True, "command": found[0], "said": run(app, *found)}
+    if mail := email(app, text):
+        return mail
     from . import day
     if day.START.match(text):
         result = day.action(app, "day-say", {"text": text})
@@ -164,7 +194,7 @@ def say(app, text: str) -> dict:
     if SHOW_ME.match(text.strip()):
         result = app.action("show-me", {"question": text.strip()})
         return {"handled": True, "said": result.get("error", ""), "command": "show-me"}
-    return {"handled": False, "said": "I don't know that one. Try quiet, stop, today or look."}
+    return {"handled": False, "said": "I don't know that one. Try quiet, stop, today or look, or “draft an email to ...”."}
 
 
 def open_bar(app):

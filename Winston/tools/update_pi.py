@@ -28,7 +28,8 @@ SEARCH_ROOT = "local-disk-c"      # the index his PC really has; see the 8 Decem
 FILES = {name: f"pi/{name}" for name in (
     "update_winston.py", "winston_job_gate.py", "winston_jobs.py", "winston_touch.py", "winston_whatsapp.py",
     "whatsapp_dialogue.py", "winston_maintenance.py")} | {
-    "capabilityguide.py": "Winston/winston/capabilityguide.py", "coverage.json": "Winston/winston/ui/Practice/coverage.json"}
+    "capabilityguide.py": "Winston/winston/capabilityguide.py", "coverage.json": "Winston/winston/ui/Practice/coverage.json",
+    "mailwords.py": "Winston/winston/mailwords.py"}
 
 
 def git(*args) -> bytes:

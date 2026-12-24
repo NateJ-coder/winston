@@ -359,6 +359,22 @@
       if (!state.m365.signingIn && !state.m365.result) narrator.say(F.m365Intro(keys));
     },
 
+    /** Draft or send: the two words that decide what happens to an email. */
+    email() {
+      const way = (said, what) => make("p", { className: "example" }, said, make("span", {}, what));
+      draw({
+        eyebrow: "your emails",
+        title: "Draft, or send?",
+        small: true,
+        body: [support("With emails, I go by the word you use."),
+          way("“Draft an email to Antonio saying the plumber comes on Friday.”", "I write it and leave it unsent. Say “send it” later if you want it to go."),
+          way("“Send an email to Antonio saying the plumber comes on Friday.”", "I write it and show it to you. It goes when you press Send it."),
+          note("Type it in Ask Winston, or send it to me on WhatsApp.")],
+        answers: [primary("Got it", () => go("day"))],
+      });
+      narrator.say("With emails, I go by the word you use. Draft means I write it and leave it unsent. Send means I show it to you, and then it goes.");
+    },
+
     /** The first things on his list, so Today is his from the start. */
     day() {
       const list = make("ul", { className: "jotted" });
@@ -422,8 +438,8 @@
 
   /** Under the sign-in panel: a quiet way past it, or Continue once he's in. */
   function microsoftNext() {
-    if (state.choices.microsoft365 === "connected") return primary("Continue", () => go("day"));
-    return action("Skip for now", () => { state.choices.microsoft365 = "skipped"; go("day"); });
+    if (state.choices.microsoft365 === "connected") return primary("Continue", () => go("email"));
+    return action("Skip for now", () => { state.choices.microsoft365 = "skipped"; go("email"); });
   }
 
   /** Moves to a step. Leaving a step stops its narration and anything it had open. */
@@ -719,6 +735,7 @@
       ["Recognising you", camera],
       state.choices.voiceId === "enrolled" && ["Your voice", voiceId],
       ["Email and calendar", microsoft],
+      ["Your words", "“Draft” writes an email and leaves it unsent. “Send” shows it to you, then it goes."],
       state.jotted.length > 0 && ["Your list", `${state.jotted.length} ${state.jotted.length === 1 ? "thing" : "things"} to start with`],
       ["Briefings", `At ${w.briefingMorning} and ${w.briefingEvening}`],
       ["Tap my head", "Once to talk to me, twice for Today, three times to show me something on your screen."],

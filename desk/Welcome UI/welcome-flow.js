@@ -2,9 +2,9 @@
 // welcome.js draws it; welcome-runtime.js talks to Winston.
 const WelcomeFlow = (() => {
   /** Saved stages, in order. "preparing" sits between style and intro but is never saved. */
-  const STAGES = ["hello", "style", "intro", "face", "voiceid", "microsoft365", "day", "feedback", "finish"];
+  const STAGES = ["hello", "style", "intro", "face", "voiceid", "microsoft365", "email", "day", "feedback", "finish"];
   /** What he sees as steps. Recognising his face and voice is one step, and is skipped when it isn't possible yet. */
-  const STEP = { style: 1, intro: 2, face: 2, voiceid: 2, microsoft365: 3, day: 4, feedback: 5 }, STEPS = 5;
+  const STEP = { style: 1, intro: 2, face: 2, voiceid: 2, microsoft365: 3, email: 4, day: 5, feedback: 6 }, STEPS = 6;
 
   /** The same three manners as toolbox.js; voice is selected separately. */
   const STYLES = [

@@ -114,7 +114,7 @@ PREFERENCES = (
     Preference("help_find", "help", "Finding documents", r"finding (?:my )?(?:documents|files)", ON_OFF, "on", guarded=True),
     Preference("help_edit", "help", "Changing copies of files", r"(?:changing|editing) (?:copies of )?(?:my )?(?:documents|files)", ON_OFF, "on", guarded=True),
     Preference("help_web", "help", "Working on websites", r"(?:working on |using |opening )?websites?", ON_OFF, "on", "I still ask before each one.", guarded=True),
-    Preference("help_send", "help", "Sending email", r"sending (?:my )?e-?mails?", ON_OFF, "on", "Only the exact version you've checked.", guarded=True),
+    Preference("help_send", "help", "Sending email", r"sending (?:my )?e-?mails?", ON_OFF, "on", "When you say “send”. I show it to you first. “Draft” never sends.", guarded=True),
     Preference("help_pc", "help", "Working out what's wrong with this PC", r"(?:checking|fixing) (?:my|the|this) (?:pc|computer)", ON_OFF, "on", guarded=True),
     # ---- switches that have their own place in Settings
     Preference("screen_look", "", "Looking at your screen", r"look(?:ing)? at my screen|see(?:ing)? my screen", ON_OFF, "off", store="screen_analysis_enabled", guarded=True),

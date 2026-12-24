@@ -13,7 +13,7 @@ EVENTS = ("operator_feedback", "maintenance_daily", "maintenance_weekly", "maint
 GROUPS = {
     "doc_search": "file searches", "filepath_search": "file searches",
     "file_index_status": "index checks", "doc_retrieve": "file checks",
-    "file_edit_copy": "document edits", "azores_financials_draft": "drafts",
+    "file_edit_copy": "document edits", "azores_financials_draft": "drafts", "email_write": "emails written",
     "screen_observe": "screen help", "screen_watch": "screen help",
     "screen_describe_latest": "screen help", "screen_point": "screen help", "troubleshoot": "troubleshooting",
     "file_ocr": "OCR", "microsoft365_check_one": "mail checks",

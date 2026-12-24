@@ -15,7 +15,7 @@ import uuid
 from pathlib import Path
 
 from . import helper, notebook, preferences, quiet, screenoverlay, touch, winutil
-from .jobs import azores, documents, files, microsoft, preference, sendmail, troubleshoot, web
+from .jobs import azores, documents, files, microsoft, preference, sendmail, troubleshoot, web, writemail
 from .store import TERMINAL, Store
 from .transport import (AuthFailed, DemoTransport, IdentityChanged, NotEnrolled, SimulatedPi, SshTransport,
                         TransientError, TransportError)
@@ -34,7 +34,8 @@ JOB_KINDS = {azores.KIND: azores.run, documents.SEARCH_KIND: documents.run_searc
              files.WATCH_KIND: files.run_watch, files.DESCRIBE_KIND: files.run_describe_latest,
              files.POINT_KIND: files.run_point,
              troubleshoot.KIND: troubleshoot.run, microsoft.KIND: microsoft.run,
-             sendmail.KIND: sendmail.run, web.KIND: web.run, preference.KIND: preference.run}
+             sendmail.KIND: sendmail.run, web.KIND: web.run, preference.KIND: preference.run,
+             writemail.KIND: writemail.run}
 JOB_APPROVALS = {files.OPEN_KIND: "ask", files.EDIT_KIND: "ask", files.OCR_KIND: "ask",
                  files.OBSERVE_KIND: "ask", files.WATCH_KIND: "ask",
                  files.POINT_KIND: "ask", files.DESCRIBE_KIND: "ask", troubleshoot.KIND: "ask", sendmail.KIND: "ask",
@@ -60,6 +61,7 @@ TASK_TITLES = {
     sendmail.KIND: "Sending the email",
     web.KIND: "Working on a website",
     preference.KIND: "Changing how I do things",
+    writemail.KIND: "Writing your email",
 }
 STOP_CHECK_SECONDS = 3.0   # how often a long step asks the Pi whether his head was tapped
 
@@ -189,6 +191,24 @@ class Worker:
         self.event(f"Troubleshooting {job_id}: " + ("stopped by you" if action == "cancel" else "your answer was sent"))
         self.wake.set()
         return answer
+
+    def email_request(self, **fields):
+        """An email he asked for at this PC, or "send it" about the last draft (job_id). The Pi queues it like any other request."""
+        if self.cfg.get("mode") == "demo":
+            if "job_id" in fields:
+                raise RuntimeError("This is practice, so nothing goes out.")
+            self.sim.submit(str(uuid.uuid4()), writemail.KIND, fields)
+            self.wake.set()
+            return {"ok": True}
+        transport = self.transport
+        if transport is None or self.state.get("code") != "connected":
+            raise RuntimeError("My desk unit isn't connected, so I can't do emails just now.")
+        try:
+            return transport.request({"op": "email", "id": str(uuid.uuid4()), **fields}, timeout=15)
+        except TransportError as exc:
+            if "unsupported operation" in str(exc):
+                raise RuntimeError("My desk unit needs its update before I can do emails from here. Please tell Nate.") from None
+            raise RuntimeError(str(exc)) from None
 
     def voice_status(self):
         with self._lock:
@@ -779,7 +799,7 @@ def _summary(result):
         k: result.get(k)
         for k in (
             "draft_file", "recipient", "sending_mailbox", "attachment",
-            "sources_in_order", "subject", "body", "approval_preview", "outlook_draft",
+            "sources_in_order", "subject", "body", "approval_preview", "outlook_draft", "then", "send_ready", "headline",
         )
     }
 

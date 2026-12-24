@@ -62,7 +62,7 @@ TROUBLESHOOT_KIND = "troubleshoot"
 MAX_DESCRIPTION = 500           # same limits the worker enforces (winston/jobs/documents.py)
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
 TERMINAL = {"completed", "partial", "failed", "rejected", "cancelled"}   # cancelled: stopped at the desk
-CATALOG_VERSION = "winston-release-2026-12-23.1"
+CATALOG_VERSION = "winston-release-2026-12-24.1"
 RELEASE_TOOLS = {
     "doc_search": {"kind": SEARCH_KIND, "access": "read", "approval": "none",
                    "inputs": {"description": ("text", True), "folder": ("text", True),
@@ -103,7 +103,10 @@ RELEASE_TOOLS = {
     "azores_financials_draft": {"kind": "azores_financials_draft", "access": "create", "approval": "none",
                                 "inputs": {"building": ("text", True), "unit": ("text", True),
                                            "years": ("list", True), "root_id": ("text", True),
-                                           "owner_register": ("text", False)}},
+                                           "owner_register": ("text", False), "then": ("text", False)}},
+    "email_write": {"kind": "email_write", "access": "create", "approval": "none",
+                    "inputs": {"to": ("text", True), "message": ("text", True), "subject": ("text", False),
+                               "then": ("text", False)}},
 }
 UNAVAILABLE_TOOLS = {
     "context_create": "proposed", "find_case": "offline", "case_history": "offline",
@@ -366,9 +369,7 @@ def _permission_payload(tool_name, device, inputs, *, approval_id, approval_vers
         sort_keys=True, separators=(",", ":"),
     ).encode("utf-8")).hexdigest()
     now = time.time()
-    lifetime = 60 if tool_name in {
-        "screen_open_file", "screen_observe", "screen_watch", "screen_describe_latest", "screen_point", "file_ocr"
-    } else 600
+    lifetime = 60 if tool_name in QUICK else 600       # from his yes to the PC starting on it
     return {
         "rule": RELEASE_TOOLS[tool_name]["approval"],
         "approved": True,
@@ -379,6 +380,35 @@ def _permission_payload(tool_name, device, inputs, *, approval_id, approval_vers
         "issued_at": now,
         "expires_at": now + lifetime,
     }
+
+
+QUICK = {"screen_open_file", "screen_observe", "screen_watch", "screen_describe_latest", "screen_point", "file_ocr"}
+SEND_WAITS = 12 * 3600       # an email he asked for from his phone waits until he is back at his PC to check it
+
+
+def _waits(tool_name):
+    """How long a question to him stays open."""
+    return 60 if tool_name in QUICK else SEND_WAITS if tool_name == "outlook_confirmed_send" else 600
+
+
+def propose_send(state_dir, job_id, device):
+    """He wants this draft sent: ask him, on his PC, to check exactly this email. Nothing goes before his yes there."""
+    st = State(state_dir)
+    job, res = st.read("queue", _name(job_id, "job ID")), st.read("results", job_id)
+    done = (res or {}).get("result") or {}
+    if not job or job.get("device") != device or (res or {}).get("status") != "completed" or not done.get("approval_preview"):
+        raise JobToolError("There's no finished draft to send.")
+    if not done.get("sending_mailbox") or str(done["sending_mailbox"]).endswith(".invalid"):
+        raise JobToolError("Your Outlook isn't connected for sending yet. You can do that in Settings on your PC.")
+    inputs = {"from_job": job_id, "mailbox": done["sending_mailbox"], **done["approval_preview"]}
+    for turn in range(1, 50):
+        out = submit_call(state_dir, device, "outlook_confirmed_send", inputs, request_id=f"send-{job_id}" + (f"-{turn}" if turn > 1 else ""))
+        if out["state"] == "approved":
+            raise JobToolError("That one has already gone. Please look in Outlook before sending it again.")
+        asked = st.read("approvals", out["approval_id"]) or {}
+        if asked.get("state") in ("pending", "offered") and asked.get("expires_at", 0) > time.time():
+            return out
+    raise JobToolError("I've asked about that email too many times. Please send it from Outlook.")
 
 
 def submit_call(state_dir, device, tool_name, inputs, *, request_id=None,
@@ -444,6 +474,10 @@ def submit_call(state_dir, device, tool_name, inputs, *, request_id=None,
                        if key in values})
     elif tool_name == "file_index_status":
         params = {}
+    elif tool_name == "email_write":
+        params = dict(values)
+        if not values["to"].strip() or not values["message"].strip() or len(values["message"]) > 5000 or len(values["to"]) > 500:
+            raise JobToolError("Say who the email is for and what it should say")
     elif tool_name == "azores_financials_draft":
         params = dict(values)
         root = values["root_id"]
@@ -454,6 +488,8 @@ def submit_call(state_dir, device, tool_name, inputs, *, request_id=None,
             raise JobToolError("azores_financials_draft: 'years' must contain integer years")
     else:
         params = dict(values)
+    if params.get("then", "draft") not in ("draft", "send"):
+        raise JobToolError(f"{tool_name}: 'then' must be draft or send")
     root = params.get("folder") or params.get("root_id")
     if root is not None:
         _device(st, device, root)
@@ -470,13 +506,7 @@ def submit_call(state_dir, device, tool_name, inputs, *, request_id=None,
             "tool": tool_name, "kind": spec["kind"], "params": params,
             "scope_sha256": scope, "state": "pending", "created": time.time(),
             "catalog_version": CATALOG_VERSION,
-            "expires_at": (
-                time.time()
-                + (60 if tool_name in {
-                    "screen_open_file", "screen_observe", "screen_watch",
-                    "screen_describe_latest", "screen_point", "file_ocr",
-                } else 600)
-            ),
+            "expires_at": time.time() + _waits(tool_name),
         }
         created = st.publish_new("approvals", approval_id, proposal)
         existing = st.read("approvals", approval_id)
