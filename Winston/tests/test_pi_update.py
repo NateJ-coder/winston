@@ -74,7 +74,8 @@ class Pi(unittest.TestCase):
         (self.root / "opt/winston/whatsapp/old1/packages/twilio/http/http_client.py").write_text(
             "class TwilioHttpClient:\n    def __init__(self, timeout=None): pass\n")
         for name, path in update_pi.FILES.items():
-            (self.stage / name).write_bytes((ROOT / path).read_bytes().replace(b"\r\n", b"\n"))
+            data = (ROOT / path).read_bytes()
+            (self.stage / name).write_bytes(data if name.endswith(".png") else data.replace(b"\r\n", b"\n"))
         self.seal()
         self.tools = self.root / "usr/local/lib/winston"
         for name in ("winston-job-gate", "winston-touch"):
@@ -133,6 +134,31 @@ class Pi(unittest.TestCase):
         self.assertEqual(self.state(), before)
         with self.assertRaises(self.module.UpdateProblem):
             self.updater.rollback()
+
+    def test_the_gates_own_modules_go_beside_the_real_file(self):
+        """On his Pi the gate is a link into another folder, and Python looks there."""
+        real = self.root / "opt/winston/development/touch-event"
+        real.mkdir(parents=True)
+        (self.tools / "winston-job-gate").rename(real / "winston_job_gate.py")
+        (self.tools / "winston-job-gate").symlink_to(real / "winston_job_gate.py")
+        (real / "winston_jobs.py").write_text("old jobs")
+        self.updater.apply()
+        self.assertIn("submit_email", (real / "winston_jobs.py").read_text())
+        for name in ("winston_phone.py", "winston_voiceid.py", "passkey.py", "asks.py"):
+            self.assertTrue((real / name).is_file(), name)
+        self.assertTrue((self.tools / "winston-job-gate").is_symlink())
+        self.updater.rollback()
+        self.assertEqual((real / "winston_jobs.py").read_text(), "old jobs")
+        self.assertFalse((real / "winston_phone.py").exists())
+
+    def test_the_phone_page_gets_its_folder_and_its_permission(self):
+        self.updater.apply()
+        self.assertTrue((self.root / "var/lib/winston/jobs/phone").is_dir())
+        self.assertIn("/var/lib/winston/jobs/phone", self.updater.drop_in.read_text())
+        self.assertIn("daemon-reload", self.log.read_text())
+        self.assertTrue((self.app / "current/phone.html").is_file())
+        self.updater.rollback()
+        self.assertFalse(self.updater.drop_in.exists())
 
     def test_whatsapp_that_does_not_answer_is_undone(self):
         before, self.answer = self.state(), b"message loop stalled"

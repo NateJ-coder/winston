@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#2b4656">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Winston</title>
+  <link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
+  <link rel="icon" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="phone.css">
+</head>
+<body>
+  <!-- his phone. phone.js shows one of these at a time; winston_phone.py on the Pi answers it. -->
+  <main id="door" hidden>
+    <img src="icon-192.png" alt="" width="96" height="96">
+    <h1 id="doorTitle" tabindex="-1">Winston</h1>
+    <p id="doorText"></p>
+    <button id="doorButton" class="main" type="button"></button>
+    <p id="doorTrouble" class="trouble" role="alert"></p>
+  </main>
+
+  <div id="room" hidden>
+    <header>
+      <img src="icon-192.png" alt="" width="36" height="36">
+      <strong>Winston</strong>
+      <button id="lock" type="button">Lock</button>
+    </header>
+    <main id="talk">
+      <p id="away" class="away" hidden>Your PC looks off or asleep. I'll do what I can, and the rest when it's back.</p>
+      <ol id="messages" aria-live="polite" aria-label="What we've said"></ol>
+      <section id="needs" aria-label="Waiting for your answer"></section>
+      <p id="trouble" class="trouble" role="alert"></p>
+    </main>
+    <form id="form">
+      <textarea id="text" rows="1" maxlength="1600" placeholder="Ask Winston" aria-label="Ask Winston" enterkeyhint="send"></textarea>
+      <button class="main" type="submit">Send</button>
+    </form>
+  </div>
+  <noscript><p>Winston needs JavaScript switched on in this browser.</p></noscript>
+  <script src="phone.js"></script>
+</body>
+</html>

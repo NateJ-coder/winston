@@ -17,7 +17,7 @@ HOLD = re.compile(r"\b(?:do not|don'?t|without|before|not)\s+(?:you\s+)?send(?:i
                   r"|\bdon'?t send\s*[.!]?$|\bnot (?:to )?send\s*[.!]?$|\bwithout sending\b", re.I)
 NOT_YET = re.compile(r"\b(?:let|show) me\b[^.!?]{0,30}\b(?:see|check|read|look|first)\b|\b(?:show|read) (?:it|that) (?:to )?me\b"
                      r"|\b(?:after|once|when|until|unless) i(?:'ve| have|'m| am)?\b[^.!?]{0,25}\b(?:check|checked|read|seen|look|looked|say|said|approve|approved|happy|ready)\b"
-                     r"|\bcheck with me\b", re.I)
+                     r"|\bcheck with me\b|\bshow me (?:it|that|the (?:draft|e-?mail))\b", re.I)
 NEVER = re.compile(r"\b(?:don'?t|do not|never|not|no need to|without|before|instead of)\s+(?:\w+\s+){0,2}?send(?:ing)?\b", re.I)
 ASKING = re.compile(r"^\W*(?:did|have|has|had|how|should|shall|what|why|who|where|when|which|is|was|were|do|does|if)\b", re.I)
 LATER = re.compile(r"\b(?:tomorrow|tonight|later|next (?:week|month)|this (?:afternoon|evening)|(?:on|this|next) (?:mon|tues|wednes|thurs|fri|satur|sun)day"
@@ -84,6 +84,18 @@ def send_last(text: str) -> bool:
     return bool(LAST.fullmatch(_straight(text).strip()))
 
 
+def _without_asides(message: str) -> str:
+    """"..., but let me see it first" at the end is for Winston, not for the person he writes to."""
+    ends = list(re.finditer(r"[\s,;]+(?:but|and|then)\s+|[.!?]\s+|[\s,;]+(?=(?:once|after|until|unless|when)\s+i\b)", message, re.I))
+    for end in reversed(ends):
+        last = message[end.end():]
+        if NOT_YET.search(last) and re.search(r"\b(?:it|that|(?:the|your) (?:e-?mail|mail|draft))\b", last, re.I) and message[:end.start()].strip():
+            return message[:end.start() + (end[0][0] in ".!?")].strip()
+        if end[0][0] in ".!?":
+            break
+    return message
+
+
 def request(text: str) -> dict | None:
     """An email he asks for in one line: {"then", "to", "subject", "message"}. Missing parts are empty. None when it isn't one."""
     text = _straight(text)
@@ -99,6 +111,7 @@ def request(text: str) -> dict | None:
     head, message = (rest[:begins.start()], rest[begins.end():]) if begins else (rest, "")
     message = HOLD.sub("", message).strip(" \"“”") if HOLD.search(message) else message.strip(" \"“”")
     message = re.sub(r"[\s,.]+(?:but|and)\s*$", "", message)
+    message = _without_asides(message)
     if asks := re.match(r"(?:asking|telling|letting)\s+(?:(?:him|her|them)\s+)?(?:know\s+)?(?:that\s+)?", message, re.I):
         kind = message[:3].casefold()
         message = ("I'd like to ask " if kind == "ask" else "") + message[asks.end():]

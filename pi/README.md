@@ -219,3 +219,12 @@ Each desktop action is durable and attempted by the signed-in user's helper.
 The operator receives completion only after that helper reports `done`; an
 unavailable desktop remains a visible, explicit failure rather than being
 silently attempted through another profile.
+
+## His phone and his voice
+
+- **`winston_phone.py`** serves the page at `/app/` on the same address as WhatsApp. `phone/` holds its files, `passkey.py` checks the fingerprint’s signature and
+  `asks.py` words the questions (both live in `Winston/winston/` and are copied here). Phones are added from Settings on the PC. The keys are in
+  `jobs/phone/<device>.json`, and only the public half is ever on the Pi.
+- **`winston_voiceid.py`** learns his voice for the job gate. Its parts (sherpa-onnx, Apache 2.0, and WeSpeaker’s ResNet34-LM, CC BY 4.0) go to `/opt/winston/voiceid`. His
+  voice is kept as numbers in `/var/lib/winston/voiceid/voice.json`, readable only by the gate’s account. No recording is kept.
+- `update_winston.py` installs both, gives the WhatsApp service its folder through `phone.conf`, and lets the gate’s account use the microphones.

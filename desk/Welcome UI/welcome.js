@@ -326,20 +326,20 @@
       if (state.choices.voiceId === "enrolled") {
         draw({ eyebrow: "recognising your voice", title: "Your voice is saved on Winston.", small: true,
           body: [support("I won’t learn it again. You can delete it in Settings.")],
-          answers: [primary("Continue", () => go("microsoft365"))] });
+          answers: [primary("Continue", () => afterVoice())] });
         return;
       }
       if (!R.caps.speakerVerification) {
         state.choices.voiceId = "not_available";          // nothing to set up yet, so there is nothing to show him
-        return go("microsoft365");
+        return afterVoice();
       }
       draw({
         eyebrow: "recognising your voice",
         title: "I can also learn to recognise your voice.",
         small: true,
-        body: [support("This is separate from the voice I speak with. It’s kept only on Winston, and a voice match never approves sending email or anything sensitive."),
-          note("Winston does the listening on the Pi. This page records nothing.")],
-        answers: [primary("Learn my voice", learnVoice), action("Skip for now", () => { state.choices.voiceId = "skipped"; go("microsoft365"); })],
+        body: [support("You read six short lines aloud, and a few are tongue twisters. It takes about a minute, and it's best when the room is quiet."),
+          note("I keep no recording, only a set of numbers that describes your voice, and only on Winston. A good recording of you could fool me, so your voice is never enough for bank papers or passwords.")],
+        answers: [primary("Learn my voice", learnVoice), action("Skip for now", () => { state.choices.voiceId = "skipped"; afterVoice(); })],
       });
     },
 
@@ -609,29 +609,57 @@
     narrator.say(instruction);
   }
 
+  /** On with Welcome, or back to Settings when he only came to do this. */
+  const afterVoice = () => { if (state.only) location.href = "/#voice"; else go("microsoft365"); };
+
+  /** He reads six lines aloud, then one more to see that it worked. Winston listens to each line until he pauses. */
   async function learnVoice() {
     if (state.busy || state.choices.voiceId === "enrolled") return;
     narrator.stop();
     state.busy = true;
-    draw({ eyebrow: "recognising your voice", title: "Listening on Winston", small: true,
-      body: [make("p", { className: "support" }, make("span", { className: "working" }, "Follow the prompt on Winston. This page records nothing."))] });
-    let result;
-    try { result = await R.speaker.enroll(); } catch (error) { result = { status: "unavailable", reason: String(error.message || error) }; }
-    state.busy = false;
-    if (state.stage !== "voiceid") return;
-    if (result.status === "enrolled" || result.status === "match") {
+    const here = () => state.stage === "voiceid", lines = F.VOICE_LINES, run = learnVoice.run = {};
+    const skip = () => { learnVoice.run = null; state.busy = false; state.choices.voiceId = "skipped"; afterVoice(); };
+    const show = (line, at, trouble) => draw({ eyebrow: at ? `line ${at} of ${lines.length}` : "one last line, to check", title: line, small: true,
+      body: [support(trouble || "Say it aloud, in your normal voice."),
+        make("p", { className: "support" }, make("span", { className: "working" }, "I'm listening."))],
+      answers: [action("Skip for now", skip)] });
+    const stop = (title, words) => {
+      state.busy = false;
+      draw({ eyebrow: "recognising your voice", title, small: true, body: [support(words)], answers: [primary("Try again", learnVoice), action("Skip for now", skip)] });
+    };
+    const heard = async (line, at) => {                   // the same line again until it's right, four times at most
+      let trouble = "";
+      for (let go = 0; go < 4; go += 1) {
+        show(line, at, trouble);
+        const result = at ? await R.speaker.listen() : await R.speaker.check();
+        if (!here() || learnVoice.run !== run) return null;
+        if (at ? result.status === "heard" : result.match) return true;
+        trouble = at ? F.voiceTrouble(result.status) : F.voiceTrouble(result.why || "again");
+      }
+      return false;
+    };
+    try {
+      await R.speaker.begin();
+      for (const [at, line] of lines.entries()) {
+        const good = await heard(line, at + 1);
+        if (good === null) return;
+        if (!good) return stop("Shall we leave it for now?", "I'm not hearing you well here. We can try again later, when it's quiet.");
+      }
+      const result = await R.speaker.finish();
+      if (!here() || learnVoice.run !== run) return;
+      if (result.status !== "learned") return stop("Let's try that again", F.voiceTrouble(result.status));
+      const sure = await heard(F.VOICE_CHECK, 0);
+      if (sure === null) return;
+      state.busy = false;
       state.choices.voiceId = "enrolled";
-      remember("voiceid");
-      draw({ eyebrow: "recognising your voice", title: "Done. I’ll know your voice.", small: true,
-        body: [support("It’s saved only on Winston, and you can delete it in Settings.")],
-        answers: [primary("Continue", () => go("microsoft365"))] });
-      narrator.say("Done. I'll know your voice.");
-      return;
+      if (!state.only) remember("voiceid");
+      draw({ eyebrow: "recognising your voice", title: sure ? "That's you. I'll know your voice." : "I've learned your voice.", small: true,
+        body: [support(sure ? "It's saved only on Winston, and you can delete it in Settings." : "I wasn't sure of you just then. If that keeps happening, learn it again in Settings when it's quiet.")],
+        answers: [primary("Continue", () => afterVoice())] });
+      if (sure) narrator.say("That's you. I'll know your voice.");
+    } catch (error) {
+      if (here() && learnVoice.run === run) stop("Let's try that again", String(error.message || "I couldn't learn your voice just then."));
     }
-    const instruction = "I couldn’t learn your voice just then. Find a quiet moment, then try again.";
-    draw({ eyebrow: "recognising your voice", title: "Let’s try that again", small: true, body: [support(instruction)],
-      answers: [primary("Retry", learnVoice), action("Skip for now", () => { state.choices.voiceId = "skipped"; go("microsoft365"); })] });
-    narrator.say(instruction);
   }
 
   // ------------------------------------------------------------ Microsoft 365: the existing component, followed from outside
@@ -812,6 +840,13 @@
     state.style = F.style(typeof personality === "string" ? personality : personality?.id).id;
     state.voice = F.voiceChoice(state.saved.voice, R.caps.voices);
     state.choices = { ...(state.saved.choices || {}) };
+    if (location.search === "?voice" && R.caps.speakerVerification) {      // from Settings: only this, and Welcome stays as it was
+      state.only = true;
+      state.choices.voiceId = "";
+      backButton.hidden = true;
+      state.stage = "voiceid";
+      return steps.voiceid();
+    }
     const stage = F.resumeAt(saved);
     state.stage = stage;
     if (stage === "face") steps.face(faceSaved() ? "saved" : "closed");

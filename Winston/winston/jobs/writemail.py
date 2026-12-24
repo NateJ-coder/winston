@@ -25,7 +25,7 @@ from .azores import JobError, _save_outlook_draft, drafted, pick_sender
 from .sendmail import deliver
 
 KIND = "email_write"
-CHANNELS = ("desk", "whatsapp")      # typed at his own PC, or from his own WhatsApp number (checked on the Pi)
+CHANNELS = ("desk", "whatsapp", "app")   # typed at his own PC, from his own WhatsApp number, or in the phone page his fingerprint opened
 FRESH = 12 * 3600                    # his PC may have been asleep; after this he is asked again rather than surprised
 SECONDS_TO_STOP = 8
 ADDRESS = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")

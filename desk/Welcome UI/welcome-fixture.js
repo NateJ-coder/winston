@@ -149,7 +149,15 @@ const WelcomeFixture = (() => {
       await wait(1800);
       return { status: db.face.profile ? "match" : "not_enrolled", operation: "verify" };
     },
-    async "speaker-enroll"() { await wait(2500); return { status: "enrolled", simulated: true }; },
+    async "voiceid-begin"() { db.voiceLines = 0; keep(); return { available: true, learned: false }; },
+    async "voiceid-listen"() {
+      await wait(1500);
+      if (db.voiceLines === 1 && !db.voiceMissed) { db.voiceMissed = true; keep(); return { status: "nothing" }; }
+      db.voiceLines += 1; keep();
+      return { status: "heard", lines: db.voiceLines };
+    },
+    async "voiceid-finish"() { return db.voiceLines >= 5 ? { status: "learned" } : { status: "more" }; },
+    async "voiceid-check"() { await wait(1500); return { match: true }; },
     async "microsoft365-status"() { return m365Status(); },
     async "microsoft365-connect"(body) {
       const status = m365Status();

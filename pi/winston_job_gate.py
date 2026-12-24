@@ -53,6 +53,7 @@ class Gate:
         self.voice_socket = voice_socket
         self.voice_device = voice_device
         self._reply_lock = threading.Lock()
+        self._voices = None        # knows his voice; started when first asked
         self._finished = {}        # done job file -> when it was written, so a waiting poll reads it once
         for d in ("queue", "results", "checkins", "events", "replies"):
             (self.dir / d).mkdir(parents=True, exist_ok=True)
@@ -465,6 +466,28 @@ class Gate:
             except Exception as exc:
                 return {"ok": False, "error": str(exc)}
             return {"ok": True, **out}
+        if op == "voiceid":
+            try:
+                if self._voices is None:
+                    import winston_voiceid
+                    self._voices = winston_voiceid.Voices(self.dir.parent / "voiceid")
+                if msg.get("do") in ("begin", "listen", "finish") and msg.get("consent") is not True:
+                    return {"ok": False, "error": "he hasn't agreed to this"}
+                return {"ok": True, **self._voices.do(str(msg.get("do")))}
+            except Exception as exc:
+                known = type(exc).__name__ == "Unavailable"
+                return {"ok": False, "error": str(exc) if known else f"voice learning failed ({type(exc).__name__})"}
+        if op in ("phone_status", "phone_invite", "phone_remove"):
+            try:
+                import winston_phone
+
+                if op == "phone_invite":
+                    return {"ok": True, "code": winston_phone.invite(self.dir, self.device), "seconds": winston_phone.INVITE_SECONDS, "url": winston_phone.address(self.dir)}
+                if op == "phone_remove":
+                    winston_phone.remove(self.dir, self.device, str(msg.get("key") or ""))
+                return {"ok": True, "phones": winston_phone.phones(self.dir, self.device)}
+            except Exception as exc:
+                return {"ok": False, "error": f"the phone page isn't installed ({type(exc).__name__})"}
         if op == "email":
             try:
                 import winston_jobs

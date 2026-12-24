@@ -14,7 +14,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import helper, notebook, preferences, quiet, screenoverlay, touch, winutil
+from . import helper, itshim, notebook, preferences, quiet, screenoverlay, touch, winutil
 from .jobs import azores, documents, files, microsoft, preference, sendmail, troubleshoot, web, writemail
 from .store import TERMINAL, Store
 from .transport import (AuthFailed, DemoTransport, IdentityChanged, NotEnrolled, SimulatedPi, SshTransport,
@@ -112,6 +112,7 @@ class Worker:
         self._touch_practice_until = 0.0
         self._camera_retry_after = 0.0
         self._voice_retry_after = 0.0
+        self._voiceid = {"available": False, "learned": False}
         self._shared, self._share_retry_after = None, 0.0
         self._voice_status = {
             "say": False, "preview": False, "catalog": [],
@@ -252,6 +253,21 @@ class Worker:
                       "reason": reply.get("error") or "The Pi voice service is unavailable"}
         with self._lock:
             self._voice_status = status
+        self.refresh_voiceid(transport)
+
+    def refresh_voiceid(self, transport=None):
+        """Whether the desk unit can learn his voice, and whether it knows it already."""
+        transport = transport or self.transport
+        try:
+            reply = transport.request({"op": "voiceid", "do": "status"}, timeout=15) if transport else {}
+        except TransientError:
+            raise
+        except TransportError:
+            reply = {}                                # an older desk unit
+        self._voiceid = {"available": reply.get("available") is True, "learned": reply.get("learned") is True}
+
+    def voiceid_status(self):
+        return dict(self._voiceid) if self.state.get("code") == "connected" else {"available": False, "learned": self._voiceid["learned"]}
 
     def cancel_current(self, how: str) -> bool:
         """Ask the running job to stop at its next step. False when no job is running."""
@@ -501,7 +517,7 @@ class Worker:
             self.event(
                 f"Approval needed locally: {item['tool']} for request {item['request_id']}"
             )
-            from .day import QUICK, approval_view
+            from .asks import QUICK, approval_view
             title = approval_view({**item, "status": "pending", "created": time.time()}, time.time())["title"]
             self._needs_him(item["id"], title, "I need your OK", 60 if item["tool"] in QUICK else 600)
 
@@ -681,12 +697,17 @@ class Worker:
             self._report(transport, self.store.get(j["id"]))
             return
         if permission_error := _permission_error(
-            j, self.cfg.get("device_id"), self.store
+            j, self.cfg.get("device_id"), self.store, itshim.trusted(self.cfg)
         ):
             self.store.update(j["id"], status="rejected", message=permission_error)
             self.event(f"Rejected job {j['id']}: {permission_error}", "warn")
             self._report(transport, self.store.get(j["id"]))
             return
+        yes = (j.get("params") or {}).get("_permission") or {}
+        if yes.get("phone"):                     # answered on his phone, so the question here is settled too
+            self.store.finish_approval_request(yes["approval_id"], "released")
+            screenoverlay.answered(yes["approval_id"])
+            self.event(f"He said yes to {j['id']} on his phone")
         if off := preferences.switched_off(self.cfg, j["kind"]):
             self.store.update(j["id"], status="rejected", message=off)
             self.event(f"Job {j['id']} not started: {off}")
@@ -804,7 +825,7 @@ def _summary(result):
     }
 
 
-def _permission_error(delivery, device_id, approval_store=None):
+def _permission_error(delivery, device_id, approval_store=None, phones=None):
     """Check the current catalog rule again when the Windows worker receives work."""
     rule = JOB_APPROVALS.get(delivery.get("kind"))
     if not rule:
@@ -827,7 +848,12 @@ def _permission_error(delivery, device_id, approval_store=None):
             row["id"]: row for row in approval_store.approval_requests(limit=100)
         }
         record = rows.get(permission["approval_id"])
-        if (
+        if permission.get("phone") is not None:
+            if why := itshim.phone_yes(permission, device_id, phones, time.time()):
+                return why
+            if record and (record["status"] == "declined" or record["scope_sha256"] != permission.get("scope_sha256")):
+                return "Approval is not a current trusted local confirmation"
+        elif (
             not record
             or record["status"] not in ("confirming", "approved", "released")
             or record["scope_sha256"] != permission.get("scope_sha256")

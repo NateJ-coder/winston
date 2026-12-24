@@ -132,6 +132,43 @@
   };
   likes(); setInterval(likes, 4000);
 
+  // ---------------------------------------------------------------- his voice and his phone (Winston/winston/itshim.py)
+  $("learnVoice").onclick = () => { location.href = "/Welcome%20UI/welcome.html?voice#t=" + encodeURIComponent(token); };
+  $("deleteVoice").onclick = () => confirm("Delete your voice from Winston?") && act("voiceid-forget", {}, "Deleted. I don't know your voice any more.");
+  async function phones() {
+    clearTimeout(phones.t);
+    if (!$("phone").open) return;
+    let p;
+    try { p = await api("phone-status"); $("phoneTrouble").textContent = ""; } catch (error) {
+      now("phoneNow", ""); $("phoneTrouble").textContent = error.message; $("phoneCode").hidden = true; return;
+    }
+    if (!p.waiting) { if (!$("phoneCode").hidden && p.phones.length) toast("Your phone is added."); $("phoneCode").hidden = true; }
+    now("phoneNow", p.phones.length ? "Added" : "Not added", p.phones.length ? "ok" : "");
+    $("addPhone").textContent = p.phones.length ? "Add another phone" : "Add my phone";
+    $("addPhone").hidden = !$("phoneCode").hidden;
+    $("phoneList").innerHTML = p.phones.map((k) => `<div class="kv"><span class="k">Added on</span><span class="v">${when(k.added)} <button class="text-button danger" type="button" data-unphone="${esc(k.id)}">Remove</button></span></div>`).join("");
+    phones.t = setTimeout(phones, p.waiting ? 2000 : 15000);
+  }
+  $("phone").addEventListener("toggle", phones);
+  $("addPhone").onclick = async () => {
+    $("phoneTrouble").textContent = "";
+    try {
+      const d = await api("phone-add");
+      $("phonePicture").innerHTML = d.picture;              // drawn by this PC from its own link
+      $("phonePicture").firstElementChild?.setAttribute("role", "img");
+      $("phonePicture").firstElementChild?.setAttribute("aria-label", "A code for your phone's camera");
+      $("phoneWait").textContent = `It works once, for the next ${d.minutes} minutes.`;
+      $("phoneCode").hidden = false;
+      phones();
+    } catch (error) { $("phoneTrouble").textContent = error.message; }
+  };
+  document.addEventListener("click", async (e) => {
+    const id = e.target.dataset?.unphone;
+    if (!id || !confirm("Remove this phone? It won't open Winston any more.")) return;
+    await act("phone-remove", { id }, "Removed.");
+    phones();
+  });
+
   // ---------------------------------------------------------------- the notebook
   const when = (at) => new Date(at * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long" });
   const list = (rows) => `<ul class="notes">${rows.join("")}</ul>`;
@@ -229,6 +266,14 @@
       pending_disable: "Off on this PC, and nothing here will use it. I'm waiting for my desk unit to let go of the camera.",
       pending_delete: "I've asked for your face to be deleted. It isn't gone until my desk unit confirms.",
     }[status] || "The camera is " + String(status).replaceAll("_", " ") + ".";
+
+    const known = camera.voiceprint === "learned", can = known || camera.voiceprint === "ready";
+    now("voiceNow", known ? "I know your voice" : can ? "Not learned yet" : "Not available yet", known ? "ok" : "");
+    $("voiceAbout").textContent = known ? "I can tell your voice from other people's." : can ? "You read six short lines aloud, and I learn how you sound. It takes about a minute."
+      : "My desk unit can't do this yet, or it isn't connected.";
+    $("learnVoice").hidden = !can;
+    $("learnVoice").textContent = known ? "Learn it again" : "Learn my voice";
+    $("deleteVoice").hidden = !known;
 
     // ------------------------------------------------------------ for Nate
     const helper = s.desktop?.helper || {}, idx = s.index || {}, nav = s.navigation_index || {}, caps = s.capabilities || {}, pi = s.pi;

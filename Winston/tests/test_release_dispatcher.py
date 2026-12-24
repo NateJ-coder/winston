@@ -13,6 +13,7 @@ sys.path[:0] = [str(ROOT / "Winston"), str(ROOT / "pi"), str(ROOT / "core")]
 import winston_jobs as jobs  # noqa: E402
 import winston_job_gate as gate_module  # noqa: E402
 from winston_core import toollibrary  # noqa: E402
+from winston import hello  # noqa: E402
 from winston.worker import _permission_error  # noqa: E402
 from winston.server import App  # noqa: E402
 from winston.worker import Worker  # noqa: E402
@@ -210,6 +211,7 @@ def main():
         "get": lambda self, key, default=None: default,
         "snapshot": lambda self: {},
     })(), local_worker)
+    app.hello = hello.Hello(ready=lambda: False)     # never a real fingerprint question from a test
     check("a forced face-style match does not open the sensitive document",
           [r["kind"] for r in local_store.desktop_requests()] in ([], ["desktop_notification"])  # only the notice that he's needed
           and local_store.approval_requests()[0]["status"] == "pending")

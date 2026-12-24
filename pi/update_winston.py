@@ -21,14 +21,19 @@ import sys
 import tempfile
 import time
 import urllib.request
+import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 # Staged file -> name in /usr/local/lib/winston, and whether it is added when it isn't there yet.
 TOOLS = {"winston_job_gate.py": ("winston-job-gate", False), "winston_touch.py": ("winston-touch", False),
-         "winston_jobs.py": ("winston_jobs.py", True)}
+         "winston_jobs.py": ("winston_jobs.py", True), "winston_phone.py": ("winston_phone.py", True), "winston_voiceid.py": ("winston_voiceid.py", True),
+         "passkey.py": ("passkey.py", True), "asks.py": ("asks.py", True)}
 WHATSAPP = ("winston_whatsapp.py", "whatsapp_dialogue.py", "winston_maintenance.py", "winston_jobs.py",
-            "capabilityguide.py", "coverage.json", "mailwords.py")
+            "capabilityguide.py", "coverage.json", "mailwords.py", "winston_phone.py", "passkey.py", "asks.py",
+            "phone.html", "phone.css", "phone.js", "phone.webmanifest", "phone-192.png", "phone-512.png")
+VOICE = ("sherpa_onnx.whl", "sherpa_onnx_core.whl", "voice-model.onnx")       # sent when the laptop has them
+GATE_USER, GROUP = "winston-worker", "winston-jobs"
 UNITS = {"touch": "winston-touch.service", "whatsapp": "winston-whatsapp.service"}
 
 
@@ -50,6 +55,8 @@ class Updater:
         self.env = self.root / "etc/winston/whatsapp.env"
         self.jobs = self.root / "var/lib/winston/jobs"
         self.backups = self.root / "var/backups/winston"
+        self.voice = self.root / "opt/winston/voiceid"
+        self.drop_in = self.root / "etc/systemd/system/winston-whatsapp.service.d/phone.conf"
 
     # ---- looking
     def verify_stage(self):
@@ -67,8 +74,10 @@ class Updater:
         if not self.tools.is_dir():
             notes.append(f"{self.tools} isn't there, so the job gate and touch files are skipped.")
         else:
+            # Python looks for the gate's own modules beside the file the link points to, not beside the link.
+            home = (self.tools / "winston-job-gate").resolve().parent if (self.tools / "winston-job-gate").is_file() else self.tools
             for source, (name, add) in TOOLS.items():
-                target = self.tools / name
+                target = (home if add else self.tools) / name
                 if target.is_file():
                     if sha(target) != sha(self.stage / source):
                         changes.append(("tool", source, target.resolve()))
@@ -107,7 +116,7 @@ class Updater:
                 raise UpdateProblem("The new job gate doesn't start on this Pi. Nothing was changed.")
             for kind, _what, where in changes:
                 if kind == "whatsapp":
-                    test = subprocess.run([sys.executable, "-c", "import winston_whatsapp, whatsapp_dialogue; "
+                    test = subprocess.run([sys.executable, "-c", "import winston_whatsapp, whatsapp_dialogue, cryptography; "
                                            "from twilio.http.http_client import TwilioHttpClient; TwilioHttpClient(timeout=20)"],
                                           cwd=trial, capture_output=True, text=True, timeout=60,
                                           env=os.environ | {"PYTHONPATH": f"{trial}:{where / 'packages'}", "PYTHONDONTWRITEBYTECODE": "1"})
@@ -139,7 +148,8 @@ class Updater:
         for note in notes:
             self.say("Note: " + note)
         env_text = self._search_setting(search_root)
-        if not changes and env_text is None:
+        around = self._around()
+        if not changes and env_text is None and not around:
             self.say("The Pi already has this version.")
             return
         self.rehearse(changes)
@@ -158,9 +168,13 @@ class Updater:
         if env_text is not None:
             shutil.copy2(self.env, backup / "whatsapp.env")
             record["env"] = True
+        record["drop_in"] = "phone page" in around
         (backup / "record.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
         self.say(f"Backed up to {backup}")
         try:
+            for part, install in around.items():
+                install()
+                self.say(f"Installed the {part}")
             for kind, what, where in changes:
                 if kind == "tool":
                     self.replace(self.stage / what, where)
@@ -178,6 +192,60 @@ class Updater:
             raise UpdateProblem("The update was undone. Winston is running the version he had before.") from None
         self._refresh_gate()
         self.say(f"Done. The Pi is on version {manifest['version'][:12]}.")
+
+    # ---- what the phone page and the voice need around them
+    DROP_IN = """# Written by update_winston.py: the phone page keeps his phones here and answers Winston's questions.
+[Service]
+ReadWritePaths=/var/lib/winston/jobs/phone /var/lib/winston/jobs/approvals
+"""
+
+    def _around(self):
+        """What still has to be put in place, as {name: how}."""
+        out = {}
+        if (self.app / "current").is_dir() and (not (self.jobs / "phone").is_dir() or not self.drop_in.is_file() or self.drop_in.read_text(encoding="utf-8") != self.DROP_IN):
+            out["phone page"] = self._phone_place
+        if all((self.stage / n).is_file() for n in VOICE):
+            mark = hashlib.sha256("".join(sha(self.stage / n) for n in VOICE).encode()).hexdigest()
+            if not (self.voice / "version").is_file() or (self.voice / "version").read_text(encoding="utf-8") != mark:
+                out["voice learning"] = lambda: self._voice_place(mark)
+        else:
+            self.say("Note: the voice files didn't come along, so Winston can't learn voices yet.")
+        return out
+
+    def _phone_place(self):
+        for name in ("phone", "approvals"):
+            place = self.jobs / name
+            place.mkdir(exist_ok=True)
+            if os.geteuid() == 0:
+                like = self.jobs.stat()
+                os.chown(place, place.stat().st_uid, like.st_gid)
+                os.chmod(place, 0o2770)
+        self.drop_in.parent.mkdir(parents=True, exist_ok=True)
+        self.drop_in.write_text(self.DROP_IN, encoding="utf-8")
+        os.chmod(self.drop_in, 0o644)
+        subprocess.run([self.systemctl, "daemon-reload"], check=True)
+
+    def _voice_place(self, mark):
+        """Its own folder, owned by root. Only the restricted account that listens for the PC gets to use the microphones."""
+        fresh = self.voice.with_name("voiceid.new")
+        shutil.rmtree(fresh, ignore_errors=True)
+        (fresh / "packages").mkdir(parents=True)
+        for wheel in VOICE[:2]:
+            with zipfile.ZipFile(self.stage / wheel) as parts:
+                parts.extractall(fresh / "packages")
+        shutil.copyfile(self.stage / VOICE[2], fresh / "model.onnx")
+        test = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1] + '/packages'); import sherpa_onnx as s; "
+                               "s.SpeakerEmbeddingExtractor(s.SpeakerEmbeddingExtractorConfig(model=sys.argv[1] + '/model.onnx'))", str(fresh)],
+                              capture_output=True, text=True, timeout=120, env=os.environ | {"PYTHONDONTWRITEBYTECODE": "1"})
+        if test.returncode:
+            shutil.rmtree(fresh, ignore_errors=True)
+            raise UpdateProblem("The part that knows voices doesn't start on this Pi")
+        (fresh / "version").write_text(mark, encoding="utf-8")
+        os.chmod(fresh, 0o755)
+        shutil.rmtree(self.voice, ignore_errors=True)
+        fresh.rename(self.voice)
+        if os.geteuid() == 0 and self.root == Path("/"):
+            subprocess.run(["usermod", "-aG", "audio", GATE_USER], check=True)
 
     def replace_text(self, path, text):
         with tempfile.TemporaryDirectory() as folder:
@@ -266,6 +334,9 @@ class Updater:
             self.point(Path(record["current"]))
         if record["env"]:
             self.replace(backup / "whatsapp.env", self.env)
+        if record.get("drop_in"):
+            self.drop_in.unlink(missing_ok=True)
+            subprocess.run([self.systemctl, "daemon-reload"], check=False)
         for part, unit in UNITS.items():
             if record["running"][part]:
                 subprocess.run([self.systemctl, "restart", unit], check=False)
@@ -291,10 +362,11 @@ def main(argv=None):
         if args.check:
             manifest = updater.verify_stage()
             changes, notes = updater.plan()
+            extra = updater._around()
             print(f"Version {manifest['version'][:12]}")
             for kind, what, where in changes:
                 print(f"  would update {where}" if kind == "tool" else f"  would update WhatsApp: {', '.join(what)}")
-            print("\n".join(["  nothing to update"] * (not changes) + ["  note: " + n for n in notes]))
+            print("\n".join([f"  would install the {part}" for part in extra] + ["  nothing to update"] * (not changes and not extra) + ["  note: " + n for n in notes]))
             return 0
         if os.geteuid():
             raise UpdateProblem("This needs sudo.")

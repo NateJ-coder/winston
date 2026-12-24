@@ -115,7 +115,13 @@ const WelcomeRuntime = (() => {
     /** One fresh check with the Pi verifier. */
     verify() { return api("face-verify", { purpose: "authorized_retest" }, { timeout: 20000 }); },
   };
-  const speaker = { enroll() { return api("speaker-enroll", { consent: true }, { timeout: 60000 }); } };
+  /** Learning his voice on the Pi, one line at a time. The microphones are Winston's own; this page records nothing. */
+  const speaker = {
+    begin() { return api("voiceid-begin", { consent: true }); },
+    listen() { return api("voiceid-listen", {}, { timeout: 50000 }); },
+    finish() { return api("voiceid-finish"); },
+    check() { return api("voiceid-check", {}, { timeout: 50000 }); },
+  };
 
   /** Puts something on his list. It is on Today when Welcome is finished. */
   const addTask = text => api("day-add", { text });

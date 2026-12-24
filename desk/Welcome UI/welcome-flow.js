@@ -47,6 +47,27 @@ const WelcomeFlow = (() => {
   const RECOGNISE = "Would you like me to recognise you when you're at your desk?";
   const FACE_LINE = "If you'd like, I can learn your face here on Winston. Then, after you've been away, a tap can tell me to check whether it's you before I speak.";
 
+  // ------------------------------------------------------------ learning his voice
+  /** He reads these aloud. Tongue twisters bring out more of a voice than plain sentences, and they're more fun. */
+  const VOICE_LINES = [
+    "Red lorry, yellow lorry, red lorry, yellow lorry, red lorry, yellow lorry.",
+    "She sells seashells on the seashore, and the shells she sells are seashells, I'm sure.",
+    "Good morning, Winston. What do I have on today, and what can wait until tomorrow?",
+    "Peter Piper picked a peck of pickled peppers. Where's the peck Peter Piper picked?",
+    "How much wood would a woodchuck chuck, if a woodchuck could chuck wood?",
+    "Winston, please send an email to Antonio about the meeting on Friday.",
+  ];
+  const VOICE_CHECK = "Winston, it's me. Can you tell my voice from everybody else's now?";
+  const VOICE_TROUBLE = {
+    nothing: "I didn't hear anything. Sit a little closer to me, then say it again.",
+    short: "That was a bit short for me. Please say the whole line.",
+    loud: "That was very loud for me. Sit back a little, then say it again.",
+    different: "I heard someone else, or a noise. When it's quiet, please say it again.",
+    busy: "My microphones are busy. Please try again in a moment.",
+    unclear: "Those lines didn't sound alike enough for me to know you by. Find a quiet moment and we'll start again.",
+  };
+  const voiceTrouble = status => VOICE_TROUBLE[status] || "I couldn't hear that properly. Please say it again.";
+
   // ------------------------------------------------------------ face outcomes, from the Pi verifier's statuses
   /** One instruction for each outcome that isn't a success. Every one offers Retry or Skip. */
   const FACE_TROUBLE = {
@@ -131,7 +152,7 @@ const WelcomeFlow = (() => {
   /** A caption needs this long on screen when there is no voice to time it. */
   const readingTime = line => Math.max(1800, Math.min(9000, 62 * String(line).length));
 
-  return { STAGES, STEP, STEPS, STYLES, EXAMPLE, RECOGNISE, FACE_LINE, style, voiceChoice, greeting, text, faceOutcome, previewHint,
+  return { VOICE_LINES, VOICE_CHECK, voiceTrouble, STAGES, STEP, STEPS, STYLES, EXAMPLE, RECOGNISE, FACE_LINE, style, voiceChoice, greeting, text, faceOutcome, previewHint,
     topics, m365Intro, m365Result, resumeAt, next, previous, readingTime };
 })();
 if (typeof module === "object") module.exports = WelcomeFlow;

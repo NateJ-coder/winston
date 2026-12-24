@@ -122,6 +122,27 @@
         <div><dt>Meeting</dt><dd>I ask about recording it. Recording doesn’t work yet.</dd></div>
       </dl>
     </details>
+    <details class="card" id="voice">
+      <summary>Recognising your voice<span class="now" id="voiceNow"></span></summary>
+      <p id="voiceAbout"></p>
+      <p class="muted">I keep no recording, only numbers that describe your voice, on my desk unit. A good recording of you could fool me, so your voice is never enough for bank papers or passwords.</p>
+      <div class="row">
+        <button class="button secondary" id="learnVoice" type="button" hidden>Learn my voice</button>
+        <button class="text-button danger" id="deleteVoice" type="button" hidden>Delete my voice from Winston</button>
+      </div>
+    </details>
+    <details class="card" id="phone">
+      <summary>Winston on my phone<span class="now" id="phoneNow"></span></summary>
+      <p>A page of our own on your phone. It opens with your fingerprint, and while it's open that's your yes for anything I ask. It locks after 20 quiet minutes.</p>
+      <div id="phoneList"></div>
+      <div class="row"><button class="button primary" id="addPhone" type="button">Add my phone</button></div>
+      <div id="phoneCode" hidden>
+        <p><strong>Point your phone's camera at this, then press the link it shows.</strong></p>
+        <div id="phonePicture"></div>
+        <p class="muted" id="phoneWait"></p>
+      </div>
+      <p class="bad-text" id="phoneTrouble" role="alert"></p>
+    </details>
     <details class="card" id="camera">
       <summary>Recognising your face<span class="now" id="cameraTag"></span></summary>
       <p id="cameraStatus"></p>

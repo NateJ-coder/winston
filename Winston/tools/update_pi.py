@@ -12,12 +12,15 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import re
 import socket
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -27,19 +30,55 @@ LAN = ("winston.local", "192.168.3.234")
 SEARCH_ROOT = "local-disk-c"      # the index his PC really has; see the 8 December WhatsApp checkpoint
 FILES = {name: f"pi/{name}" for name in (
     "update_winston.py", "winston_job_gate.py", "winston_jobs.py", "winston_touch.py", "winston_whatsapp.py",
-    "whatsapp_dialogue.py", "winston_maintenance.py")} | {
+    "whatsapp_dialogue.py", "winston_maintenance.py", "winston_phone.py", "winston_voiceid.py")} | {
     "capabilityguide.py": "Winston/winston/capabilityguide.py", "coverage.json": "Winston/winston/ui/Practice/coverage.json",
-    "mailwords.py": "Winston/winston/mailwords.py"}
+    "mailwords.py": "Winston/winston/mailwords.py", "passkey.py": "Winston/winston/passkey.py", "asks.py": "Winston/winston/asks.py"} | {
+    name: f"pi/phone/{name}" for name in ("phone.html", "phone.css", "phone.js", "phone.webmanifest", "phone-192.png", "phone-512.png")}
+# What knows voices: sherpa-onnx (Apache 2.0) and WeSpeaker's model (CC BY 4.0). Fetched once to this laptop, and only these exact files.
+VOICE = {
+    "sherpa_onnx.whl": ("sherpa-onnx==2.0.4", "e6d37cbc0c68f944e22dd920b26dcabf7a83c395ed05d99165c06ab8c1fc83e8"),
+    "sherpa_onnx_core.whl": ("sherpa-onnx-core==2.0.4", "a3660eb06de68740740877fc9362ef871f2ea37f9bc4b9daf1b6309f5ede54a0"),
+    "voice-model.onnx": ("https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx",
+                         "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b"),
+}
+KEPT = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Winston" / "Deploy" / "voiceid"
 
 
 def git(*args) -> bytes:
     return subprocess.run(["git", "-C", str(ROOT), *args], check=True, capture_output=True).stdout
 
 
-def bundle(ref="main") -> tuple[str, bytes]:
+def voice_files(kept=KEPT) -> dict:
+    """The voice parts, checked against the fingerprints above every time. Nothing when they can't be fetched: the rest still goes."""
+    kept.mkdir(parents=True, exist_ok=True)
+    out = {}
+    try:
+        for name, (source, digest) in VOICE.items():
+            path = kept / name
+            if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+                print(f"Fetching {name}. This happens once.", flush=True)
+                if source.startswith("https://"):
+                    data = urllib.request.urlopen(source, timeout=120).read()
+                else:
+                    with tempfile.TemporaryDirectory() as folder:
+                        subprocess.run([sys.executable, "-m", "pip", "download", "-q", "--no-deps", "--only-binary=:all:", "--python-version", "313",
+                                        "--platform", "manylinux2014_aarch64", "--platform", "manylinux_2_17_aarch64", "-d", folder, source], check=True)
+                        data = next(Path(folder).glob("*.whl")).read_bytes()
+                if hashlib.sha256(data).hexdigest() != digest:
+                    raise ValueError(f"{name} isn't the file it should be")
+                path.write_bytes(data)
+            out[name] = path.read_bytes()
+    except (OSError, ValueError, StopIteration, subprocess.SubprocessError) as exc:
+        print(f"Note: Winston can't learn voices yet, because a part couldn't be fetched ({exc}).", file=sys.stderr)
+        return {}
+    return out
+
+
+def bundle(ref="main", extra=None) -> tuple[str, bytes]:
     """The committed files, never half-finished edits, with a fingerprint of each."""
     version = git("rev-parse", ref).decode().strip()
-    files = {name: git("show", f"{version}:{path}").replace(b"\r\n", b"\n") for name, path in FILES.items()}
+    files = {name: data if name.endswith(".png") else data.replace(b"\r\n", b"\n") for name, path in FILES.items() for data in [git("show", f"{version}:{path}")]}
+    files |= extra or {}
     files["manifest.json"] = json.dumps({"version": version, "files": {
         n: hashlib.sha256(d).hexdigest() for n, d in files.items()}}, indent=1).encode()
     out = io.BytesIO()
@@ -97,7 +136,7 @@ def main(argv=None) -> int:
     if not host:
         print("I can't reach Winston's Pi. Is it switched on?", file=sys.stderr)
         return 1
-    version, data = bundle()
+    version, data = bundle(extra=voice_files())
     folder = f"winston-updates/{re.sub('[^0-9a-f]', '', version)[:12]}"
     print(f"Found the Pi at {host}. Sending version {version[:12]}…", flush=True)
     if ssh(host, f"umask 077 && mkdir -p ~/{folder} && tar xzf - -C ~/{folder}", data):

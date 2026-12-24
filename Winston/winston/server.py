@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote
 
-from . import APP_VERSION, audio, browserai, day, fileindex, lookup_answers as lookup, navindex, notebook, ocr, paths, practice, preferences, quiet, screenoverlay, sshtools, touch, winutil
+from . import APP_VERSION, audio, browserai, day, fileindex, hello, itshim, lookup_answers as lookup, navindex, notebook, ocr, paths, practice, preferences, quiet, screenoverlay, sshtools, touch, winutil
 from .fixtures import create_sample_folder
 from .jobs import azores
 from .outlook import Outlook, ConnectionProblem, MAILBOX
@@ -40,6 +40,7 @@ class App:
         self.practice_mode = False
         self.outlook = Outlook(paths.data_dir() / "outlook")
         self.appointments = day.Appointments(self.outlook)
+        self.hello = hello.Hello()
 
     # ---------------------------------------------------------------- window
     def url(self):
@@ -97,12 +98,13 @@ class App:
             },
             "welcome_runtime": {
                 "voice": w.voice_status(),
+                "speaker_verification": w.voiceid_status()["available"],
             },
             "camera": {
                 "requested": bool(cfg.get("camera_checks_enabled", False)),
                 "pi_status": cfg.get("camera_pi_status", "off"),
                 "revision": int(cfg.get("camera_choice_revision", 0)),
-                "voiceprint": "not_installed",
+                "voiceprint": "learned" if w.voiceid_status()["learned"] else "ready" if w.voiceid_status()["available"] else "not_installed",
             },
             "microphone": self.audio.status(),
             "touch": {
@@ -186,6 +188,11 @@ class App:
             return notebook.action(self, name, body)
         if name == "preferences" or name.startswith("preference-"):
             return preferences.action(self, name, body)
+        if name in itshim.NAMES:
+            try:
+                return itshim.action(self, name, body)
+            except RuntimeError as exc:
+                return {"error": str(exc)}
         if name == "command":
             text = body.get("text")
             if not isinstance(text, str) or len(text) > 4000:
@@ -366,6 +373,8 @@ class App:
             return {"events": events}
         elif name == "approval-confirm":
             approval_id = str(body.get("approval_id", ""))
+            if said := itshim.before_yes(self, approval_id):
+                return {"error": said}
             screenoverlay.answered(approval_id)
             if not w.store.approve_request(approval_id):
                 return {"error": "That exact approval is no longer pending"}

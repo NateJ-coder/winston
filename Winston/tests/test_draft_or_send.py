@@ -48,6 +48,11 @@ REQUEST = {
     "Send an email to Bob asking if he can come on Monday": ("send", "Bob", "", "I'd like to ask if he can come on Monday"),
     "Send an email to Bob saying hello, but don't send it yet": ("draft", "Bob", "", "hello"),
     "Draft an email to Bob": ("draft", "Bob", "", ""),
+    "Send an email to Bob saying hello, but let me see it first": ("draft", "Bob", "", "hello"),
+    "Send an email to Bob saying the lift is fixed. Let me check it first": ("draft", "Bob", "", "the lift is fixed."),
+    "Send Bob an email saying hi once I have checked it": ("draft", "Bob", "", "hi"),
+    "Send an email to Bob saying let me know when you can see it": ("draft", "Bob", "", "let me know when you can see it"),
+    "Send an email to Bob saying the plumber came and he fixed it": ("send", "Bob", "", "the plumber came and he fixed it"),
     "Write an email": ("draft", "", "", ""),
 }
 

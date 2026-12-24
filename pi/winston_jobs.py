@@ -542,8 +542,10 @@ def submit_call(state_dir, device, tool_name, inputs, *, request_id=None,
     }
 
 
-def apply_trusted_approval(state_dir, approval_id, device):
-    """Release one pending proposal only from the restricted gate's trusted UI path."""
+def apply_trusted_approval(state_dir, approval_id, device, phone=None):
+    """Release one pending proposal only from the restricted gate's trusted UI path, or from his phone.
+
+    `phone` is the signature his fingerprint made when he opened the phone page. The PC checks it again by itself."""
     st = State(state_dir)
     approval_id = _name(approval_id, "approval ID")
     proposal = st.read("approvals", approval_id)
@@ -569,6 +571,8 @@ def apply_trusted_approval(state_dir, approval_id, device):
     )
     if permission["scope_sha256"] != proposal["scope_sha256"]:
         raise JobToolError("The proposed inputs changed before confirmation")
+    if phone:
+        permission["phone"] = phone
     params = dict(proposal["params"])
     params["_permission"] = permission
     submitted = _submit(

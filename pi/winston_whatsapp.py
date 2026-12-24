@@ -19,6 +19,7 @@ from winston_jobs import (JobToolError, RELEASE_TOOLS, device_last_seen, job_sta
                           submit_email, withdraw_job)
 import winston_maintenance as maintenance
 from whatsapp_dialogue import restore
+from winston_phone import APP, Phone
 
 try:
     import mailwords                          # beside this file on the Pi
@@ -140,6 +141,7 @@ class WhatsappGateway:
         self.device = device
         self.dialogue = dialogue
         self.store = WhatsappStore(self.private_dir / "whatsapp.sqlite")
+        self.phone = Phone(self, self.public_base_url)
         self.contacts = json.loads(Path(contact_file).read_text(encoding="utf-8"))
         self._install_contacts()
         with self.store.connect() as db:
@@ -245,7 +247,19 @@ class WhatsappGateway:
         text = "\n".join(" ".join(line.split()) for line in str(text or "").strip().splitlines())
         return text if len(text) <= MAX_BODY else text[:MAX_BODY - 1].rsplit(" ", 1)[0] + "…"
 
+    @staticmethod
+    def _contact(db, row):
+        """Who sent it. On his phone he was let in by his fingerprint, so there is no number to look up or to switch off."""
+        if row["sender"] == APP and row["role"] == "operator":
+            return {"opted_out": 0, "e164": APP}
+        return db.execute("SELECT * FROM contacts WHERE role=? AND e164=?", (row["role"], row["sender"])).fetchone()
+
     def _queue_reply(self, db, recipient, role, body, event="command_reply", template_sid=None, force=False):
+        if recipient == APP:                 # his page picks it up; it never goes to Twilio
+            body = re.sub(r"\bWhatsApp (job|search|request|reply)\b", r"\1", str(body or ""))
+            now = time.time()
+            return int(db.execute("""INSERT INTO outbox(recipient,role,event,body,kind,state,created,updated)
+                                     VALUES(?,?,?,?,'app','sent',?,?)""", (APP, role, event, self._fit(body), now, now)).lastrowid)
         contact = db.execute("SELECT * FROM contacts WHERE role=?", (role,)).fetchone()
         opted_out = bool(contact and contact["opted_out"])
         in_window = bool(contact and time.time() - contact["last_inbound"] < 24 * 60 * 60)
@@ -354,8 +368,7 @@ class WhatsappGateway:
             saved = db.execute("SELECT plan FROM dialogue_plans WHERE sid=?", (item["sid"],)).fetchone()
             if saved:
                 return item["sid"], json.loads(saved[0])
-            contact = db.execute("SELECT * FROM contacts WHERE role=? AND e164=?",
-                                 (item["role"], item["sender"])).fetchone()
+            contact = self._contact(db, item)
             body = item["body"].strip()
             if (not contact or contact["opted_out"] or maintenance.PREFIX.match(body)
                     or body.casefold() in {"stop", "opt out", "unsubscribe", "start", "opt in", "subscribe",
@@ -546,7 +559,7 @@ class WhatsappGateway:
     def _email(self, db, item, words, reply, **email):
         """Queue it with his own words. The sender was checked when the message came in; the PC reads the words again before sending."""
         try:
-            job = submit_email(str(self.state_dir), self.device, words, "whatsapp", item["created"], request_id="whatsapp-" + item["sid"], **email)
+            job = submit_email(str(self.state_dir), self.device, words, "app" if item["sender"] == APP else "whatsapp", item["created"], request_id="whatsapp-" + item["sid"], **email)
         except JobToolError as problem:
             return str(problem)
         db.execute("""INSERT INTO conversations(sender,role,stage,job_id,updated) VALUES(?,?,'queued',?,?)
@@ -607,7 +620,7 @@ class WhatsappGateway:
             ).fetchone()
             if not item:
                 return False
-            contact = db.execute("SELECT * FROM contacts WHERE role=? AND e164=?", (item["role"], item["sender"])).fetchone()
+            contact = self._contact(db, item)
             if not contact:
                 db.execute("UPDATE inbound SET state='blocked_contact' WHERE sid=?", (item["sid"],))
                 return True
@@ -677,7 +690,8 @@ class WhatsappGateway:
             elif lower in ("yes", "confirm", "send it") or (
                 lower.startswith("yes") and "send" in lower
             ):
-                reply = (
+                reply = "Press Yes on the question itself, here on this page." if item["sender"] == APP and self.phone.needs() else (
+                    "There's nothing waiting for a yes just now." if item["sender"] == APP else
                     "A bare WhatsApp reply cannot approve a send. Open the exact preview in Winston "
                     "and confirm the sender, recipient, body and attachment there."
                 )
@@ -885,11 +899,25 @@ def create_server(gateway, host="127.0.0.1", port=8787):
                     self.reply(200, b"ok")
                 else:
                     self.reply(503, b"message loop stalled")
+            elif gateway is not None and re.match(r"/app(?:[/?]|$)", self.path):
+                self.app("GET")
             else:
                 self.reply(404)
 
+        def app(self, method):
+            try:
+                gateway.phone.handle(self, method)
+            except ConnectionError:
+                self.close_connection = True
+            except Exception as error:
+                print("Phone page failed:", type(error).__name__, flush=True)
+                self.close_connection = True
+                self.reply(500)
+
         def do_POST(self):
             path = self.path
+            if gateway is not None and path.startswith("/app/api/"):
+                return self.app("POST")
             try:
                 if path not in ("/twilio/whatsapp/inbound", "/twilio/whatsapp/status"):
                     self.reply(404)
