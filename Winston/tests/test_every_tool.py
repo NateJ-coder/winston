@@ -278,7 +278,7 @@ def draft_or_send(worker):
         sent = after("Send an email to Antonio saying the plumber comes on Friday")
         check("“send an email” sends it, without asking him again", sent["result"]["sent"] and server.sent == 1
               and server.draft["toRecipients"][0]["emailAddress"]["address"] == "antonio@example.invalid" and len(worker.store.approval_requests(100)) == asked, sent)
-        seen = wj.job_status(STATE, sent["id"])
+        seen = finished(sent["id"])
         check("and the Pi hears that it went, so WhatsApp can say so", seen["result"]["sent"] is True and seen["result"]["headline"].startswith("Sent:"), seen)
         after("Draft an email to Antonio about parking saying the gate is broken")
         later = after("send it")
