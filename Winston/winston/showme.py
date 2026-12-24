@@ -115,13 +115,13 @@ def window_rect(hwnd) -> tuple:
     return (max(rect[0], screen[0]), max(rect[1], screen[1]), min(rect[2], screen[2]), min(rect[3], screen[3]))
 
 
-def controls(hwnd, limit: float = 6.0) -> list[dict]:
+def controls(hwnd, limit: float = 15.0) -> list[dict]:
     """The buttons and boxes Windows knows of in this window: kind, name and place. Never what is typed in them."""
     out = []
 
     def read():
         try:
-            out.extend(_controls(hwnd))
+            out.extend(_controls(hwnd, time.monotonic() + limit / 2.5))
         except Exception:              # some programs don't share theirs
             pass
     thread = threading.Thread(target=read, name="winston-controls", daemon=True)
@@ -130,7 +130,8 @@ def controls(hwnd, limit: float = 6.0) -> list[dict]:
     return list(out)
 
 
-def _controls(hwnd) -> list[dict]:
+def _controls(hwnd, enough: float) -> list[dict]:
+    """`enough`: when to stop waiting for more and go with what is listed by then."""
     import comtypes
     import comtypes.client
     import win32gui
@@ -155,7 +156,7 @@ def _controls(hwnd) -> list[dict]:
                 found = root.FindAllBuildCache(4, which, wanted)
                 rows = [found.GetElement(n) for n in range(found.Length)]
                 same = same + 1 if len(rows) == before else 0
-                if same == 2:
+                if same == 2 or time.monotonic() > enough:
                     break
                 before = len(rows)
                 if turn < tries - 1:
@@ -370,6 +371,7 @@ def answer(question: str, app):
             screenoverlay.activity("done", found["say"], task={"title": "I looked at that window"})
         app.worker.event("Showed him where to click" if found["shown"] else "Looked for where to click; it wasn't in that window")
     except CantShow as exc:
+        app.worker.event(f"Couldn't show where to click: {exc}")
         screenoverlay.activity("problem", str(exc))
     except Exception as exc:
         app.worker.event(f"Could not show where to click: {type(exc).__name__}: {exc}", "warn")

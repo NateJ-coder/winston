@@ -84,7 +84,6 @@ if win32gui.GetForegroundWindow() == h:
     for _ in range(40):
         time.sleep(.5); said = " | ".join(e["text"] for e in status()["events"] if "where to click" in e["text"])
         if said: break
-    if not said: print("the card said:", str(status().get("overlay") or status()["events"][-3:])[:500])
     check("show me where, in the built app", said.startswith("Showed him"), said or "no answer")
 else: print("skip show me where: the laptop is locked or another window holds the front")
 if h: win32gui.PostMessage(h, win32con.WM_CLOSE, 0, 0)
