@@ -4,8 +4,8 @@ He reads a few lines aloud in Welcome. Each one is turned into 256 numbers that 
 toolkit, with WeSpeaker's model), and the sound is dropped at once: no recording is kept anywhere. His voice is the middle of
 those numbers. A later line is his when it lies close enough to that.
 
-Measured on 24 people from a public set of recordings, with room echo and noise added: with 3 seconds of speech or more, at
-0.50 it knew the right person 97 to 98 times in 100, and took 3 to 9 in 10,000 other lines for that person. It can't tell a
+Measured through this very file on 24 people from a public set of recordings, with room echo, noise and rumble added, on lines
+of about 3 seconds: at 0.55 it knew the right person 95 times in 100 and took 1 other line in 900 for that person. It can't tell a
 good recording or a copied voice from the real one, so it must never be the only check on money, passwords or papers.
 """
 from __future__ import annotations
@@ -22,7 +22,8 @@ from pathlib import Path
 
 ROOT = Path(os.environ.get("WINSTON_VOICEID_ROOT", "/opt/winston/voiceid"))
 RATE = 48000
-MATCH = 0.50               # see above
+MATCH = 0.55               # see above
+STEADY = 0.50              # how alike his own lines must be before they are kept
 SAME_PERSON = 0.35         # while learning: a line below this against the others was somebody else, or a passing noise
 NEEDED = 5
 PIECE = RATE // 10
@@ -73,37 +74,39 @@ def hear(source=None):
     """One spoken line, from its first word to the pause after it: (samples, seconds of speech), or None when nobody spoke."""
     import numpy as np
 
-    source, floor, kept, speech, silent, started = source or pieces(), None, [], 0, 0, False
+    source, floor, kept, spoken, silent, started = source or pieces(), None, [], 0, 0, False
     try:
         for at, piece in enumerate(source):
             if at < 2:
                 continue                        # the microphones waking up
             loud = _loud(piece)
-            floor = loud if floor is None else min(loud, floor * 1.02 + 1e-9)
+            floor = loud if floor is None else min(loud, floor * 1.01 + 1e-9)
             talking = loud > max(floor * 2.5, FAINTEST)
             kept.append(piece)
             if talking:
-                speech, silent, started = speech + 1, 0, True
+                spoken, silent, started = spoken + 1, 0, True
             else:
                 silent += 1
             if not started:
-                kept = kept[-4:]
+                kept = kept[-1:]
                 if at > PATIENCE * 10:
                     return None
-            elif (speech >= SPEECH_SECONDS * 10 and silent >= PAUSE_SECONDS * 10) or len(kept) >= LONGEST * 10:
+            elif (spoken >= SPEECH_SECONDS * 10 and silent >= PAUSE_SECONDS * 10) or len(kept) >= LONGEST * 10:
                 break
             elif silent >= 25:                  # a cough or a knock, then nothing
-                kept, speech, started = kept[-4:], 0, False
+                kept, spoken, started = kept[-1:], 0, False
     finally:
         source.close() if hasattr(source, "close") else None
-    return (np.concatenate(kept), speech / 10) if started else None
+    return (np.concatenate(kept[:len(kept) - silent + 1]), spoken / 10) if started else None
 
 
 def tidy(samples):
     """16 kHz, without the rumble below speech, at a steady loudness."""
     import numpy as np
 
-    sound = np.fft.rfft(samples - samples.mean())
+    edge, fade = np.ones(len(samples)), np.hanning(RATE // 25)
+    edge[:len(fade) // 2], edge[-(len(fade) // 2):] = fade[:len(fade) // 2], fade[-(len(fade) // 2):]
+    sound = np.fft.rfft((samples - samples.mean()) * edge)
     sound[:int(80 * len(samples) / RATE)] = 0
     count = len(samples) // 3
     out = np.fft.irfft(sound[:count // 2 + 1], count)
@@ -196,7 +199,7 @@ class Voices:
         lines = np.array(self._lines)
         apart = [float(line @ (rest := np.delete(lines, at, axis=0).mean(axis=0)) / np.linalg.norm(rest)) for at, line in enumerate(lines)]
         self._lines = []
-        if sorted(apart)[1] < MATCH:             # one odd line is fine, two mean it wouldn't know him later
+        if sorted(apart)[1] < STEADY:             # one odd line is fine, two mean it wouldn't know him later
             return {"status": "unclear"}
         middle = lines.mean(axis=0)
         middle = middle / np.linalg.norm(middle)
