@@ -121,7 +121,7 @@
    */
   function draw({ eyebrow = "", title, small = false, body = [], status = "", answers = [], look = "arch", panel = null, focus = "title" }) {
     const step = F.STEP[state.stage];
-    eyebrowNode.textContent = step ? `Step ${step} of ${F.STEPS}${eyebrow ? ": " + eyebrow : ""}` : eyebrow;
+    eyebrowNode.textContent = step && !state.only ? `Step ${step} of ${F.STEPS}${eyebrow ? ": " + eyebrow : ""}` : eyebrow;
     titleNode.textContent = curly(title);
     point.classList.toggle("small", small);
     bodyNode.replaceChildren(...body.filter(Boolean));
