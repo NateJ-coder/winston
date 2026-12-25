@@ -83,6 +83,16 @@ def main():
                                                   "changes": [{"sheet": "Levies", "cell": "B2", "expect": 1200,
                                                                "value": 1350}]}, Context())
         check("a doc_search reference still works", load_workbook(made["summary"]["path"])["Levies"]["B2"].value == 1350)
+        first_bytes = Path(made["summary"]["path"]).read_bytes()
+        again = files.run_edit_copy("edit-cells", {"ref": versioned, "name": "levies copy.xlsx",
+                                                   "changes": [{"sheet": "Levies", "cell": "B2", "expect": 1200,
+                                                                "value": 1350}]}, Context())
+        check("the same copy job run again after a restart reuses its own copy",
+              "reused" in again["headline"] and Path(again["summary"]["path"]).read_bytes() == first_bytes)
+        other = failure(lambda: files.run_edit_copy("edit-cells-other", {
+            "ref": versioned, "name": "levies copy.xlsx",
+            "changes": [{"sheet": "Levies", "cell": "B2", "expect": 1200, "value": 1}]}, Context()))
+        check("another job with the same name is still refused", "already exists" in other, other)
 
         wrong_key = failure(lambda: files.run_edit_copy("edit-bad-key", {
             "ref": versioned, "name": "levies copy 2.xlsx",

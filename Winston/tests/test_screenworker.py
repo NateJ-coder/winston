@@ -92,6 +92,13 @@ def main():
         check("summary note is created once and never overwritten",
               refused and note_path.read_bytes() == before and len(summary_ctx.desktop) == 1
               and summary_ctx.desktop[0][2]["application"] == "notepad")
+        again_ctx = Context()
+        again = files.run_summary_note("note-job", {
+            "title": "Genesis review", "body": "A source-backed summary.", "sources": [current_ref],
+        }, again_ctx)
+        check("the same note job run again after a restart reopens its own note instead of refusing",
+              again["headline"].startswith("Note from before the restart") and note_path.read_bytes() == before
+              and len(again_ctx.desktop) == 1)
         try:
             files.run_summary_note("stale-source-note", {
                 "title": "Stale source", "body": "Must not be written.", "sources": [ref],

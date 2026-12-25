@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import re
 import zipfile
 from pathlib import Path
@@ -38,7 +39,21 @@ def source_bytes(ref: str, ext: str) -> tuple[bytes, str]:
     return data, found["path"]
 
 
-def _save(out_dir: str | Path, name: str, ext: str, data: bytes, **details) -> dict:
+def _owner_note(path: Path) -> Path:
+    """Beside each file Winston makes, a hidden note of which job made it, so a job run again after a restart
+    finds its own output instead of refusing to overwrite it."""
+    return path.parent / ".winston-made" / (path.name + ".json")
+
+
+def made_by(path: str | Path) -> str | None:
+    """The job that made this file, when Winston made it."""
+    try:
+        return json.loads(_owner_note(Path(path)).read_text(encoding="utf-8")).get("job")
+    except (OSError, ValueError):
+        return None
+
+
+def _save(out_dir: str | Path, name: str, ext: str, data: bytes, owner: str | None = None, **details) -> dict:
     if (_BAD_NAME.search(name) or _RESERVED.match(name) or name != name.strip(" .") or not name.lower().endswith(ext)
             or len(name) > 150 or name.lower() == ext):
         raise FileToolError(f"Not a usable {ext} file name: {name!r}")
@@ -48,9 +63,17 @@ def _save(out_dir: str | Path, name: str, ext: str, data: bytes, **details) -> d
         with open(path, "xb") as stream:
             stream.write(data)
     except FileExistsError:
+        if owner and made_by(path) == owner:            # this job's own output, from before a restart
+            existing = path.read_bytes()
+            return {"path": str(path), "sha256": hashlib.sha256(existing).hexdigest(), "size": len(existing),
+                    "reused": True, **details}
         raise FileToolError(f"{name} already exists. Choose another name") from None
     if path.read_bytes() != data:
         raise FileToolError(f"{name} was not saved correctly")
+    if owner:
+        note = _owner_note(path)
+        note.parent.mkdir(exist_ok=True)
+        note.write_text(json.dumps({"job": owner, "sha256": hashlib.sha256(data).hexdigest()}), encoding="utf-8")
     return {"path": str(path), "sha256": hashlib.sha256(data).hexdigest(), "size": len(data), **details}
 
 
@@ -82,7 +105,7 @@ def create_document(out_dir, name: str, title: str, paragraphs: list[str], table
     return _save(out_dir, name, ".docx", data)
 
 
-def edit_document(ref: str, out_dir, name: str, changes: list[dict]) -> dict:
+def edit_document(ref: str, out_dir, name: str, changes: list[dict], owner: str | None = None) -> dict:
     """Apply {"find", "replace", "count": 1} to a copy, keeping the formatting.
 
     Each phrase must appear exactly `count` times, so a vague edit is refused instead of guessed.
@@ -105,7 +128,7 @@ def edit_document(ref: str, out_dir, name: str, changes: list[dict]) -> dict:
         done.append({"find": find, "replace": new, "count": count})
     result = _bytes(doc)
     docx.Document(io.BytesIO(result))
-    return _save(out_dir, name, ".docx", result, source=source, changes=done)
+    return _save(out_dir, name, ".docx", result, owner=owner, source=source, changes=done)
 
 
 def _positions(text: str, find: str) -> list[int]:
@@ -166,7 +189,7 @@ def create_workbook(out_dir, name: str, sheets: dict[str, list[list]], formulas:
     return _save(out_dir, name, ".xlsx", data)
 
 
-def edit_workbook(ref: str, out_dir, name: str, changes: list[dict], formulas: bool = False) -> dict:
+def edit_workbook(ref: str, out_dir, name: str, changes: list[dict], formulas: bool = False, owner: str | None = None) -> dict:
     """Apply {"sheet", "cell", "expect", "value"} to a copy. `expect` is the current content (or formula)."""
     import openpyxl
     data, source = source_bytes(ref, ".xlsx")
@@ -193,7 +216,7 @@ def edit_workbook(ref: str, out_dir, name: str, changes: list[dict], formulas: b
     check = openpyxl.load_workbook(io.BytesIO(result))
     if any(check[c["sheet"]][c["cell"]].value != c["value"] for c in {(c["sheet"], c["cell"]): c for c in done}.values()):
         raise FileToolError("The edited workbook did not read back as written")
-    return _save(out_dir, name, ".xlsx", result, source=source, changes=done,
+    return _save(out_dir, name, ".xlsx", result, owner=owner, source=source, changes=done,
                  note="Totals update when the file is opened in Excel.")
 
 
