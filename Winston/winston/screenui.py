@@ -303,6 +303,31 @@ def _use_monitor_pixels():
         pass
 
 
+KEY = "#010203"              # the one colour that becomes glass in the answer panel
+FROST_ALPHA = 224            # how much of Winston's night blue tints the frosted glass (of 255)
+PILL = "#2f4b60"             # buttons sit on solid pills, because clicks on the glass fall through to the page behind
+
+
+class _Accent(ctypes.Structure):
+    _fields_ = [("state", ctypes.c_int), ("flags", ctypes.c_int), ("colour", ctypes.c_uint), ("animation", ctypes.c_int)]
+
+
+class _Composition(ctypes.Structure):
+    _fields_ = [("attribute", ctypes.c_int), ("data", ctypes.POINTER(_Accent)), ("size", ctypes.c_size_t)]
+
+
+def frost(hwnd, rgb=hud.SURFACE, alpha=FROST_ALPHA) -> bool:
+    """Windows' acrylic behind a window: the page shows through blurred, tinted with `rgb`. False when the
+    system won't (older Windows, or transparency effects turned off), and the caller keeps a solid surface."""
+    try:
+        r, g, b = rgb
+        accent = _Accent(4, 2, (alpha << 24) | (b << 16) | (g << 8) | r, 0)      # ACCENT_ENABLE_ACRYLICBLURBEHIND
+        data = _Composition(19, ctypes.pointer(accent), ctypes.sizeof(accent))      # WCA_ACCENT_POLICY
+        return bool(ctypes.windll.user32.SetWindowCompositionAttribute(wintypes.HWND(hwnd), ctypes.byref(data)))
+    except (AttributeError, OSError):
+        return False
+
+
 def _round_corners(hwnd):
     """Windows 11 rounded corners, hairline border and soft shadow. Older versions ignore it."""
     edge = hud.EDGE[0] | hud.EDGE[1] << 8 | hud.EDGE[2] << 16
@@ -320,17 +345,22 @@ class AnswerCard:
 
     def __init__(self, root, bounds, on_close):
         self.scale, self.bounds = bounds.scale_x * hud.LOOK.size, bounds
-        px, surface = self.px, COLOUR["SURFACE"]
+        px = self.px
         self.shown = self.picture_path = None
         card = self.card = tk.Toplevel(root)
         card.withdraw()
         card.overrideredirect(True)
         card.attributes("-topmost", True)
-        card.configure(bg=surface)
         card.update_idletasks()
         self.hwnd = int(card.wm_frame(), 16)
         self.private = keep_private(self.hwnd)
         _round_corners(self.hwnd)
+        # Frosted glass where Windows allows it: the key colour becomes the blurred page behind.
+        self.frosted = sys.getwindowsversion().build >= 22000 and frost(self.hwnd)
+        surface = self.surface = KEY if self.frosted else COLOUR["SURFACE"]
+        card.configure(bg=surface)
+        if self.frosted:
+            card.attributes("-transparentcolor", KEY)
         if sys.getwindowsversion().build < 22000:
             card.configure(highlightthickness=1, highlightbackground=COLOUR["EDGE"], highlightcolor=COLOUR["EDGE"])
         card.bind("<Escape>", lambda _event: on_close())
@@ -373,7 +403,7 @@ class AnswerCard:
 
     def button(self, parent, text, command):
         return tk.Button(parent, text=text, command=command, relief="flat", bd=0, highlightthickness=0,
-                         bg=COLOUR["SURFACE"], fg=COLOUR["IVORY"], activebackground=COLOUR["TRACK"],
+                         bg=PILL if self.frosted else COLOUR["SURFACE"], fg=COLOUR["IVORY"], activebackground=COLOUR["TRACK"],
                          activeforeground=COLOUR["IVORY"], padx=self.px(10), pady=self.px(4),
                          font=self.font(15), cursor="hand2")
 
