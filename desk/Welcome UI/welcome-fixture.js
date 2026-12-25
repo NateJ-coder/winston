@@ -72,7 +72,7 @@ const WelcomeFixture = (() => {
   }
 
   function preview() {
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 560"><rect width="380" height="560" fill="#24313a"/>
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="380" height="560" viewBox="0 0 380 560"><rect width="380" height="560" fill="#24313a"/>
       <circle cx="190" cy="250" r="78" fill="#7c8f99"/><path d="M60 560c0-110 60-170 130-170s130 60 130 170z" fill="#7c8f99"/></svg>`;
     // A drawn stand-in, not a camera picture. The page shows it mirrored, as it would a real preview.
     return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);

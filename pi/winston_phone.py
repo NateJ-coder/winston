@@ -97,7 +97,9 @@ def invite(state_dir, device) -> str:
 
 
 def remove(state_dir, device, key_id="") -> list:
-    left = [p for p in phones(state_dir, device) if key_id and p["id"] != key_id]
+    if not key_id:
+        return phones(state_dir, device)                  # nothing named, nothing removed
+    left = [p for p in phones(state_dir, device) if p["id"] != key_id]
     (folder(state_dir) / f"{device}.invite").unlink(missing_ok=True)
     if phones(state_dir, device):
         write(folder(state_dir) / f"{device}.json", {"phones": left})

@@ -65,8 +65,10 @@ def _save(out_dir: str | Path, name: str, ext: str, data: bytes, owner: str | No
     except FileExistsError:
         if owner and made_by(path) == owner:            # this job's own output, from before a restart
             existing = path.read_bytes()
-            return {"path": str(path), "sha256": hashlib.sha256(existing).hexdigest(), "size": len(existing),
-                    "reused": True, **details}
+            digest = hashlib.sha256(existing).hexdigest()
+            note = json.loads(_owner_note(path).read_text(encoding="utf-8"))
+            if note.get("sha256") == digest:                # and unchanged since; an edited copy is his, not ours
+                return {"path": str(path), "sha256": digest, "size": len(existing), "reused": True, **details}
         raise FileToolError(f"{name} already exists. Choose another name") from None
     if path.read_bytes() != data:
         raise FileToolError(f"{name} was not saved correctly")

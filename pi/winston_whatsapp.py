@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from winston_jobs import (JobToolError, RELEASE_TOOLS, device_last_seen, job_status, knowledge_module, submit_call,
-                          submit_email, withdraw_job, request_stop)
+                          submit_email, request_stop)
 import winston_maintenance as maintenance
 from whatsapp_dialogue import restore
 from winston_phone import APP, Phone

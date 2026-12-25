@@ -41,7 +41,8 @@ const FaceMesh = (() => {
     readout = document.createElement("div");
     readout.className = "readout";
     readout.hidden = true;
-    feed.append(canvas, readout);
+    feed.prepend(canvas);
+    feed.append(readout);
     watcher = new ResizeObserver(() => { fit(); paint(); });
     watcher.observe(feed);
     fit();

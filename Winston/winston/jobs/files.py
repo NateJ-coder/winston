@@ -302,8 +302,10 @@ def run_summary_note(job_id, params, ctx):
             ctx.step("Writing the note")
             with path.open("x", encoding="utf-8") as stream:
                 stream.write(text)
-    except (FileExistsError, OSError, UnicodeDecodeError):
+    except (FileExistsError, UnicodeDecodeError):
         raise JobError(f"{path.name} already exists. Choose another title") from None
+    except OSError as exc:
+        raise JobError(f"Couldn't write {path.name}: {exc.strerror or exc}") from None
     sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
     ctx.step("Opening the note")
     ctx.desktop_request(

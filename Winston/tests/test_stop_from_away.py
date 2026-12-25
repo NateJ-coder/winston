@@ -1,8 +1,8 @@
 """Stopping a job from away from the desk ("cancel" on WhatsApp), through the Pi's gate.
 
-A queued job is withdrawn. A job the PC already has gets a `stop_requested` event, which the gate answers on
-that job's next progress report, as it answers a head tap. The event is never handed to the PC as an event,
-is consumed once, and a stale one (made while the PC was asleep) is dropped rather than stopping a later job.
+A queued job is withdrawn. A job the PC already has gets the request written on it, which the gate answers on
+that job's next progress report, as it answers a head tap. Nothing is handed to the PC as an event, and a job
+the PC would be handed again (after sleeping, or when a reply arrives) is cancelled on the Pi instead.
 """
 import json
 import sys
@@ -51,10 +51,8 @@ class StopFromAway(unittest.TestCase):
         self.assertEqual(self.gate._next_events(), [], "a stop request is never delivered as an event")
         reply = self.gate.handle({"op": "progress", "id": "job-1", "status": "running", "text": "Reading the files"})
         self.assertEqual((reply["stop"], reply["how"]), (True, "whatsapp"))
-        again = self.gate.handle({"op": "progress", "id": "job-1", "status": "running", "text": "Still reading"})
-        self.assertFalse(again["stop"], "one request stops once")
-        event = json.loads(next((self.state / "events").glob("*.json")).read_text())
-        self.assertEqual((event["state"], event["used_as"]), ("acked", {"stop_job": "job-1"}))
+        self.assertEqual(list((self.state / "events").glob("*.json")), [], "nothing is written as an event")
+        self.assertEqual(json.loads((self.state / "queue" / "job-1.json").read_text())["stop_requested"], "whatsapp")
 
     def test_request_for_another_job_does_not_stop_this_one(self):
         self.queued("job-1")
@@ -64,18 +62,17 @@ class StopFromAway(unittest.TestCase):
         reply = self.gate.handle({"op": "progress", "id": "job-1", "status": "running", "text": "Reading"})
         self.assertFalse(reply["stop"])
 
-    def test_stale_request_is_dropped(self):
+    def test_sleeping_pc_never_gets_the_job_back(self):
         self.queued()
         self.gate._next_job()
         wj.request_stop(str(self.state), "job-1", "whatsapp")
-        path = next((self.state / "events").glob("*.json"))
-        event = json.loads(path.read_text())
-        event["at"] = time.time() - winston_job_gate.MOMENT_SECONDS - 5
-        path.write_text(json.dumps(event))
-        self.gate._next_events()                      # the poll that notices old moments
-        self.assertTrue(json.loads(path.read_text()).get("expired"))
-        reply = self.gate.handle({"op": "progress", "id": "job-1", "status": "running", "text": "Reading"})
-        self.assertFalse(reply["stop"])
+        path = self.state / "queue" / "job-1.json"
+        job = json.loads(path.read_text())
+        job["lease_until"] = time.time() - 1          # the PC slept through its lease
+        path.write_text(json.dumps(job))
+        self.assertIsNone(self.gate._next_job(), "not handed over again")
+        after = json.loads(path.read_text())
+        self.assertEqual((after["state"], after["status"]), ("done", "cancelled"))
 
     def test_head_tap_still_stops(self):
         self.queued()

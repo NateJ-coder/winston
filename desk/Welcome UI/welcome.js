@@ -517,7 +517,7 @@
     let now;
     try { now = await R.camera.previewState(); } catch { return; }
     if (state.preview !== mine) return;
-    if (now.exclusive || now.active === false) {
+    if ((now.exclusive || now.active === false) && !state.posing) {         // while a pose is being taken, the camera is ours
       stopPreview(now.exclusive ? "Winston needed the camera for something else, so I’ve closed the preview." : "The preview has stopped.");
       if (state.sub === "position") {
         statusNode.textContent = "The preview closed. You can open it again, or skip this for now.";
@@ -554,6 +554,10 @@
     if (state.busy || faceSaved()) return faceSaved() ? verify() : undefined;
     narrator.stop();
     state.busy = true;
+    try { await poses(); } finally { state.busy = false; state.posing = null; }
+  }
+  /** The front shot, the Hollywood line, three poses, then the fresh check. */
+  async function poses() {
     const pause = ms => new Promise(done => setTimeout(done, ms));
     const take = async pose => {
       try { return await R.camera.enroll(pose); } catch (error) { return { status: "camera_unavailable", reason: String(error.message || error) }; }
@@ -561,7 +565,6 @@
     const failed = result => {
       const outcome = F.faceOutcome("enroll", result);
       if (outcome.ok) return false;
-      state.busy = false; state.posing = null;
       FaceMesh.hide();
       trouble("enroll", outcome.instruction);
       return true;
@@ -597,7 +600,7 @@
     narrator.say(F.STRAIGHT);
     await pause(F.readingTime(F.STRAIGHT) * 0.8);
     if (state.stage !== "face") return;
-    verify();
+    await verify();
   }
   async function verify() {
     if (state.busy) return;

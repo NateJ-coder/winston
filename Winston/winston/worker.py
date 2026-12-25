@@ -275,6 +275,8 @@ class Worker:
             current = self.current
             if current is None:
                 return False
+            if current.get("finished"):
+                return False                      # the card already says done, stopped or problem
             if current.get("cancel"):
                 return True
             current["cancel"] = how
@@ -744,8 +746,10 @@ class Worker:
             current = self.current or {}
             self._remember_steps(job["kind"], len(current.get("steps", ())) + bool(current.get("step")))
             view = job_view(self.store.get(job["id"]))
+            current["finished"] = True
             screenoverlay.activity("done", view["about"], task={"title": view["title"]})
         except JobCancelled as e:
+            (self.current or {})["finished"] = True
             done = [*(self.current or {}).get("steps", ())]
             said = ("Done before that: " + "; ".join(done[-3:]).rstrip(".") + ". ") if done else ""
             self.store.update(job["id"], status=e.status, step=None, message=said + str(e))
@@ -753,6 +757,7 @@ class Worker:
             ctx.progress(e.status, said + str(e))
             screenoverlay.activity("stopped", said + "Nothing more will happen with this.")
         except azores.JobError as e:
+            (self.current or {})["finished"] = True
             self.store.update(job["id"], status=e.status, message=str(e))
             self.event(f"Job {job['id']}: {e}", "warn")
             ctx.progress(e.status, str(e))
@@ -762,7 +767,12 @@ class Worker:
                 self._needs_him(job["id"], str(e), "I have a question", 1800)
             else:
                 screenoverlay.activity("waiting" if waiting else "problem", str(e))
+        except Interrupted:
+            (self.current or {})["finished"] = True
+            self.store.update(job["id"], status="running", message="Winston closed. This continues when he is back.")
+            raise
         except Exception as e:
+            (self.current or {})["finished"] = True
             message = f"{type(e).__name__}: {e}"
             self.store.update(job["id"], status="failed", message=message)
             self.event(f"Job {job['id']} failed unexpectedly: {message}", "warn")

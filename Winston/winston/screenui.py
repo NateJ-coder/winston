@@ -317,8 +317,8 @@ class _Composition(ctypes.Structure):
 
 
 def frost(hwnd, rgb=hud.SURFACE, alpha=FROST_ALPHA) -> bool:
-    """Windows' acrylic behind a window: the page shows through blurred, tinted with `rgb`. False when the
-    system won't (older Windows, or transparency effects turned off), and the caller keeps a solid surface."""
+    """Windows' acrylic behind a window: the page shows through blurred, tinted with `rgb`. False when the call
+    isn't there (older Windows); with transparency effects turned off the tint shows as a plain colour."""
     try:
         r, g, b = rgb
         accent = _Accent(4, 2, (alpha << 24) | (b << 16) | (g << 8) | r, 0)      # ACCENT_ENABLE_ACRYLICBLURBEHIND
@@ -385,10 +385,12 @@ class AnswerCard:
         self.thumb = tk.Frame(self.track, bg=COLOUR["EDGE"], cursor="arrow")
         self.thumb.bind("<B1-Motion>", self._drag)
         self.words = tk.Text(
-            body, height=1, width=1, wrap="word", relief="flat", bd=0, highlightthickness=0, bg=surface,
+            body, height=1, width=1, wrap="word", relief="flat", bd=0, highlightthickness=0, bg=COLOUR["SURFACE"],
             fg=COLOUR["IVORY"], selectbackground="#4c7189", selectforeground="#ffffff", font=self.font(16),
             padx=0, pady=0, cursor="arrow", spacing2=px(3), spacing3=px(3), yscrollcommand=self._scrolled)
         self.words.tag_configure("earlier", foreground=COLOUR["SOFT"])
+        # On glass, only solid pixels take the mouse, so the words sit on a solid pane and the wheel is bound there too.
+        self.words.bind("<MouseWheel>", lambda e: self.words.yview_scroll(-1 if e.delta > 0 else 1, "units"))
         self.words.configure(state="disabled")
         self.words.pack(side="left", fill="both", expand=True)
         # Text only wraps, and so can only be measured, in a mapped window.

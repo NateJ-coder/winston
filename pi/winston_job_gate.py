@@ -42,8 +42,7 @@ LEASE_SECONDS = 300
 APPROVAL_REOFFER_SECONDS = 30
 MOMENT_SECONDS = 120         # a tap or a spoken line means something only at the time; never replay it later
 MOMENTS = {"touch_pressed", "touch_double_pressed", "touch_triple_pressed", "touch_held", "touch_interrupt",
-           "winston_wake", "winston_said", "stop_requested"}
-QUIET = {"stop_requested"}   # answered on a job's progress report (like a tap), never handed to the PC as an event
+           "winston_wake", "winston_said"}
 KEEP_EVENTS_SECONDS = 7 * 86400
 
 
@@ -85,6 +84,12 @@ class Gate:
                 self._finished[f.name] = written     # a reopened job has a new time, so it is read again
                 continue
             if j.get("device") not in (None, self.device):
+                continue
+            if j.get("stop_requested"):
+                # Asked to stop from away while the PC was asleep or waiting on a reply: it ends here, not on the PC.
+                j.update(state="done", status="cancelled", withdrawn=now)
+                self._write(f, j)
+                self._finished[f.name] = written
                 continue
             if j["state"] == "queued" or (j["state"] == "leased" and j.get("lease_until", 0) < now):
                 j["state"] = "leased"
@@ -141,8 +146,6 @@ class Gate:
                              acked_at=now, expired=True)
                 self._write(f, event)
                 continue
-            if event.get("kind") in QUIET:
-                continue
             waiting.append(event)
         waiting.sort(key=lambda event: event.get("at", 0))
         return [{"id": e["id"], "kind": e["kind"], "at": e["at"], "payload": e.get("payload", {})}
@@ -158,24 +161,25 @@ class Gate:
             except (OSError, ValueError):
                 continue
 
-    def _tap_to_stop(self, job) -> bool:
-        """Consume one single tap made since this job was handed to the PC, or a stop asked for from away
-        (WhatsApp "cancel": a `stop_requested` event naming this job), as a request to stop it.
+    def _tap_to_stop(self, job):
+        """A stop asked for from away (WhatsApp "cancel", written on the job), or one single tap made since this
+        job was handed to the PC, as a request to stop it. Returns how it was asked, or False.
 
         The worker does not poll for events while a job runs, so the tap is answered here, on the job's
         next progress report. The tap is acknowledged for this device and marked, so it never also
         toggles listening once the job has ended. A single tap on a resting Winston arrives as a wake
         event; during a job it still means stop, as his card says. Double taps and holds are left alone.
         """
+        if job.get("stop_requested"):
+            return job["stop_requested"]
         since = job.get("leased_at") or 0
         folder = self.dir / "events"
         for f in sorted(folder.glob("*.json")) if folder.exists() else ():
             event = json.loads(f.read_text())
             payload = event.get("payload") or {}
-            asked = event.get("kind") == "stop_requested" and payload.get("job") == job["id"]
-            single = asked or event.get("kind") == "touch_pressed" or (
+            single = event.get("kind") == "touch_pressed" or (
                 event.get("kind") == "winston_wake" and payload.get("wake_gesture") == "one")
-            if (not single or (event.get("at", 0) < since and not asked)
+            if (not single or event.get("at", 0) < since
                     or event.get("device") not in (None, self.device)
                     or self.device in (event.get("acked_by") or [])):
                 continue
@@ -184,7 +188,7 @@ class Gate:
             event["acked_at"] = time.time()
             event["used_as"] = {"stop_job": job["id"]}
             self._write(f, event)
-            return payload.get("how", "whatsapp") if asked else "tap"
+            return "tap"
         return False
 
     def _next_approvals(self, limit=8):
@@ -510,6 +514,8 @@ class Gate:
             if not f:
                 return {"ok": False, "error": "unknown job"}
             jid = j["id"]
+            if j["state"] != "done":
+                self._tap_to_stop(j)             # a tap in the job's last seconds was meant for it, not as a wake for later
             res = self.dir / "results" / f"{jid}.json"
             dup = res.exists()
             j["state"] = "done"

@@ -278,8 +278,9 @@ def glass(size, scale: float = 1.0, radius: float = RADIUS) -> Image.Image:
     # the sheet: lighter at the top, with a cool light on the top left corner
     top, bottom = SURFACE_TOP, SURFACE
     sheet = Image.merge("RGB", [_vertical(size, top[i], bottom[i]) for i in range(3)])
-    light = Image.radial_gradient("L").resize((size[0] * 2, size[0] * 2), Image.Resampling.BILINEAR)
-    light = light.crop((size[0] // 2, size[0] // 2, size[0] // 2 + size[0], size[0] // 2 + size[1])).point(lambda v: (255 - v) * SHEEN_ALPHA // 255)
+    side = max(size) * 2
+    light = Image.radial_gradient("L").resize((side, side), Image.Resampling.BILINEAR)
+    light = light.crop((side // 4, side // 4, side // 4 + size[0], side // 4 + size[1])).point(lambda v: (255 - v) * SHEEN_ALPHA // 255)
     sheet.paste(Image.new("RGB", size, SHEEN), mask=light)
     grain = Image.effect_noise(size, 24)
     sheet.paste(Image.new("RGB", size, (255, 255, 255)), mask=grain.point(lambda v: max(0, v - 128) * GRAIN // 128))
@@ -449,13 +450,14 @@ def point_image(screen, target, text: str, scale: float = 1.0) -> Image.Image:
     spot = (box[0] - left, box[1] - top, box[2] - left, box[3] - top)
     out = Image.new("RGBA", size, (*DIM[:3], LOOK.dim))
     wide, high = spot[2] - spot[0], spot[3] - spot[1]
-    radius = min(radius, wide // 2, high // 2)
-    hole = _smooth_mask((wide, high), lambda d, k: d.rounded_rectangle((0, 0, wide * k - 1, high * k - 1), radius=radius * k, fill=255))
-    out.paste(Image.new("RGBA", (wide, high), (0, 0, 0, 0)), spot[:2], hole)
-    ring = Image.new("RGBA", (wide, high), LOOK.box + (0,))
-    ring.putalpha(_smooth_mask((wide, high), lambda d, k: d.rounded_rectangle(
-        (0, 0, wide * k - 1, high * k - 1), radius=radius * k, outline=255, width=line * k)))
-    out.alpha_composite(ring, spot[:2])
+    if wide > 0 and high > 0:                      # a target off this monitor gets the words, but no hole
+        radius = min(radius, wide // 2, high // 2)
+        hole = _smooth_mask((wide, high), lambda d, k: d.rounded_rectangle((0, 0, wide * k - 1, high * k - 1), radius=radius * k, fill=255))
+        out.paste(Image.new("RGBA", (wide, high), (0, 0, 0, 0)), spot[:2], hole)
+        ring = Image.new("RGBA", (wide, high), LOOK.box + (0,))
+        ring.putalpha(_smooth_mask((wide, high), lambda d, k: d.rounded_rectangle(
+            (0, 0, wide * k - 1, high * k - 1), radius=radius * k, outline=255, width=line * k)))
+        out.alpha_composite(ring, spot[:2])
 
     sheet = _Sheet(scale, left=PAD + AVATAR[0] + 15)
     face = avatar(sheet.px(AVATAR[0]), sheet.px(AVATAR[1]))

@@ -918,9 +918,10 @@ def withdraw_job(state_dir, job_id) -> bool:
 
 
 def request_stop(state_dir, job_id, how: str = "whatsapp") -> str:
-    """Stop a job from away from the desk. "withdrawn": it never reached the PC. "asked": the PC has it, and
-    will stop at its next step (the gate answers the job's next progress report, as it does for a head tap).
-    "finished": nothing to stop. "unknown": no such job."""
+    """Stop a job from away from the desk. "withdrawn": it never reached the PC. "asked": the PC has it; the
+    request is written on the job, so the gate answers the job's next progress report with stop (as it does for
+    a head tap), and a job the PC would be handed again (after sleep, or when a reply arrives) is cancelled
+    instead. "finished": nothing to stop. "unknown": no such job."""
     st = State(state_dir)
     job = st.read("queue", _name(job_id, "job ID"))
     if not job:
@@ -929,13 +930,8 @@ def request_stop(state_dir, job_id, how: str = "whatsapp") -> str:
         return "finished"
     if withdraw_job(state_dir, job_id):
         return "withdrawn"
-    events = Path(state_dir) / "events"
-    events.mkdir(parents=True, exist_ok=True)
-    event = {"id": uuid.uuid4().hex, "kind": "stop_requested", "at": time.time(), "device": job.get("device"),
-             "payload": {"job": job_id, "how": how}, "state": "pending"}
-    tmp = events / f".{event['id']}.tmp"
-    tmp.write_text(json.dumps(event, indent=1))
-    os.replace(tmp, events / f"{event['id']}.json")
+    job = st.read("queue", job_id) or job                      # the gate may have leased it just now
+    st.replace("queue", job_id, job | {"stop_requested": how, "stop_asked_at": time.time()})
     return "asked"
 
 

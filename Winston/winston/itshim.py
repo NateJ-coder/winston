@@ -86,7 +86,9 @@ def action(app, name: str, body: dict) -> dict:
         return {"link": link, "minutes": reply["seconds"] // 60, "picture": segno.make(link, error="m").svg_inline(scale=5, border=3, dark="#2e2420", light="#fffdf9")}
     if name == "phone-remove":
         key = str(body.get("id") or "")
-        cfg.set("phone_keys", [k for k in trusted(cfg)["keys"] if key and k["id"] != key])      # this PC stops trusting it at once, even with the Pi away
+        if not key:
+            return {"error": "Which phone? None was named."}
+        cfg.set("phone_keys", [k for k in trusted(cfg)["keys"] if k["id"] != key])      # this PC stops trusting it at once, even with the Pi away
         cfg.set("phone_invite", {})
         return _phones(app, ask_pi(worker, {"op": "phone_remove", "key": key}))
     do = name.removeprefix("voiceid-")
