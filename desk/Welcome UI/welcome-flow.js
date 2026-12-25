@@ -8,9 +8,9 @@ const WelcomeFlow = (() => {
 
   /** The same three manners as toolbox.js; voice is selected separately. */
   const STYLES = [
-    { id: "butler", name: "Discreet and formal", about: "Courteous and discreet." },
-    { id: "friendly", name: "Warm and dry", about: "Warm, with a restrained sense of humour." },
-    { id: "brief", name: "Concise and direct", about: "Clear and to the point." },
+    { id: "butler", name: "Discreet and formal", about: "A proper butler." },
+    { id: "friendly", name: "Warm and dry", about: "Friendly, with a little humour." },
+    { id: "brief", name: "Concise and direct", about: "As few words as possible." },
   ];
   /** Every option says the same line, so the difference is only how it sounds. */
   const EXAMPLE = "Good morning, Craige. Shall we look at your day?";
@@ -45,7 +45,7 @@ const WelcomeFlow = (() => {
   const text = parts => parts.filter(p => p.say).map(p => p.say).join(" ");
 
   const RECOGNISE = "Would you like me to recognise you when you're at your desk?";
-  const FACE_LINE = "If you'd like, I can learn your face here on Winston. Then, after you've been away, a tap can tell me to check whether it's you before I speak.";
+  const FACE_LINE = "If you’d like, I can learn your face here on Winston. Then, when you come back to your desk, a tap on my head lets me check it’s you before I speak.";
 
   // ------------------------------------------------------------ learning his voice
   /** He reads these aloud. Tongue twisters bring out more of a voice than plain sentences, and they're more fun. */
@@ -53,7 +53,7 @@ const WelcomeFlow = (() => {
     "Red lorry, yellow lorry, red lorry, yellow lorry, red lorry, yellow lorry.",
     "She sells seashells on the seashore, and the shells she sells are seashells, I'm sure.",
     "Good morning, Winston. What do I have on today, and what can wait until tomorrow?",
-    "Peter Piper picked a peck of pickled peppers. Where's the peck Peter Piper picked?",
+    "The bakkie is parked at the robots, just past the big blue gate on the left.",
     "How much wood would a woodchuck chuck, if a woodchuck could chuck wood?",
     "Winston, please send an email to Antonio about the meeting on Friday.",
   ];

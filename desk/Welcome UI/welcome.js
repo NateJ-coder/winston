@@ -57,7 +57,7 @@
       wake = () => { clearTimeout(timer); done(); };
     });
     function caption(text) {
-      captionNode.replaceChildren(...(text ? [make("b", {}, "Winston"), curly(text)] : []));
+      captionNode.replaceChildren(...(text ? [make("b", {}, "Winston"), curly(text).replace(/\s*\((?:glances|looks)[^)]*\)\s*/g, " ").trim()] : []));
     }
     function showSkip(on) { skipButton.style.visibility = on ? "visible" : "hidden"; }
     async function line(text, mine) {
@@ -121,7 +121,9 @@
    */
   function draw({ eyebrow = "", title, small = false, body = [], status = "", answers = [], look = "arch", panel = null, focus = "title" }) {
     const step = F.STEP[state.stage];
-    eyebrowNode.textContent = step && !state.only ? `Step ${step} of ${F.STEPS}${eyebrow ? ": " + eyebrow : ""}` : eyebrow;
+    const part = { intro: "getting to know you", face: "your face", voiceid: "your voice" }[state.stage];
+    const tail = part ? part + (eyebrow && !/recognising/.test(eyebrow) ? ", " + eyebrow : "") : eyebrow;
+    eyebrowNode.textContent = step && !state.only ? `Step ${step} of ${F.STEPS}${tail ? ": " + tail : ""}` : eyebrow;
     titleNode.textContent = curly(title);
     point.classList.toggle("small", small);
     bodyNode.replaceChildren(...body.filter(Boolean));
@@ -150,7 +152,7 @@
   function drawControls() {
     backButton.style.visibility = ["hello", "preparing"].includes(state.stage) ? "hidden" : "visible";
     backButton.disabled = state.busy;
-    muteButton.textContent = ui.muted ? "Unmute" : "Mute";
+    muteButton.textContent = ui.muted ? "Voice off" : "Voice on";
     muteButton.setAttribute("aria-pressed", String(ui.muted));
     captionsButton.textContent = ui.captions ? "Captions on" : "Captions off";
     captionsButton.setAttribute("aria-pressed", String(ui.captions));
@@ -174,8 +176,8 @@
     hello() {
       draw({
         title: "Welcome to Winston",
-        body: [support(`${["No", "One", "Two", "Three", "Four", "Five"][F.STEPS]} short steps, and then your day. Skip anything you like.`),
-          note("The camera and microphone are off. If you stop halfway, I’ll keep your place.")],
+        body: [support("I’m Winston. I keep your day in order, find your papers and write your emails, here at your desk."),
+          note(`${["No", "One", "Two", "Three", "Four", "Five", "Six"][F.STEPS]} short steps, and then your day. Skip anything you like. If you stop halfway, I’ll keep your place.`)],
         answers: [primary("Continue", () => go("style"))],
         focus: "primary",
       });
@@ -187,7 +189,7 @@
           const personality = Toolbox.PERSONALITIES.find(p => p.id === s.id);
           const input = make("input", { type: "radio", name: "style", value: s.id, checked: s.id === state.style });
           input.onchange = () => { state.style = s.id; };
-          return make("label", {}, input, make("strong", {}, personality?.name || s.name), make("small", {}, s.about));
+          return make("label", {}, input, make("strong", {}, personality?.name || s.name), make("small", {}, s.about));       // the names from toolbox.js, one line each
         }));
       const sample = make("p", { className: "example", id: "example" });
       const selectedAvailable = () => R.caps.voices.some(voice => voice.id === state.voice?.id);
@@ -219,7 +221,7 @@
           sample.replaceChildren(line, make("span", {}, ui.muted ? "Written here, because Welcome is muted." : "Written here, because my voice isn’t connected yet."));
           return;
         }
-        sample.replaceChildren(line, make("span", {}, play ? "Playing…" : "Choose one to hear it."));
+        sample.replaceChildren(line, make("span", {}, play ? "Playing…" : "Choose a manner or a voice to hear it."));
         if (!play) return;
         narrator.stop();
         state.voiceStop = R.voice.stop();
@@ -268,7 +270,7 @@
       const learn = [
         ["What I save", "One face template: a set of numbers, not a photo."],
         ["Where", "Only on Winston, on your desk. Nothing goes online or to an AI service."],
-        ["Deleting it", "Setup, then Camera and voice privacy, then Delete face profile."],
+        ["Deleting it", "In Settings, under Recognising your face."],
         ["What it can do", "Help me greet you. A match never approves sending email or anything sensitive."],
       ];
       const faceWords = {
@@ -276,7 +278,7 @@
         title: "If you’d like, I can learn your face here on Winston.",
         small: true,
       };
-      const thenLine = "Then, after you’ve been away, a tap can tell me to check whether it’s you before I speak.";
+      const thenLine = "Then, when you come back to your desk, a tap on my head lets me check it’s you before I speak.";
       const skip = action("Skip for now", () => skipCamera(faceSaved() ? "enrolled_unverified" : "skipped"));
       switch (sub) {
         case "open":
@@ -306,7 +308,7 @@
             eyebrow: "recognising you",
             title: "Your face is saved on Winston.",
             small: true,
-            body: [support("I won’t learn it again. You can delete it any time in Settings, under Camera and voice privacy.")],
+            body: [support("I won’t learn it again. You can delete it any time in Settings, under Recognising your face.")],
             answers: [primary("Continue", () => go("voiceid")), action("Check again", () => verify())],
           });
           return;
@@ -359,8 +361,9 @@
       if (!state.m365.signingIn && !state.m365.result) narrator.say(F.m365Intro(keys));
     },
 
-    /** Draft or send: the two words that decide what happens to an email. */
+    /** Draft or send: the two words that decide what happens to an email. Only when he connected his email. */
     email() {
+      if (state.choices.microsoft365 !== "connected") return go("day");
       const way = (said, what) => make("p", { className: "example" }, said, make("span", {}, what));
       draw({
         eyebrow: "your emails",
@@ -368,8 +371,8 @@
         small: true,
         body: [support("With emails, I go by the word you use."),
           way("“Draft an email to Antonio saying the plumber comes on Friday.”", "I write it and leave it unsent. Say “send it” later if you want it to go."),
-          way("“Send an email to Antonio saying the plumber comes on Friday.”", "I write it and send it. Say “stop” in the first few seconds if you change your mind."),
-          note("Type it in Ask Winston, or send it to me on WhatsApp.")],
+          way("“Send an email to Antonio saying the plumber comes on Friday.”", "I write it and send it. Say “stop” straight away if you change your mind."),
+          note("You can type either in the Ask Winston box at the bottom of Today, or WhatsApp it to me.")],
         answers: [primary("Got it", () => go("day"))],
       });
       narrator.say("With emails, I go by the word you use. Draft means I write it and leave it unsent. Send means it goes, straight away.");
@@ -382,9 +385,9 @@
       box.setAttribute("aria-label", "Something you need to do");
       const show = () => {
         list.replaceChildren(...state.jotted.map(text => make("li", {}, curly(text))));
-        answersNode.replaceChildren(primary(state.jotted.length ? "Continue" : "Skip for now", () => go("feedback")));
+        answersNode.replaceChildren(state.jotted.length ? primary("Continue", () => go("feedback")) : action("Skip for now", () => go("feedback")));
       };
-      const form = make("form", { className: "jot" }, box, make("button", { type: "submit", className: "second" }, "Add"));
+      const form = make("form", { className: "jot" }, box, make("button", { type: "submit", className: "primary" }, "Add"));
       form.onsubmit = async event => {
         event.preventDefault();
         const text = box.value.trim();
@@ -394,7 +397,7 @@
           const added = task.text + (task.due_at ? ", " + new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(task.due_at)) : "");
           state.jotted.push(added);
           box.value = "";
-          statusNode.textContent = R.connected ? "It’s on your list." : "This is a preview, so it isn’t saved.";
+          statusNode.textContent = R.connected ? (state.jotted.length === 1 ? "It’s on your list." : `That’s ${["", "one", "two", "three", "four", "five"][state.jotted.length] || state.jotted.length} on your list.`) : "This is a preview, so it isn’t saved.";
           show();
         } catch (error) { statusNode.textContent = error.message; }
         box.focus();
@@ -403,19 +406,19 @@
         eyebrow: "your day",
         title: "What’s on your mind today?",
         small: true,
-        body: [support("Give me two or three things. I’ll put them in order and keep track, so you don’t have to."), form, list],
+        body: [support("Give me two or three things, and I’ll keep track of them so you don’t have to."), form, list],
       });
       show();
       box.focus({ preventScroll: true });
-      if (!state.jotted.length) narrator.say("What's on your mind today? Give me two or three things, and I'll keep track of them.");
+      if (!state.jotted.length) narrator.say("What’s on your mind today? Give me two or three things.");
     },
 
     feedback() {
-      const line = "If something goes wrong, or you have an idea, tell me “Just let Nate know” and what you’d like him to hear.";
+      const line = "If something goes wrong, or you have an idea, say “Just let Nate know” and then your message. I pass it on.";
       draw({
         eyebrow: "if something’s wrong",
         title: "Just let Nate know.",
-        body: [support(line), note("Type it in Ask Winston at the bottom of Today, or send it to me on WhatsApp.")],
+        body: [support(line), note("You can say it in the Ask Winston box at the bottom of Today, or WhatsApp it to me.")],
         answers: [primary("Got it", () => go("finish"))],
       });
       narrator.say(line);
@@ -755,7 +758,6 @@
     const voiceId = { enrolled: "Saved on Winston.", skipped: "Not now.", not_available: "Not available on this Winston yet." }[state.choices.voiceId] || "Not set up.";
     const signedIn = (state.m365.last?.accounts || R.status?.microsoft365?.accounts || []).filter(a => a.state === "signed_in").map(a => a.mailbox);
     const microsoft = signedIn.length ? "Connected: " + signedIn.join(", ") : { skipped: "Skipped. Connect any time in Settings." }[state.choices.microsoft365] || "Not connected. Connect any time in Settings.";
-    const w = settings.wake;
     const rows = [
       ["How I speak", (Toolbox.PERSONALITIES.find(p => p.id === settings.personality.id)?.name || "") +
         (R.caps.voices.find(v => v.id === state.voice?.id)?.name ? ", " + R.caps.voices.find(v => v.id === state.voice.id).name : "") +
@@ -763,10 +765,8 @@
       ["Recognising you", camera],
       state.choices.voiceId === "enrolled" && ["Your voice", voiceId],
       ["Email and calendar", microsoft],
-      ["Your words", "“Draft” writes an email and leaves it unsent. “Send” writes it and sends it."],
+      state.choices.microsoft365 === "connected" && ["Your words", "“Draft” writes an email and leaves it unsent. “Send” writes it and sends it."],
       state.jotted.length > 0 && ["Your list", `${state.jotted.length} ${state.jotted.length === 1 ? "thing" : "things"} to start with`],
-      ["Briefings", `At ${w.briefingMorning} and ${w.briefingEvening}`],
-      ["Tap my head", "Once to talk to me, twice for Today, three times to show me something on your screen."],
     ].filter(Boolean);
     $("summary").replaceChildren(...rows.map(([term, text]) => make("div", {}, make("dt", {}, term), make("dd", {}, curly(text)))));
   }
@@ -832,6 +832,7 @@
       $("fixtureNote").textContent = "Preview fixture: " + WelcomeFixture.label;
     }
     skipButton.style.visibility = "hidden";
+    skipButton.hidden = !ui.captions && ui.muted;
     drawControls();
     const [saved] = await Promise.all([R.load(), R.refresh()]);
     state.saved = saved.settings || {};

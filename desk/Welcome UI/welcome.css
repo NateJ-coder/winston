@@ -15,7 +15,7 @@ button { cursor: pointer; }
 h1, p, dl, dd, figure { margin: 0; }
 
 .screen { position: absolute; inset: 0; overflow: clip; container-type: size; }   /* clip: focus can never scroll the scene */
-.surface { --u: min(100cqw / 1376, 100cqh / 768); position: absolute; inset: 0; overflow: hidden; overflow: clip; background: var(--blue);
+.surface { --u: max(min(100cqw / 1376, 100cqh / 768), 0.0625rem); position: absolute; inset: 0; overflow: hidden; overflow: clip; background: var(--blue);
   font-family: var(--narrow); font-weight: 300; font-variant-numeric: lining-nums; }
 .surface :focus-visible { outline: max(2px, 3 * var(--u)) solid var(--ivory); outline-offset: calc(5 * var(--u)); }
 .surface h1:focus { outline: none; }
@@ -34,7 +34,7 @@ h1, p, dl, dd, figure { margin: 0; }
 .panel .light { left: calc(1180 * var(--u) - 620 * var(--u)); top: calc(110 * var(--u) - 620 * var(--u)); }
 
 /* ---------------------------------------------------------------- Winston's arch, and the camera preview in the same frame */
-.arch { position: absolute; left: calc(935 * var(--u)); top: calc(96 * var(--u)); width: calc(380 * var(--u)); height: calc(560 * var(--u));
+.arch { position: absolute; left: calc(935 * var(--u)); top: calc(60 * var(--u)); width: calc(380 * var(--u)); height: calc(560 * var(--u));
   overflow: hidden; border-radius: calc(190 * var(--u)) calc(190 * var(--u)) calc(22 * var(--u)) calc(22 * var(--u));
   background: var(--sand); box-shadow: 0 calc(8 * var(--u)) calc(28 * var(--u)) rgb(20 30 38 / .3); }
 .arch img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; transition: transform .45s ease; }
@@ -48,6 +48,7 @@ h1, p, dl, dd, figure { margin: 0; }
 .tag.on { top: calc(84 * var(--u)); }
 .tag.on::before { content: ""; width: .6em; height: .6em; border-radius: 50%; background: #e2654a; }
 .tag.seen { bottom: calc(26 * var(--u)); background: #3d6b33; }
+.surface:has(.feed:not([hidden])) .caption { display: none; }      /* while the camera preview is open, his words are already on the page */
 .arch.hide { display: none; }
 
 /* ---------------------------------------------------------------- words and answers, as in the Briefing */
@@ -114,6 +115,8 @@ h1, p, dl, dd, figure { margin: 0; }
 .sheet [data-m365-accounts] button { min-height: 36px; margin-left: .5em; padding: 0 12px; border: 1px solid #a89a8d; border-radius: 8px; font: inherit; font-size: .9em; }
 .sheet [data-m365-accounts] small { display: block; margin-top: 4px; color: var(--muted); font-size: .9em; }
 .sheet dl { border-top: 1px solid var(--line); }
+#summaryPanel dl div { grid-template-columns: 7em 1fr; padding: .45em 0; }
+.sheet { scrollbar-gutter: stable; }
 .sheet dl div { display: grid; grid-template-columns: 8.2em 1fr; gap: 1em; padding: .55em 0; border-bottom: 1px solid var(--line); }
 .sheet dt { color: var(--muted); }
 .sheet dd { overflow-wrap: anywhere; }
@@ -127,7 +130,7 @@ h1, p, dl, dd, figure { margin: 0; }
 .caption:empty, .caption.off { display: none; }
 .panel .caption { left: calc(61 * var(--u)); right: auto; width: calc(580 * var(--u)); bottom: calc(108 * var(--u)); font-size: max(16px, 23 * var(--u)); }
 .caption b { font-weight: 400; opacity: .75; margin-right: .4em; }
-.controls { position: absolute; left: calc(60 * var(--u)); bottom: calc(33 * var(--u)); display: grid; grid-template-columns: calc(130 * var(--u)) calc(150 * var(--u)) calc(190 * var(--u)) auto; justify-items: start; align-items: center; }
+.controls { position: absolute; left: calc(60 * var(--u)); bottom: calc(33 * var(--u)); display: flex; gap: calc(44 * var(--u)); align-items: center; }
 .controls .mode { font-size: max(15px, 22 * var(--u)); opacity: .8; }
 .fixture { position: absolute; right: calc(61 * var(--u)); top: calc(18 * var(--u)); padding: calc(4 * var(--u)) calc(14 * var(--u)); border: 1px dashed var(--ivory); border-radius: 8px; font-size: max(14px, 19 * var(--u)); }
 
@@ -141,7 +144,7 @@ h1, p, dl, dd, figure { margin: 0; }
 /* What's on your mind today */
 .jot { display: flex; gap: calc(16 * var(--u)); margin-top: calc(26 * var(--u)); }
 .jot input { flex: 1; min-width: 0; min-height: calc(66 * var(--u)); padding: 0 calc(24 * var(--u)); border: 0; border-radius: calc(10 * var(--u)); color: var(--ink); background: var(--paper); font: 400 max(18px, 28 * var(--u)) var(--sans); }
-.jot input::placeholder { color: var(--muted); opacity: 1; }
+.jot input::placeholder { color: var(--muted); opacity: .7; font-style: italic; }
 .surface .jot button { padding: 0 calc(30 * var(--u)); border: 1px solid rgb(245 236 220 / .8); border-radius: calc(10 * var(--u)); }
 .surface .jot button:hover { background: rgb(245 236 220 / .12); text-decoration: none; }
 .jotted { max-height: calc(190 * var(--u)); margin: calc(18 * var(--u)) 0 0; padding: 0; overflow: auto; list-style: none; font-size: max(18px, 28 * var(--u)); line-height: 1.5; }
