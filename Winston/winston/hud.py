@@ -8,8 +8,12 @@ One look for everything he shows over other programs, in Winston's own colours (
 * point: the screen dimmed, with a clear box around the one thing he needs and a sentence beside it.
 * ask: something he can't do without an answer. The only card that takes a click.
 
-Rules: the first words say what is happening. Plain sentences, nothing under 14 px, a solid background so it
-reads over any page, and nothing that turns, blinks or glows. A shape goes with every colour.
+Rules: the first words say what is happening. Plain sentences, nothing under 14 px, glass dark enough that the
+words read over a white page, and nothing that turns, blinks or glows. A shape goes with every colour.
+
+The glass: a sheet of night blue, a little see-through, lighter at the top than the bottom, with a thin rim that
+catches the light along its upper edge, a faint grain, and a soft shadow underneath. Every card has `MARGIN`
+clear pixels around it for that shadow, so an image is `MARGIN` wider on each side than the card it shows.
 
 Everything here is plain drawing (PIL). screenui puts the image on screen; tests use it without one.
 """
@@ -27,8 +31,18 @@ RADIUS = 14
 SUPERSAMPLE = 4                 # shapes are drawn larger and scaled down, so they stay smooth
 AVATAR = (46, 58)
 
-SURFACE = (27, 45, 58)          # night blue
-SURFACE_ALPHA = 250
+MARGIN = 14                     # clear room around a card, for its shadow
+
+SURFACE = (26, 44, 62)          # night blue; the bottom of the glass
+SURFACE_TOP = (38, 62, 86)      # the top, where the light is
+SURFACE_ALPHA = 234             # 92%: a page shows through faintly, and ivory still reads 7:1 over white
+SHEEN = (165, 205, 255)         # a cool light falling on the top left corner
+SHEEN_ALPHA = 58
+RIM = (255, 255, 255)           # the edge, brightest along the top
+RIM_ALPHA = (150, 34)           # ... top, bottom
+SHADOW = (3, 10, 18)
+SHADOW_ALPHA = 118
+GRAIN = 9                       # how far the grain lifts or lowers a pixel, out of 255
 EDGE = (92, 118, 134)
 TRACK = (62, 84, 99)
 IVORY = (245, 236, 220)
@@ -241,6 +255,47 @@ def avatar(width: int, height: int) -> Image.Image | None:
     return out
 
 
+def _vertical(size, top: int, bottom: int) -> Image.Image:
+    """An "L" image running from `top` at the first row to `bottom` at the last."""
+    return Image.linear_gradient("L").resize(size, Image.Resampling.BILINEAR).point(
+        lambda v: round(top + (bottom - top) * v / 255))
+
+
+def glass(size, scale: float = 1.0, radius: float = RADIUS) -> Image.Image:
+    """An empty card: the glass, its rim, its grain and its shadow, with MARGIN clear around it. Pixel sizes."""
+    m = round(MARGIN * scale)
+    whole = (size[0] + 2 * m, size[1] + 2 * m)
+    shape = lambda **how: _smooth_mask(size, lambda d, k: d.rounded_rectangle(
+        (0, 0, size[0] * k - 1, size[1] * k - 1), radius=radius * scale * k, **how))
+    body = shape(fill=255)
+
+    # the shadow: the same shape, blurred and a little lower
+    out = Image.new("RGBA", whole, SHADOW + (0,))
+    shade = Image.new("L", whole, 0)
+    shade.paste(body.point(lambda v: v * SHADOW_ALPHA // 255), (m, m + round(4 * scale)))
+    out.putalpha(shade.filter(ImageFilter.GaussianBlur(7 * scale)))
+
+    # the sheet: lighter at the top, with a cool light on the top left corner
+    top, bottom = SURFACE_TOP, SURFACE
+    sheet = Image.merge("RGB", [_vertical(size, top[i], bottom[i]) for i in range(3)])
+    light = Image.radial_gradient("L").resize((size[0] * 2, size[0] * 2), Image.Resampling.BILINEAR)
+    light = light.crop((size[0] // 2, size[0] // 2, size[0] // 2 + size[0], size[0] // 2 + size[1])).point(lambda v: (255 - v) * SHEEN_ALPHA // 255)
+    sheet.paste(Image.new("RGB", size, SHEEN), mask=light)
+    grain = Image.effect_noise(size, 24)
+    sheet.paste(Image.new("RGB", size, (255, 255, 255)), mask=grain.point(lambda v: max(0, v - 128) * GRAIN // 128))
+    sheet.paste(Image.new("RGB", size, (0, 0, 0)), mask=grain.point(lambda v: max(0, 128 - v) * GRAIN // 128))
+    card = sheet.convert("RGBA")
+    card.putalpha(body.point(lambda v: v * SURFACE_ALPHA // 255))
+
+    # the rim: a hairline of light, strongest along the top edge
+    ring = shape(outline=255, width=max(1, round(scale * SUPERSAMPLE)))
+    rim = Image.new("RGBA", size, RIM + (0,))
+    rim.putalpha(Image.composite(_vertical(size, *RIM_ALPHA), Image.new("L", size, 0), ring))
+    card.alpha_composite(rim)
+    out.alpha_composite(card, (m, m))
+    return out
+
+
 class _Sheet:
     """A card being laid out from the top down, in logical units scaled to the monitor."""
 
@@ -268,21 +323,17 @@ class _Sheet:
 
     def finish(self, height: float) -> Image.Image:
         size = (self.px(self.width), self.px(height))
-        shape = lambda **how: _smooth_mask(size, lambda d, k: d.rounded_rectangle(
-            (0, 0, size[0] * k - 1, size[1] * k - 1), radius=RADIUS * self.s * k, **how))
-        out = Image.new("RGBA", size, SURFACE + (0,))
-        out.putalpha(shape(fill=SURFACE_ALPHA))
-        edge = Image.new("RGBA", size, EDGE + (0,))
-        edge.putalpha(shape(outline=255, width=max(1, round(self.s * SUPERSAMPLE))))
-        out.alpha_composite(edge)
+        out = glass(size, self.s)
+        m = self.px(MARGIN)
         pen = ImageDraw.Draw(out)
         for job in self.jobs:
             if job[0] == "text":
-                pen.text(job[1:3], job[3], font=job[4], fill=job[5] + (255,))
+                pen.text((job[1] + m, job[2] + m), job[3], font=job[4], fill=job[5] + (255,))
             elif job[0] == "image":
-                out.alpha_composite(job[3], job[1:3])
+                out.alpha_composite(job[3], (job[1] + m, job[2] + m))
             else:
-                pen.rounded_rectangle(job[1], radius=job[2], fill=job[3] + (255,))
+                x0, y0, x1, y1 = job[1]
+                pen.rounded_rectangle((x0 + m, y0 + m, x1 + m, y1 + m), radius=job[2], fill=job[3] + (255,))
         return out
 
     def bar(self, share: float, colour, gap: float):
@@ -373,8 +424,8 @@ def ask_card(ask: Ask, more: int = 0, scale: float = 1.0) -> tuple[Image.Image, 
     sheet.jobs.append(("text", sheet.px(left + 16), sheet.px(top + 7), "Open Winston", fnt, IVORY))
     later = sheet.px(left) + round(wide) + sheet.px(18)
     sheet.jobs.append(("text", later, sheet.px(top + 7), "Later", fnt, SOFT))
-    room = sheet.px(12)
-    return sheet.finish(top + 36 + 17), (later - room, sheet.px(top) - room, later + round(fnt.getlength("Later")) + room, sheet.px(top + 36) + room)
+    room, m = sheet.px(12), sheet.px(MARGIN)
+    return sheet.finish(top + 36 + 17), (later - room + m, sheet.px(top) - room + m, later + round(fnt.getlength("Later")) + room + m, sheet.px(top + 36) + room + m)
 
 
 def beside(screen, box, size, gap) -> tuple:
@@ -414,7 +465,7 @@ def point_image(screen, target, text: str, scale: float = 1.0) -> Image.Image:
     sheet.text(text, "strong", 17, IVORY, max_lines=7, leading=1.36)
     sheet.text("This goes away when you click, or press Esc.", "body", 14, SOFT, gap=8, max_lines=2)
     card = sheet.finish(max(sheet.y + 15, AVATAR[1] + 34))
-    x, y = beside(screen, box, card.size, round(14 * scale))
+    x, y = beside(screen, box, card.size, round(2 * scale))
     out.alpha_composite(card, (max(0, x - left), max(0, y - top)))
     return out
 
@@ -428,9 +479,10 @@ def mic_tag(text: str, scale: float = 1.0) -> Image.Image:
     out = Image.new("RGBA", size, GLASS + (0,))
     out.putalpha(_smooth_mask(size, lambda d, k: d.rounded_rectangle(
         (0, 0, size[0] * k - 1, size[1] * k - 1), radius=radius * k, fill=MIC_GLASS)))
-    edge = Image.new("RGBA", size, (255, 255, 255, 0))
-    edge.putalpha(_smooth_mask(size, lambda d, k: d.rounded_rectangle(
-        (0, 0, size[0] * k - 1, size[1] * k - 1), radius=radius * k, outline=70, width=max(1, round(scale * k)))))
+    edge = Image.new("RGBA", size, RIM + (0,))
+    ring = _smooth_mask(size, lambda d, k: d.rounded_rectangle(
+        (0, 0, size[0] * k - 1, size[1] * k - 1), radius=radius * k, outline=255, width=max(1, round(scale * k))))
+    edge.putalpha(Image.composite(_vertical(size, 110, 30), Image.new("L", size, 0), ring))
     out.alpha_composite(edge)
     middle = (size[0] / 2, size[1] / 2)
     shade = Image.new("RGBA", size, HALO + (0,))

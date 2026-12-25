@@ -206,10 +206,10 @@ def drawing_checks():
     for scale in (1.0, 1.25, 1.5):
         painter = hud.Hud(scale)
         widths = {painter.frame(v, now).width for v in (working, finished, note)}
-        check(f"every card is the same width, at the monitor's scale ({scale})", widths == {round(hud.WIDTH * scale)}, str(widths))
+        check(f"every card is the same width, at the monitor's scale ({scale})", widths == {round(hud.WIDTH * scale) + 2 * round(hud.MARGIN * scale)}, str(widths))
         ask, later = hud.ask_card(hud.Ask("a", "Open the complaints for Practice Court"), 1, scale)
         check(f"the card that asks has a place to say Later ({scale})",
-              ask.width == round(hud.WIDTH * scale) and 0 < later[0] < later[2] < ask.width and 0 < later[1] < later[3] <= ask.height)
+              ask.width == round(hud.WIDTH * scale) + 2 * round(hud.MARGIN * scale) and 0 < later[0] < later[2] < ask.width and 0 < later[1] < later[3] <= ask.height)
     painter = hud.Hud(1.0)
     for name, view in (("working", working), ("done", finished), ("notice", note)):
         check(f"nothing on the {name} card moves", painter.frame(view, now).tobytes() == painter.frame(view, now + 1.5).tobytes())
@@ -217,10 +217,12 @@ def drawing_checks():
     check("only the countdown changes while he watches, and the card keeps its size",
           first.size == later.size and first.tobytes() != later.tobytes() and watching.left(now) == 10 and watching.left(now + 20) == 0)
     middle = painter.frame(working, now).getchannel("A").getpixel((hud.WIDTH - 40, 60))
-    check("the card is solid, so it reads over any page", middle >= 0.95 * 255, str(middle))
-    check("every colour of text is easy to read on it",
-          all(contrast(c, hud.SURFACE) >= 7 for c in (hud.IVORY, hud.SOFT, hud.SKY, hud.AMBER, hud.GREEN))
-          and contrast(hud.CORAL, hud.SURFACE) >= 7 and contrast(hud.IVORY, hud.SADDLE) >= 4.5)
+    check("the glass is dark enough to read over any page", middle >= 0.9 * 255, str(middle))
+    a = hud.SURFACE_ALPHA / 255
+    over_white = tuple(round(c * a + 255 * (1 - a)) for c in hud.SURFACE_TOP)      # the lightest the glass gets
+    check("every colour of text is easy to read on it, even over a white page",
+          all(contrast(c, over_white) >= 4.5 for c in (hud.IVORY, hud.SOFT, hud.SKY, hud.AMBER, hud.GREEN))
+          and contrast(hud.CORAL, over_white) >= 4 and contrast(hud.IVORY, over_white) >= 7 and contrast(hud.IVORY, hud.SADDLE) >= 4.5)
     marks = {name: hud.symbol(name, 40, (255, 255, 255)).tobytes()
              for name in ("working", "done", "problem", "waiting", "stopped", "watching", "selecting")}
     check("each state has its own shape, not only its own colour", len(set(marks.values())) == len(marks))
