@@ -245,7 +245,9 @@ ReadWritePaths=/var/lib/winston/jobs/phone /var/lib/winston/jobs/approvals
         shutil.rmtree(self.voice, ignore_errors=True)
         fresh.rename(self.voice)
         if os.geteuid() == 0 and self.root == Path("/"):
-            subprocess.run(["usermod", "-aG", "audio", GATE_USER], check=True)
+            # audio for the microphones; video for the camera; gpio for the touch pad (a group that may not exist yet)
+            groups = ",".join(g for g in ("audio", "video", "gpio") if subprocess.run(["getent", "group", g], capture_output=True).returncode == 0)
+            subprocess.run(["usermod", "-aG", groups, GATE_USER], check=True)
 
     def replace_text(self, path, text):
         with tempfile.TemporaryDirectory() as folder:
