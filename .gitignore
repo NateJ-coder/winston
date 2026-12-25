@@ -89,3 +89,9 @@ credentials*.json
 /desk/assets/Winston_animated.glb
 /desk/assets/Winston_animated_clean.glb
 /desk/assets/Videos/
+
+# ---------------------------------------------------------------- review pictures of the pages (kept locally, not source)
+/desk/*/screenshots/
+
+/docs/screenshots/
+
