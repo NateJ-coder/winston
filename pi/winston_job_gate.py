@@ -42,7 +42,8 @@ LEASE_SECONDS = 300
 APPROVAL_REOFFER_SECONDS = 30
 MOMENT_SECONDS = 120         # a tap or a spoken line means something only at the time; never replay it later
 MOMENTS = {"touch_pressed", "touch_double_pressed", "touch_triple_pressed", "touch_held", "touch_interrupt",
-           "winston_wake", "winston_said"}
+           "winston_wake", "winston_said", "stop_requested"}
+QUIET = {"stop_requested"}   # answered on a job's progress report (like a tap), never handed to the PC as an event
 KEEP_EVENTS_SECONDS = 7 * 86400
 
 
@@ -140,6 +141,8 @@ class Gate:
                              acked_at=now, expired=True)
                 self._write(f, event)
                 continue
+            if event.get("kind") in QUIET:
+                continue
             waiting.append(event)
         waiting.sort(key=lambda event: event.get("at", 0))
         return [{"id": e["id"], "kind": e["kind"], "at": e["at"], "payload": e.get("payload", {})}
@@ -156,7 +159,8 @@ class Gate:
                 continue
 
     def _tap_to_stop(self, job) -> bool:
-        """Consume one single tap made since this job was handed to the PC, as a request to stop it.
+        """Consume one single tap made since this job was handed to the PC, or a stop asked for from away
+        (WhatsApp "cancel": a `stop_requested` event naming this job), as a request to stop it.
 
         The worker does not poll for events while a job runs, so the tap is answered here, on the job's
         next progress report. The tap is acknowledged for this device and marked, so it never also
@@ -167,10 +171,11 @@ class Gate:
         folder = self.dir / "events"
         for f in sorted(folder.glob("*.json")) if folder.exists() else ():
             event = json.loads(f.read_text())
-            single = event.get("kind") == "touch_pressed" or (
-                event.get("kind") == "winston_wake"
-                and (event.get("payload") or {}).get("wake_gesture") == "one")
-            if (not single or event.get("at", 0) < since
+            payload = event.get("payload") or {}
+            asked = event.get("kind") == "stop_requested" and payload.get("job") == job["id"]
+            single = asked or event.get("kind") == "touch_pressed" or (
+                event.get("kind") == "winston_wake" and payload.get("wake_gesture") == "one")
+            if (not single or (event.get("at", 0) < since and not asked)
                     or event.get("device") not in (None, self.device)
                     or self.device in (event.get("acked_by") or [])):
                 continue
@@ -179,7 +184,7 @@ class Gate:
             event["acked_at"] = time.time()
             event["used_as"] = {"stop_job": job["id"]}
             self._write(f, event)
-            return True
+            return payload.get("how", "whatsapp") if asked else "tap"
         return False
 
     def _next_approvals(self, limit=8):
@@ -425,8 +430,8 @@ class Gate:
                 self._write(f, j)
                 if j["progress"]["status"] == "running":
                     stop = self._tap_to_stop(j)
-            # A single tap on Winston's head while this job runs asks the PC to stop it.
-            return {"ok": True, "stop": stop}
+            # A single tap on Winston's head while this job runs asks the PC to stop it; so does "cancel" on WhatsApp.
+            return {"ok": True, "stop": bool(stop), "how": stop if isinstance(stop, str) else "tap"}
         if op == "reply_ack":
             f, j = self._own_job(msg)
             reply_id = str(msg.get("reply_id", ""))

@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from winston_jobs import (JobToolError, RELEASE_TOOLS, device_last_seen, job_status, knowledge_module, submit_call,
-                          submit_email, withdraw_job)
+                          submit_email, withdraw_job, request_stop)
 import winston_maintenance as maintenance
 from whatsapp_dialogue import restore
 from winston_phone import APP, Phone
@@ -441,13 +441,14 @@ class WhatsappGateway:
         if not conversation:
             return "There is no pending WhatsApp request to cancel."
         current = self._job(conversation)
-        if current is None or withdraw_job(str(self.state_dir), conversation["job_id"]):
+        outcome = "withdrawn" if current is None else request_stop(str(self.state_dir), conversation["job_id"])
+        if outcome in ("withdrawn", "unknown"):
             db.execute("DELETE FROM conversations WHERE sender=?", (conversation["sender"],))
             return "Cancelled. It hadn’t reached your PC."
-        if current["state"] in FINISHED:
+        if outcome == "finished" or current["state"] in FINISHED:
             return "There’s nothing to cancel. Your last request has finished."
-        return ("Your PC already has that one, so I can’t withdraw it from here. "
-                "At the desk, press Esc twice or tap my head to stop it.")
+        return ("Stopping. Your PC has that one, so it finishes the step it is on and then stops. "
+                "I’ll tell you what was done before it stopped.")
 
     def _execute_dialogue(self, db, item, conversation, plan):
         name, args = plan

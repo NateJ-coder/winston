@@ -537,7 +537,7 @@ def gate_checks():
     queued = json.loads((state / "queue" / f"{job['id']}.json").read_text())
     check("the gate records when it handed the job to the PC", queued.get("leased_at"))
     first = client.handle({"op": "progress", "id": job["id"], "status": "running", "text": "Searching"})
-    check("a tap from before the job does not stop it", first == {"ok": True, "stop": False})
+    check("a tap from before the job does not stop it", first == {"ok": True, "stop": False, "how": "tap"})
 
     tap("touch-double", time.time(), kind="touch_double_pressed", payload={"gesture": "two"})
     tap("touch-other-pc", time.time(), who="win-other")

@@ -279,7 +279,8 @@ class Worker:
                 return True
             current["cancel"] = how
         self.event(f"Stopping job {current['id']}: "
-                   + {"esc": "you pressed Esc twice", "command": "you told Winston to stop"}.get(how, "you tapped Winston's head"))
+                   + {"esc": "you pressed Esc twice", "command": "you told Winston to stop",
+                      "whatsapp": "you said cancel on WhatsApp"}.get(how, "you tapped Winston's head"))
         screenoverlay.activity("working", "Stopping as soon as this step ends.", note=True)
         return True
 
@@ -745,10 +746,12 @@ class Worker:
             view = job_view(self.store.get(job["id"]))
             screenoverlay.activity("done", view["about"], task={"title": view["title"]})
         except JobCancelled as e:
-            self.store.update(job["id"], status=e.status, step=None, message=str(e))
+            done = [*(self.current or {}).get("steps", ())]
+            said = ("Done before that: " + "; ".join(done[-3:]).rstrip(".") + ". ") if done else ""
+            self.store.update(job["id"], status=e.status, step=None, message=said + str(e))
             self.event(f"Job {job['id']} stopped at your request", "warn")
-            ctx.progress(e.status, str(e))
-            screenoverlay.activity("stopped", "Nothing more will happen with this.")
+            ctx.progress(e.status, said + str(e))
+            screenoverlay.activity("stopped", said + "Nothing more will happen with this.")
         except azores.JobError as e:
             self.store.update(job["id"], status=e.status, message=str(e))
             self.event(f"Job {job['id']}: {e}", "warn")
@@ -987,4 +990,4 @@ class JobContext:
             return
         # The Pi answers a running step with whether he tapped Winston's head since the job began.
         if status == "running" and isinstance(reply, dict) and reply.get("stop") is True:
-            self.w.cancel_current("tap")
+            self.w.cancel_current(reply.get("how") or "tap")

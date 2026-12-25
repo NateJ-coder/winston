@@ -917,6 +917,28 @@ def withdraw_job(state_dir, job_id) -> bool:
     return (st.read("queue", job_id) or {}).get("state") == "done"     # the PC may have taken it just then
 
 
+def request_stop(state_dir, job_id, how: str = "whatsapp") -> str:
+    """Stop a job from away from the desk. "withdrawn": it never reached the PC. "asked": the PC has it, and
+    will stop at its next step (the gate answers the job's next progress report, as it does for a head tap).
+    "finished": nothing to stop. "unknown": no such job."""
+    st = State(state_dir)
+    job = st.read("queue", _name(job_id, "job ID"))
+    if not job:
+        return "unknown"
+    if job.get("state") == "done":
+        return "finished"
+    if withdraw_job(state_dir, job_id):
+        return "withdrawn"
+    events = Path(state_dir) / "events"
+    events.mkdir(parents=True, exist_ok=True)
+    event = {"id": uuid.uuid4().hex, "kind": "stop_requested", "at": time.time(), "device": job.get("device"),
+             "payload": {"job": job_id, "how": how}, "state": "pending"}
+    tmp = events / f".{event['id']}.tmp"
+    tmp.write_text(json.dumps(event, indent=1))
+    os.replace(tmp, events / f"{event['id']}.json")
+    return "asked"
+
+
 def device_last_seen(state_dir, device):
     """When the PC last spoke to this Pi, or None."""
     return (State(state_dir).read("checkins", _name(device, "device ID")) or {}).get("seen")
