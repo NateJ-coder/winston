@@ -15,6 +15,7 @@
   const bodyNode = $("body"), statusNode = $("status"), answersNode = $("answers"), captionNode = $("caption");
   const feed = $("feed"), feedImage = $("feedImage"), feedNote = $("feedNote"), cameraOn = $("cameraOn"), faceSeen = $("faceSeen");
   const backButton = $("back"), muteButton = $("mute"), captionsButton = $("captions"), skipButton = $("skipLine");
+  FaceMesh.attach(feed, feedImage);                 // the glowing points over his face while Winston learns it
   const m365Root = document.querySelector("[data-m365]");
 
   const UI_KEY = "winston.welcome.ui";
@@ -525,6 +526,8 @@
       return;
     }
     const faces = Number.isInteger(now.faces) ? now.faces : undefined;
+    if (faces === 1) { if (!state.posing) FaceMesh.show(now.box, "found"); else FaceMesh.show(now.box, "learning", state.posing); }
+    else if (faces !== undefined && !state.posing) FaceMesh.hide();
     if (faces === mine.faces) return;
     mine.faces = faces;
     const { badge, hint } = F.previewHint(faces);
@@ -532,9 +535,10 @@
     if (state.sub === "position") statusNode.textContent = curly(hint);
   }
   /** Closes the preview, if it is open. Safe to call any number of times. */
-  function stopPreview(message = "") {
+  function stopPreview(message = "", keepMesh = false) {
     const open = state.preview;
     state.preview = null;
+    if (!keepMesh) FaceMesh.hide();
     if (open) {
       clearInterval(open.poll);
       if (open.live) R.camera.previewStop();
@@ -549,29 +553,58 @@
   async function capture() {
     if (state.busy || faceSaved()) return faceSaved() ? verify() : undefined;
     narrator.stop();
-    stopPreview();                                   // enrollment needs the camera to itself
     state.busy = true;
+    const pause = ms => new Promise(done => setTimeout(done, ms));
+    const take = async pose => {
+      try { return await R.camera.enroll(pose); } catch (error) { return { status: "camera_unavailable", reason: String(error.message || error) }; }
+    };
+    const failed = result => {
+      const outcome = F.faceOutcome("enroll", result);
+      if (outcome.ok) return false;
+      state.busy = false; state.posing = null;
+      FaceMesh.hide();
+      trouble("enroll", outcome.instruction);
+      return true;
+    };
+    // the front shot, while he is still looking at Winston
     state.sub = "capturing";
+    state.posing = ["Front", "1 of 4"];
+    FaceMesh.phase("learning", state.posing);
     draw({ eyebrow: "recognising you", title: "Hold still for a moment", small: true, look: "feed",
       body: [make("p", { className: "support" }, make("span", { className: "working" }, "Learning your face. This takes a few seconds."))] });
-    feedNote.textContent = "Capturing…";
-    cameraOn.hidden = false;
-    let result;
-    try { result = await R.camera.enroll(); } catch (error) { result = { status: "camera_unavailable", reason: String(error.message || error) }; }
-    state.busy = false;
-    cameraOn.hidden = true;
-    feedNote.textContent = "";
+    let result = await take("front");
     if (state.stage !== "face") return;
-    const outcome = F.faceOutcome("enroll", result);
-    if (!outcome.ok) return trouble("enroll", outcome.instruction);
+    if (failed(result)) return;
+    // then the rest of it, pose by pose, with the preview live so he can see himself turn
+    narrator.say(F.HOLLYWOOD);
+    await pause(F.readingTime(F.HOLLYWOOD) * 0.7);
+    for (const [index, pose] of F.POSES.entries()) {
+      if (state.stage !== "face") return;
+      state.posing = [pose.label, `${index + 2} of 4`];
+      FaceMesh.phase("learning", state.posing);
+      draw({ eyebrow: "recognising you", title: pose.title, small: true, look: "feed",
+        body: [make("p", { className: "support" }, make("span", { className: "working" }, "Hold it there for a moment."))] });
+      narrator.say(pose.say);
+      await pause(1600);
+      result = await take(pose.id);
+      if (state.stage !== "face") return;
+      if (failed(result)) return;
+    }
+    state.posing = null;
+    state.busy = false;
     state.choices.camera = "enrolled_unverified";
     remember("face");
+    narrator.say(F.STRAIGHT);
+    await pause(F.readingTime(F.STRAIGHT) * 0.8);
+    if (state.stage !== "face") return;
     verify();
   }
   async function verify() {
     if (state.busy) return;
     narrator.stop();
-    stopPreview();
+    FaceMesh.freeze();
+    stopPreview("", true);                           // the check needs the camera to itself; the mesh stays on the last frame
+    FaceMesh.phase("checking");
     state.busy = true;
     state.sub = "verifying";
     draw({ eyebrow: "recognising you", title: "Now one fresh check", small: true, look: "feed",
@@ -585,7 +618,9 @@
     feedNote.textContent = "";
     if (state.stage !== "face") return;
     const outcome = F.faceOutcome("verify", result);
-    if (!outcome.ok) return trouble("verify", outcome.instruction);
+    if (!outcome.ok) { FaceMesh.hide(); return trouble("verify", outcome.instruction); }
+    FaceMesh.phase("known");
+    setTimeout(() => FaceMesh.hide(), 1800);
     state.choices.camera = "enrolled";
     remember("face");
     state.sub = "done";

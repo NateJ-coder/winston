@@ -111,7 +111,8 @@ const WelcomeRuntime = (() => {
     previewState() { return api("camera-preview-state"); },
     previewStop() { return connected ? api("camera-preview-stop").catch(() => {}) : Promise.resolve(); },
     /** Saves a face profile on the Pi. Only called after Craige chose "Learn my face". */
-    enroll() { return api("face-enroll", { consent: true, purpose: "enrollment" }, { timeout: 40000 }); },
+    /** One pose of his face, taken from the live preview's own frames: "front" first, then the rest. */
+    enroll(pose = "front") { return api("face-enroll", { consent: true, purpose: "enrollment", pose }, { timeout: 40000 }); },
     /** One fresh check with the Pi verifier. */
     verify() { return api("face-verify", { purpose: "authorized_retest" }, { timeout: 20000 }); },
   };

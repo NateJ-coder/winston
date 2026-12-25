@@ -47,7 +47,15 @@ const WelcomeFlow = (() => {
   const RECOGNISE = "Would you like me to recognise you when you're at your desk, so I can greet you properly?";
   const FACE_LINE = "If you’d like, I can learn your face here on Winston. Then, when you come back to your desk, a tap on my head lets me check it’s you before I speak.";
 
-  // ------------------------------------------------------------ learning his voice
+  /** After the front shot, the rest of his face: each pose has what the screen says, what Winston says, and the readout. */
+  const HOLLYWOOD = "Right, that’s the Hollywood shot. Would you mind following the prompts, so I can get the rest of your face?";
+  const POSES = [
+    { id: "left", title: "Turn a little to your left", say: "A little to your left, please.", label: "Left side" },
+    { id: "right", title: "And now to your right", say: "And now to your right.", label: "Right side" },
+    { id: "up", title: "Chin up a touch", say: "Chin up a touch. That’s it.", label: "Chin up" },
+  ];
+  const STRAIGHT = "Thank you. Now look at me straight on, for one fresh check.";
+
   /** He reads these aloud. Tongue twisters bring out more of a voice than plain sentences, and they're more fun. */
   const VOICE_LINES = [
     "Red lorry, yellow lorry, red lorry, yellow lorry, red lorry, yellow lorry.",
@@ -152,7 +160,7 @@ const WelcomeFlow = (() => {
   /** A caption needs this long on screen when there is no voice to time it. */
   const readingTime = line => Math.max(1800, Math.min(9000, 62 * String(line).length));
 
-  return { VOICE_LINES, VOICE_CHECK, voiceTrouble, STAGES, STEP, STEPS, STYLES, EXAMPLE, RECOGNISE, FACE_LINE, style, voiceChoice, greeting, text, faceOutcome, previewHint,
+  return { VOICE_LINES, VOICE_CHECK, voiceTrouble, STAGES, STEP, STEPS, STYLES, EXAMPLE, RECOGNISE, FACE_LINE, HOLLYWOOD, POSES, STRAIGHT, style, voiceChoice, greeting, text, faceOutcome, previewHint,
     topics, m365Intro, m365Result, resumeAt, next, previous, readingTime };
 })();
 if (typeof module === "object") module.exports = WelcomeFlow;

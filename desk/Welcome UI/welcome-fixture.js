@@ -127,20 +127,19 @@ const WelcomeFixture = (() => {
       if (!db.preview.active) return { active: false };
       const since = Date.now() - db.preview.started;
       const faces = since < 1500 ? 0 : scenario === "twofaces" && db.face.enrolls === 0 ? 2 : 1;
-      return { active: true, faces, exclusive: false };
+      return { active: true, faces, exclusive: false, box: faces === 1 ? [0.295, 0.307, 0.41, 0.279] : undefined };
     },
     async "camera-preview-stop"() { db.preview.active = false; keep(); return { active: false }; },
-    async "face-enroll"() {
-      if (db.preview.active) violation("enrollment started while the preview was still open");
+    async "face-enroll"(body) {
+      if (!["front", "left", "right", "up"].includes(body?.pose)) violation("enrollment without a pose");
       if (db.face.profile) violation("a second enrollment was requested after the profile was saved");
       db.face.enrolls += 1;
       keep();
       await wait(2500);
       if (scenario === "twofaces" && db.face.enrolls === 1) return { status: "multiple_faces", operation: "enroll" };
-      db.face.profile = true;
-      db.cameraRequested = true;
+      if (body.pose === "up") { db.face.profile = true; db.cameraRequested = true; }
       keep();
-      return { status: "match", operation: "enroll", reason: "Fixture profile saved; no frames were retained." };
+      return { status: "match", operation: "enroll", pose: body.pose, reason: "Fixture pose kept; no frames were retained." };
     },
     async "face-verify"() {
       if (db.preview.active) violation("verification started while the preview was still open");

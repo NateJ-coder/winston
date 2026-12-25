@@ -48,6 +48,14 @@ h1, p, dl, dd, figure { margin: 0; }
 .tag.on { top: calc(84 * var(--u)); }
 .tag.on::before { content: ""; width: .6em; height: .6em; border-radius: 50%; background: #e2654a; }
 .tag.seen { bottom: calc(26 * var(--u)); background: #3d6b33; }
+.feed .mesh { position: absolute; inset: 0; pointer-events: none; }
+.feed .readout { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(22 * var(--u)); padding: calc(8 * var(--u)) calc(14 * var(--u)); text-align: center; white-space: nowrap;
+  border: 1px solid rgb(158 204 228 / .45); border-radius: calc(8 * var(--u)); background: rgb(20 30 38 / .55); backdrop-filter: blur(6px);
+  color: var(--ivory); font-size: max(13px, 17 * var(--u)); line-height: 1.3; pointer-events: none; }
+.feed .readout b { display: block; font-weight: 600; color: #9ecce4; letter-spacing: .02em; }
+.feed .readout span { opacity: .75; font-variant-numeric: tabular-nums; }
+.feed .readout[data-phase="known"] b { color: #a4d698; }
+.feed:has(.readout:not([hidden])) .tag.seen { display: none; }     /* the readout says it */
 .surface:has(.feed:not([hidden])) .caption { display: none; }      /* while the camera preview is open, his words are already on the page */
 .arch.hide { display: none; }
 
