@@ -75,7 +75,9 @@ class Pilot(unittest.TestCase):
         job = next((self.jobs / "queue").glob("*.json"))
         waiting = json.loads(job.read_text())
         job.write_text(json.dumps(waiting | {"state": "leased", "deliveries": 1, "lease_until": time.time() + 60}))
-        self.assertIn("already has", self.message("cancel"))
+        self.assertIn("Stopping", self.message("cancel"))
+        asked = [json.loads(f.read_text()) for f in (self.jobs / "events").glob("*.json")]
+        self.assertEqual([e["kind"] for e in asked if e.get("payload", {}).get("job") == waiting["id"]], ["stop_requested"])
         self.assertIn("running", self.message("status"))
         self.assertEqual(len(list((self.jobs / "queue").glob("*.json"))), 1)
 
