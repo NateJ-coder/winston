@@ -339,7 +339,7 @@
         eyebrow: "recognising your voice",
         title: "I can also learn to recognise your voice.",
         small: true,
-        body: [support("You read six short lines aloud, and a few are tongue twisters. It takes about a minute, and it's best when the room is quiet."),
+        body: [support("You read six short lines aloud, and one more so I can check. A few are tongue twisters. It takes about a minute, and it's best when the room is quiet."),
           note("I keep no recording, only a set of numbers that describes your voice, and only on Winston. Your voice alone is never enough for banking or passwords.")],
         answers: [primary("Learn my voice", learnVoice), action("Skip for now", () => { state.choices.voiceId = "skipped"; afterVoice(); })],
       });

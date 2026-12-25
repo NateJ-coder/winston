@@ -127,6 +127,8 @@
         ? "Your sign-in is saved on this PC only."
         : "I can't see your email or calendar until you connect.";
     connect.disabled = data.working;
+    // once he is in, the button is for a second mailbox, not a step still to do
+    connect.textContent = data.accounts.some(saved => saved.state === "signed_in") ? "Add another account" : "Connect Microsoft 365";
   }
 
   async function refresh(action, body) {
