@@ -26,7 +26,7 @@
   // What each choice means to him. Anything not listed keeps Microsoft's own wording.
   const PLAIN = {
     outlook_index: "See your list of emails: who, about what, and when", outlook_read: "Read your emails",
-    outlook_draft: "Prepare drafts for you to check", outlook_send: "Send an email, after you say yes each time",
+    outlook_draft: "Prepare drafts for you to check", outlook_send: "Send an email, when you tell me to “send” it",
     calendar_read: "See your appointments: what, when and where", calendar_write: "Book meetings, after you say yes each time",
     onedrive: "Read the OneDrive folder you choose", sharepoint: "Read the SharePoint folder you choose",
     teams_chat: "Read the Teams chat you choose", teams_channel: "Read the Teams channel you choose",

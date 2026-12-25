@@ -268,10 +268,10 @@
     face(sub = "closed") {
       state.sub = sub;
       const learn = [
-        ["What I save", "One face template: a set of numbers, not a photo."],
+        ["What I save", "A set of numbers, not a photo."],
         ["Where", "Only on Winston, on your desk. Nothing goes online or to an AI service."],
         ["Deleting it", "In Settings, under Recognising your face."],
-        ["What it can do", "Help me greet you. A match never approves sending email or anything sensitive."],
+        ["What it can do", "Help me greet you. I never send an email or open anything sensitive just because I recognise your face."],
       ];
       const faceWords = {
         eyebrow: "recognising you",
@@ -290,7 +290,7 @@
             eyebrow: "the camera",
             title: "Before I open the preview",
             small: true,
-            body: [support("The picture travels from the camera on Winston, on your desk, to this screen over a private, encrypted link between the two. It isn’t recorded or saved, and nothing goes online."),
+            body: [support("The picture goes straight from the camera on Winston to this screen, over a private link. It isn’t recorded or saved, and nothing goes online."),
               note("The preview closes when you skip, leave this page, or Winston needs the camera. Opening it doesn’t save your face: that’s a separate choice.")],
             answers: [primary("Open the preview", () => { state.previewAgreed = true; openPreview(); }), action("Not now", () => skipCamera("skipped"))],
           });
@@ -340,7 +340,7 @@
         title: "I can also learn to recognise your voice.",
         small: true,
         body: [support("You read six short lines aloud, and a few are tongue twisters. It takes about a minute, and it's best when the room is quiet."),
-          note("I keep no recording, only a set of numbers that describes your voice, and only on Winston. A good recording of you could fool me, so your voice is never enough for bank papers or passwords.")],
+          note("I keep no recording, only a set of numbers that describes your voice, and only on Winston. Your voice alone is never enough for banking or passwords.")],
         answers: [primary("Learn my voice", learnVoice), action("Skip for now", () => { state.choices.voiceId = "skipped"; afterVoice(); })],
       });
     },
@@ -349,7 +349,7 @@
       const keys = selectedCapabilities();
       draw({
         eyebrow: "email and calendar",
-        title: "Shall I keep an eye on your calendar?",
+        title: "Shall I look after your email and calendar?",
         small: true,
         body: [make("p", { className: "support", id: "m365Intro" }, curly(F.m365Intro(keys))),
           !R.connected && note("Microsoft 365 can be connected when Welcome is opened from the Winston app. You can also do it later in Settings.")],
@@ -414,11 +414,11 @@
     },
 
     feedback() {
-      const line = "If something goes wrong, or you have an idea, say “Just let Nate know” and then your message. I pass it on.";
+      const line = "If something goes wrong, or you have an idea, say “Just let Nate know” and then your message. I pass your words on to Nate, and nothing else.";
       draw({
         eyebrow: "if something’s wrong",
-        title: "Just let Nate know.",
-        body: [support(line), note("You can say it in the Ask Winston box at the bottom of Today, or WhatsApp it to me.")],
+        title: "If something goes wrong",
+        body: [support(line)],
         answers: [primary("Got it", () => go("finish"))],
       });
       narrator.say(line);
@@ -592,7 +592,7 @@
     draw({
       eyebrow: "recognising you",
       title: "I recognise you.",
-      body: [support("Your face is saved on Winston. You can delete it any time in Settings, under Camera and voice privacy.")],
+      body: [support("Your face is saved on Winston. You can delete it any time in Settings, under Recognising your face.")],
       answers: [primary("Continue", () => go("voiceid"))],
     });
     narrator.say("I recognise you.");
@@ -765,7 +765,7 @@
       ["Recognising you", camera],
       state.choices.voiceId === "enrolled" && ["Your voice", voiceId],
       ["Email and calendar", microsoft],
-      state.choices.microsoft365 === "connected" && ["Your words", "“Draft” writes an email and leaves it unsent. “Send” writes it and sends it."],
+      state.choices.microsoft365 === "connected" && ["Draft or send", "“Draft” writes an email and leaves it unsent. “Send” writes it and sends it."],
       state.jotted.length > 0 && ["Your list", `${state.jotted.length} ${state.jotted.length === 1 ? "thing" : "things"} to start with`],
     ].filter(Boolean);
     $("summary").replaceChildren(...rows.map(([term, text]) => make("div", {}, make("dt", {}, term), make("dd", {}, curly(text)))));

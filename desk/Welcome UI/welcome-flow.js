@@ -44,7 +44,7 @@ const WelcomeFlow = (() => {
   }
   const text = parts => parts.filter(p => p.say).map(p => p.say).join(" ");
 
-  const RECOGNISE = "Would you like me to recognise you when you're at your desk?";
+  const RECOGNISE = "Would you like me to recognise you when you're at your desk, so I can greet you properly?";
   const FACE_LINE = "If you’d like, I can learn your face here on Winston. Then, when you come back to your desk, a tap on my head lets me check it’s you before I speak.";
 
   // ------------------------------------------------------------ learning his voice
