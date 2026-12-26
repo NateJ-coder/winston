@@ -367,7 +367,7 @@ const pages = {
         !day.folders && button("Choose a folder in Settings", () => { location.href = "/#files"; }, "link")),
       search.note && h("p", { className: "why" }, search.note),
       files.length > 0 && block(h("ul", { className: "list" }, files.map(file => h("li", {}, openRow(file.name, file.chosen ? "You opened this last time" : "", () => run("day-open", { ...file, query: search.asked, instead_of: search.insteadOf })), h("div", { className: "side" }, button("Show folder", () => run("day-open", { ...file, folder: true }), "link")), h("small", { className: "under" }, file.where))))),
-      h("p", { className: "why" }, h("a", { href: "/Lookup%20UI/lookup.html" }, "Look up a fact instead"))];
+      h("p", { className: "why" }, h("a", { href: "/Lookup%20UI/lookup.html" }, "Look something up on the web instead"))];
   },
 };
 /** "Was this right?" What he answers goes in Winston's notebook, so the next time goes better. */
@@ -498,6 +498,7 @@ document.querySelectorAll("[data-day]").forEach(b => { b.onclick = () => begin(b
 document.querySelectorAll("[data-moment]").forEach(b => { b.onclick = () => begin(dayName, b.dataset.moment); });
 $("emergency").onclick = () => { urgent = true; go("today"); };
 let lastFeedback = null;
+const LOOKUP = "/Lookup%20UI/lookup.html?q=";
 $("ask").onsubmit = async event => {
   event.preventDefault();
   const question = $("question");
@@ -524,6 +525,8 @@ $("ask").onsubmit = async event => {
     } finally { question.readOnly = false; }
     return;
   }
+  const wantsWeb = question.value.trim().match(/^(?:please )?(?:look up|google|look online for|search (?:the )?(?:web|internet|online)(?: for)?)\s+(.+)$/i);
+  if (LIVE && wantsWeb) { location.href = LOOKUP + encodeURIComponent(wantsWeb[1].slice(0, 300)); return; }
   if (LIVE) {
     // One line for everything a tap can do, for when the tap isn’t felt.
     try {
@@ -598,7 +601,8 @@ $("ask").onsubmit = async event => {
     question.value = "";
     if (page !== "today" || opened) go("today");
     const close = then => { offer = null; then?.(); draw(); };
-    offer = [h("p", {}, `I can't answer “${said}” from here yet. Ask me by voice or on WhatsApp, or:`),
+    offer = [h("p", {}, `I can't answer “${said}” from my own notes. Shall I:`),
+      button("Look it up on the web", () => { location.href = LOOKUP + encodeURIComponent(said.slice(0, 300)); }, "link"),
       button("Put it on my list", async () => { try { await api("day-add", { text: said.slice(0, 200) }); close(); await load(true); tell("It's on your list."); } catch (error) { tell(error.message); } }, "link"),
       button("Look for a file", () => { search.query = said; go("find"); find(); }, "link")];
     $("says").setAttribute("role", "status");

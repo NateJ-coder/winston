@@ -1,13 +1,28 @@
 # Winston Lookup
 
-A live first retrieval path for asking a question and checking the answer against its sources. Open
-`/Lookup%20UI/lookup.html#t=…` through the running Winston service. Winston retrieves and quotes a
-versioned Wikipedia article; the desk home screen doesn't link to it yet. Opening the page directly from
+Ask a question, get a short answer with a picture, videos and a source for every sentence. Open
+`/Lookup%20UI/lookup.html#t=…` through the running Winston service. Type "look up ..." in Ask Winston or
+Ctrl+Alt+W to arrive with the question already asked. On WhatsApp the Pi answers by itself, so it works with his PC off. Opening the page directly from
 the folder keeps the labelled saved-answer demo available.
 
 It accepts live questions, including the opening question and "Where do they live today?". If a required
 passage is absent, sources cannot be reached, or the question is not supported, it returns a clear message
 rather than guessing. The saved `sample-data.js` remains the direct-open fallback and result-contract example.
+
+## Where an answer comes from
+
+| Question | Where it goes |
+| --- | --- |
+| A plain "what is ..." | Wikipedia, quoted word for word. Free, no key (`lookup_answers.py`) |
+| Current, legal, local, about money, or nothing on Wikipedia | The whole web through Claude's web search (`lookup_web.py`). Needs the Claude key. $10 for 1,000 searches plus reading, at most 4 searches a question |
+| About his own files, mail, owners, tenants or units | Nowhere. It says so |
+
+`lookup_desk.py` chooses. A sentence or figure without a cited passage is dropped. Only the question leaves, without email
+addresses or long numbers.
+
+Pictures: Wikimedia Commons and Openverse, with credit and licence, no key. Videos: YouTube's own search when a YouTube key
+is saved in Settings; otherwise only videos the web search came across, each checked with YouTube. They play here through
+youtube-nocookie.com. Google's web and image search API is closed to new users and stops on 1 January 2027, so it isn't used.
 
 ## Files
 
@@ -34,7 +49,8 @@ A `result` has:
 
 - `id`, `question`
 - `image` (optional): `src`, `alt`, `caption`, `credit`, `url`, `licence`, `licenceUrl`, and `position` to choose which part stays when it is trimmed
-- `sources`: each with `title`, `publisher` and `url`, under a short key
+- `sources`: each with `title`, `publisher`, `url` and an optional `date`, under a short key
+- `facts` (optional): up to four figures, each with `value`, `label` and `evidence`
 - `chapters`: at least one, each with `id`, `title`, `sentences` and an optional `open`. The first shows on arrival. With only one, the chapter buttons are left out.
 - `media` (optional): any number of items
 

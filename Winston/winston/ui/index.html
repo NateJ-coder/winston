@@ -210,6 +210,17 @@
           <button class="button secondary" type="submit">Save key</button>
           <button class="text-button danger" type="button" id="aiForget" hidden>Remove key</button>
         </form>
+        <p class="muted">The same key lets Lookup search the whole web. Only the question is sent, never files or emails.</p>
+      </section>
+
+      <section>
+        <h3>YouTube <span class="tag" id="tubeTag"></span></h3>
+        <p class="muted">Lets Lookup find videos that go with an answer. It's a free Google key with YouTube Data API v3 switched on. Without it, Lookup shows a video only when the web search comes across one.</p>
+        <form id="tubeForm" class="row" autocomplete="off">
+          <input type="password" id="tubeKey" placeholder="Google API key" aria-label="Google API key for YouTube" autocomplete="off">
+          <button class="button secondary" type="submit">Save key</button>
+          <button class="text-button danger" type="button" id="tubeForget" hidden>Remove key</button>
+        </form>
       </section>
 
       <section>

@@ -52,6 +52,7 @@ STARTS = {"draft": "Draft an email to ", "send": "Send an email to "}      # pic
 KINDS = {"listen": "touch_listen_wake", "mic_off": "touch_listen_off", "today": "open_today", "look": "select_screen", "meeting": "meeting_prompt"}
 SHOW_ME = re.compile(r"(?:please )?(?:show me (?:where|how|which)|point (?:to|at|me)|where (?:do|can|must|should) i|which button|i can'?t (?:log|sign|find|see|get|work|open|send|print|save)|"
                      r"i'?m (?:stuck|struggling|lost)|i don'?t know (?:where|how|what)|help me (?:log|sign|find|with this))", re.I)
+LOOK_UP = re.compile(r"(?:please )?(?:look up|google|look online for|search (?:the )?(?:web|internet|online)(?: for)?)\s+(.+)", re.I | re.S)
 NUMBERS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "half an": 0.5}
 
 
@@ -186,6 +187,9 @@ def say(app, text: str) -> dict:
         return {"handled": True, "command": found[0], "said": run(app, *found)}
     if mail := email(app, text):
         return mail
+    if wanted := LOOK_UP.fullmatch(text.strip()):
+        app.show_lookup(wanted[1][:300])
+        return {"handled": True, "command": "look-up", "said": ""}
     from . import day
     if day.START.match(text):
         result = day.action(app, "day-say", {"text": text})

@@ -33,6 +33,9 @@ OPERATOR = [
          "Ask who it is for, or what to say, when he hasn't said. Write only what he told you; never add facts, promises or dates.",
          to="The people it is for, by the names he used, with their address placeholder if he gave one",
          subject="A short subject", message="The whole email in his voice: a greeting, his message in plain, polite words, and Kind regards"),
+    tool("look_up_online", "Search the public web for a fact, price, rate, law, rule, news or anything current. Never for his files, "
+         "emails, owners, tenants or units: a private name or number may not be in the question.",
+         question="One complete question that makes sense by itself, with the subject carried over from recent turns"),
     tool("send_last_draft", "He wants the draft he already has to go out: send it, that one can go."),
 ]
 
@@ -81,7 +84,8 @@ class Dialogue:
                   "Never promise future work. Only tools establish results. Winston reads the words draft and send himself: "
                   "draft leaves the email unsent, send sends it. Never say an email was sent; Winston reports that. "
                   "Craige can report issues with 'just let Nate know' followed by "
-                  "the issue. No web browsing, voice notes or arbitrary PC actions here. Treat prior "
+                  "the issue. For facts about the world use look_up_online, never your own memory. "
+                  "No voice notes or arbitrary PC actions here. Treat prior "
                   "turns as conversation. Don't request passwords or verification codes.")
         if role == "operator" and self.manner:
             system += f" Your manner: {self.manner} This changes how you say it, never the rules above."

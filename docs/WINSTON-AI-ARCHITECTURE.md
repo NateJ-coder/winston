@@ -339,6 +339,8 @@ Offline *speech* is not included. It would need a local speech recogniser, with 
 
 Public research does not try Wikipedia or the local model first. If the scope is unclear and private names are present, treat it as private and ask before searching publicly.
 
+Built on 26 December 2026 as `lookup_web.py`, for public questions only (see `desk/Lookup UI/NOTES.md`). One difference: a plain "what is ..." still tries Wikipedia first, because it is free and quoted exactly. Local and combined questions below are still to do.
+
 ### The tool (proposed)
 
 `research_answer` is standalone and read-only. Inputs: `question`, `scope`, `case_ref?`, `as_of?`, `period?`. It cannot open files on screen, write records, send mail or run commands.

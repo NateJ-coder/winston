@@ -48,6 +48,10 @@
 
   const VERVET = {
     id: "vervet",
+    facts: [
+      { value: "1.4 million years", label: "since they and the Dryas monkey parted", evidence: SPLIT },
+      { value: "1,800 m", label: "how high above the sea they live", evidence: PLACES },
+    ],
     question: "What is a vervet monkey, why do they look like that, and where did they come from?",
     image: {
       src: "media/vervet-graskop.jpg",

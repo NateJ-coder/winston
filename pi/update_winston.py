@@ -30,7 +30,7 @@ TOOLS = {"winston_job_gate.py": ("winston-job-gate", False), "winston_touch.py":
          "winston_jobs.py": ("winston_jobs.py", True), "winston_phone.py": ("winston_phone.py", True), "winston_voiceid.py": ("winston_voiceid.py", True),
          "passkey.py": ("passkey.py", True), "asks.py": ("asks.py", True)}
 WHATSAPP = ("winston_whatsapp.py", "whatsapp_dialogue.py", "winston_maintenance.py", "winston_jobs.py",
-            "capabilityguide.py", "coverage.json", "mailwords.py", "winston_phone.py", "passkey.py", "asks.py",
+            "capabilityguide.py", "coverage.json", "mailwords.py", "lookup_web.py", "winston_phone.py", "passkey.py", "asks.py",
             "phone.html", "phone.css", "phone.js", "phone.webmanifest", "phone-192.png", "phone-512.png")
 VOICE = ("sherpa_onnx.whl", "sherpa_onnx_core.whl", "voice-model.onnx")       # sent when the laptop has them
 GATE_USER, GROUP = "winston-worker", "winston-jobs"

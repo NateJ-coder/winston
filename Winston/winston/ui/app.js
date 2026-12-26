@@ -46,6 +46,8 @@
   $("forgetAll").onclick = async () => { if (confirm("Forget everything in my notebook?\n\nThat's what you asked for, what you told me and what I know about your day. I can't bring it back.")) { await act("notebook-forget", { all: true }, "Forgotten."); notebook(); } };
   $("aiForm").onsubmit = async (e) => { e.preventDefault(); const key = $("aiKey").value.trim(); if (!key) return; $("aiKey").value = ""; await act("ai-key", { key }, "Key saved"); };
   $("aiForget").onclick = () => confirm("Remove the Claude key from this PC?") && act("ai-key", {}, "Key removed");
+  $("tubeForm").onsubmit = async (e) => { e.preventDefault(); const key = $("tubeKey").value.trim(); if (!key) return; $("tubeKey").value = ""; await act("youtube-key", { key }, "Key saved"); };
+  $("tubeForget").onclick = () => confirm("Remove the YouTube key from this PC?") && act("youtube-key", {}, "Key removed");
   $("cameraChecks").onchange = (e) => act("camera-settings", { enabled: e.target.checked },
     e.target.checked ? "Saved. It starts once my desk unit agrees and your face is saved." : "The camera is off here. I'm telling my desk unit too.");
   $("deleteFace").onclick = () => confirm("Delete your face from Winston?") && act("camera-delete", {}, "I've asked my desk unit to delete it. I'll show here when it's done.");
@@ -248,6 +250,9 @@
     $("aiTag").textContent = s.capabilities.ai_key_saved ? "KEY SAVED" : "NO KEY";
     $("aiTag").className = "tag " + (s.capabilities.ai_key_saved ? "ok" : "warn");
     $("aiForget").hidden = !s.capabilities.ai_key_saved;
+  $("tubeTag").textContent = s.capabilities.youtube_key_saved ? "KEY SAVED" : "NO KEY";
+  $("tubeTag").className = "tag " + (s.capabilities.youtube_key_saved ? "ok" : "warn");
+  $("tubeForget").hidden = !s.capabilities.youtube_key_saved;
     const mic = s.microphone || {};
     now("micNow", mic.mode === "pinned" ? (mic.configured_device?.available ? mic.configured_device.name : "Not plugged in")
       : mic.default_device?.name || "None found", mic.mode === "pinned" && !mic.configured_device?.available ? "attention" : "");

@@ -339,6 +339,54 @@ class Pilot(unittest.TestCase):
         self.gateway.last_cycle = time.monotonic() - 301
         self.assertEqual(self.health(), 503)
 
+    # ---- looking something up, on the Pi itself
+    def ask_the_web(self, answer, question="What is the repo rate?"):
+        import winston_whatsapp
+        brain = self.gateway.dialogue = Mock(key="k")
+        brain.plan.side_effect = lambda role, history, body: ("look_up_online", {"question": question})
+        search = patch.object(winston_whatsapp.lookup_web, "search", side_effect=answer)
+        self.addCleanup(search.stop)
+        return search.start()
+
+    def finish_look_up(self):
+        self.gateway.look_up()
+        if self.gateway._looking:
+            self.gateway._looking.join(5)
+        self.gateway.send_pending()
+        return self.provider.messages.create.call_args.kwargs["body"]
+
+    FOUND = {"sources": {"s1": {"title": "Rates", "publisher": "South African Reserve Bank", "url": "https://www.resbank.co.za/rates", "date": "20 November 2026"}},
+             "chapters": [{"sentences": [{"text": "The example rate is 9.99%.", "evidence": {"source": "s1", "passage": ["9.99%"]}}]}]}
+
+    def test_a_question_for_the_web_is_answered_with_his_pc_off(self):
+        self.checkin(ago=6000)
+        search = self.ask_the_web(lambda *a, **k: self.FOUND)
+        self.assertIn("looking that up", self.message("whats the repo rate"))
+        said = self.finish_look_up()
+        self.assertIn("The example rate is 9.99%.", said)
+        self.assertIn("South African Reserve Bank, 20 November 2026: https://www.resbank.co.za/rates", said)
+        self.assertEqual(search.call_args.args, ("What is the repo rate?", "k"))
+        self.assertFalse(list((self.jobs / "queue").glob("*.json")))         # nothing was given to the PC
+        self.gateway.look_up()
+        self.assertEqual(search.call_count, 1)
+
+    def test_a_failed_look_up_is_said_and_a_private_one_is_not_sent(self):
+        search = self.ask_the_web(RuntimeError)
+        self.message("whats the repo rate")
+        self.assertIn("Something went wrong", self.finish_look_up())
+        self.ask_the_web(RuntimeError, question="Who is [email]?")
+        self.assertIn("haven’t sent it", self.message("who is jan@example.com"))
+        self.gateway.look_up()
+        self.assertEqual(search.call_count, 1)
+
+    def test_cancel_stops_a_look_up_and_nate_is_not_offered_it(self):
+        search = self.ask_the_web(lambda *a, **k: self.FOUND)
+        self.message("whats the repo rate")
+        self.assertIn("stopped looking", self.message("cancel"))
+        self.gateway.look_up()
+        search.assert_not_called()
+        self.assertIn("unavailable", self.message("whats the repo rate", "maintainer"))
+
     # ---- his PC is off
     def test_pc_off_is_said_and_a_waiting_request_can_be_dropped(self):
         brain = self.gateway.dialogue = Mock()

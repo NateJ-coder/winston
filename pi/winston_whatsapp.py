@@ -29,6 +29,14 @@ except ModuleNotFoundError:                   # in a source checkout it lives wi
     spec.loader.exec_module(mailwords)
 
 
+try:
+    import lookup_web
+except ModuleNotFoundError:
+    spec = importlib.util.spec_from_file_location("lookup_web", Path(__file__).resolve().parents[1] / "Winston" / "winston" / "lookup_web.py")
+    lookup_web = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lookup_web)
+
+
 PC_AWAY_SECONDS = 180        # the PC checks in every 20 seconds or so
 STUCK_SECONDS = 30 * 60      # after this an unfinished request no longer holds up a new one
 STALLED_SECONDS = 300        # the health check fails when the message loop has been silent this long
@@ -96,6 +104,9 @@ class WhatsappStore:
             db.execute("CREATE TABLE IF NOT EXISTS dialogue_plans (sid TEXT PRIMARY KEY, plan TEXT NOT NULL)")
             # What he asked while his PC was off, kept here on the Pi. waiting: PC off. started: PC back, not finished.
             # done: he has been told the outcome. sent: a draft from here that has since gone.
+            # Questions for the web. The Pi answers these itself, so they work with his PC off.
+            db.execute("""CREATE TABLE IF NOT EXISTS lookups (sid TEXT PRIMARY KEY, sender TEXT NOT NULL, role TEXT NOT NULL,
+                       question TEXT NOT NULL, state TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, asked REAL NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS saved_requests (job_id TEXT PRIMARY KEY, sender TEXT NOT NULL,
                           role TEXT NOT NULL, state TEXT NOT NULL, asked REAL NOT NULL, finished REAL)""")
 
@@ -155,10 +166,13 @@ class WhatsappGateway:
             maintenance.install(db)
             db.execute("UPDATE inbound SET state='queued' WHERE state='processing'")
             db.execute("UPDATE outbox SET state='outcome_unknown' WHERE state='submitting'")
+            db.execute("UPDATE lookups SET state='queued' WHERE state='running'")
+            db.execute("DELETE FROM lookups WHERE state IN ('done','stopped') AND asked<?", (time.time() - 7 * 86400,))
         self._next_maintenance = 0
         self._failures = {}
         self.last_cycle = None     # set once the message loop runs
         self._lock = threading.Lock()
+        self._looking = None       # the thread that is searching the web
 
     def _install_contacts(self):
         configured = {item["role"]: item for item in self.contacts.get("contacts", [])}
@@ -566,10 +580,16 @@ class WhatsappGateway:
                                    "the conversation service is unavailable") if item["role"] == "operator" else ""
             return ("My conversation service is temporarily unavailable. You can still text status or cancel. "
                     + alert)
-        if item["role"] != "operator" or name not in {"search_files", "prepare_azores_draft", "change_preference", "write_email", "send_last_draft"}:
+        if item["role"] != "operator" or name not in {"search_files", "prepare_azores_draft", "change_preference", "write_email", "send_last_draft", "look_up_online"}:
             return "That action is unavailable on this WhatsApp channel."
         if name == "send_last_draft":
             return self._send_last(db, item, conversation)
+        if name == "look_up_online":
+            if re.search(r"\[(?:email|number|key)", args["question"]):
+                return "That has a private address or number in it, so I haven’t sent it to the web. Please ask me again without it."
+            db.execute("INSERT OR IGNORE INTO lookups(sid,sender,role,question,state,asked) VALUES(?,?,?,?,'queued',?)",
+                       (item["sid"], item["sender"], item["role"], args["question"], time.time()))
+            return "I’m looking that up now. It can take up to a minute."
         if busy := self._still_busy(db, conversation):
             return busy
         root = os.environ.get("WINSTON_WHATSAPP_ROOT", "work-documents")
@@ -772,6 +792,9 @@ class WhatsappGateway:
                 reply = "Your maintenance channel is available for Winston feedback and service reports."
             elif lower == "status":
                 reply = self._status_reply(db, item, conversation)
+            elif lower in CANCELS and db.execute("UPDATE lookups SET state='stopped' WHERE sender=? AND state IN ('queued','running')",
+                                                 (item["sender"],)).rowcount:
+                reply = "I’ve stopped looking that up."
             elif lower in CANCELS:
                 reply = self._cancel(db, item, conversation, everything=lower in CANCELS[2:])
             elif "azores" in lower and "report" in lower and (busy := self._still_busy(db, conversation)):
@@ -833,6 +856,33 @@ class WhatsappGateway:
         if status["state"] == "partial" or (result.get("coverage") or {}).get("complete") is False:
             message += " Some files could not be checked."
         return message
+
+    def look_up(self):
+        """One question at a time, beside the message loop, so a slow search never holds up his next message."""
+        if self._looking and self._looking.is_alive():
+            return
+        with self.store.connect() as db:
+            row = db.execute("SELECT * FROM lookups WHERE state='queued' ORDER BY asked,rowid LIMIT 1").fetchone()
+            if not row:
+                return
+            db.execute("UPDATE lookups SET state='running',tries=tries+1 WHERE sid=?", (row["sid"],))
+        self._looking = threading.Thread(target=self._look_up, args=(dict(row),), daemon=True)
+        self._looking.start()
+
+    def _look_up(self, row):
+        try:
+            if row["tries"] >= 2:                          # it stopped the service twice; don't let it happen again
+                raise lookup_web.SearchFailed("I couldn’t finish looking that up. Please try asking it another way.")
+            found = lookup_web.search(row["question"], self.dialogue.key, model=os.environ.get("WINSTON_LOOKUP_MODEL", lookup_web.MODEL))
+            reply = lookup_web.as_text(found) if found else "I searched the web and found nothing that clearly answers that, so I’d rather not guess."
+        except lookup_web.SearchFailed as problem:
+            reply = str(problem)
+        except Exception as error:
+            print("WhatsApp lookup failed:", type(error).__name__, flush=True)
+            reply = "Something went wrong while I was looking that up. Please ask me again."
+        with self.store.connect() as db:
+            if db.execute("UPDATE lookups SET state='done' WHERE sid=? AND state='running'", (row["sid"],)).rowcount:      # he may have stopped it
+                self._queue_reply(db, row["sender"], row["role"], reply)
 
     def pc_watch(self):
         """Tell him when his PC goes off with something still to do, and again when it is back and starting on it.
@@ -1013,10 +1063,10 @@ class WhatsappGateway:
         """Each stage stands alone: a fault in one must never stop the others, or end the loop."""
         while not stop.is_set():
             self.last_cycle = time.monotonic()
-            stages = [self.process_one, self.pc_watch, self.complete_jobs, self.incident_followups, self.send_pending]
+            stages = [self.process_one, self.look_up, self.pc_watch, self.complete_jobs, self.incident_followups, self.send_pending]
             if time.monotonic() >= self._next_maintenance:
                 self._next_maintenance = time.monotonic() + 60
-                stages[4:4] = [lambda: maintenance.accept_desk_notes(self, time.time()),
+                stages[5:5] = [lambda: maintenance.accept_desk_notes(self, time.time()),
                                lambda: maintenance.report_tick(self, time.time())]
             for stage in stages:
                 try:

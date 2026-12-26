@@ -1,4 +1,4 @@
-// Live answers, when this page is opened from Winston. The service looks them up: Winston/winston/lookup_answers.py.
+// Live answers, when this page is opened from Winston. The service looks them up: Winston/winston/lookup_desk.py.
 // Opened any other way there is no service, so the labelled demo in sample-data.js stays.
 (() => {
   const given = new URLSearchParams(location.hash.slice(1)).get("t");
@@ -11,8 +11,9 @@
 
   window.LookupSource = {
     label: "",
-    /** lookup.html?q=… opens with that question. */
-    opening: new URLSearchParams(location.search).get("q") || "What is a vervet monkey, why do they look like that, and where did they come from?",
+    /** lookup.html?q=… opens with that question. Without one, the page waits for him: a search may cost money. */
+    opening: new URLSearchParams(location.search).get("q") || "",
+    examples: ["What is the repo rate now?", "What does the CSOS do?", "How does a heat pump work?"],
     suggestions: result => result.suggestions || [],
     async ask(question, previous) {
       let response;
@@ -20,8 +21,8 @@
         response = await fetch("/api/lookup-ask", {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-Winston-Token": token },
-          body: JSON.stringify({ question, previous }),
-          signal: AbortSignal.timeout(60_000),
+          body: JSON.stringify({ question, previous: previous?.id }),
+          signal: AbortSignal.timeout(150_000),
         });
       } catch {
         return { message: "Winston isn't answering. Check that it's running, then open Lookup from its window again." };

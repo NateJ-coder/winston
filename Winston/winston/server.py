@@ -10,9 +10,9 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
-from . import APP_VERSION, audio, browserai, day, fileindex, hello, itshim, lookup_answers as lookup, navindex, notebook, ocr, paths, practice, preferences, quiet, screenoverlay, sshtools, touch, winutil
+from . import APP_VERSION, audio, browserai, day, fileindex, hello, itshim, lookup_desk, navindex, notebook, ocr, paths, practice, preferences, quiet, screenoverlay, sshtools, touch, winutil
 from .fixtures import create_sample_folder
 from .jobs import azores
 from .outlook import Outlook, ConnectionProblem, MAILBOX
@@ -41,6 +41,7 @@ class App:
         self.outlook = Outlook(paths.data_dir() / "outlook")
         self.appointments = day.Appointments(self.outlook)
         self.hello = hello.Hello()
+        self.lookup = lookup_desk.Desk()
 
     # ---------------------------------------------------------------- window
     def url(self):
@@ -70,6 +71,10 @@ class App:
             return self.show_today()
         winutil.focus_window(hwnds[0])
         return "focused"
+
+    def show_lookup(self, question=""):
+        winutil.launch_window(f"http://127.0.0.1:{self.server.server_address[1]}/Lookup%20UI/lookup.html?q={quote(question)}#t={self.token}")
+        self.worker.event("Lookup opened")
 
     def show_today(self):
         return self.show_window()
@@ -144,7 +149,7 @@ class App:
                 "screen_analysis_enabled": bool(cfg.get("screen_analysis_enabled", False)),
                 "vision_provider_configured": bool(cfg.get("vision_provider_url", "")),
                 "screen_ai_enabled": bool(cfg.get("screen_ai_enabled", False)),
-                "ai_key_saved": browserai.key_saved(),
+                "ai_key_saved": browserai.key_saved(), "youtube_key_saved": lookup_desk.youtube_key_saved(),
                 "helper_enabled": bool(cfg.get("helper_enabled", True)),
                 "interaction_channels": ["winston_ui", "whatsapp"],
             },
@@ -341,6 +346,12 @@ class App:
             except ValueError as exc:
                 return {"error": str(exc)}
             w.event("Claude key saved" if body.get("key") else "Claude key removed")
+        elif name == "youtube-key":
+            try:
+                lookup_desk.save_youtube_key(str(body.get("key") or "")) if body.get("key") else lookup_desk.forget_youtube_key()
+            except ValueError as exc:
+                return {"error": str(exc)}
+            w.event("YouTube key saved" if body.get("key") else "YouTube key removed")
         elif name == "mute":
             muted = bool(body.get("muted"))
             cfg.set("winston_muted", muted)
@@ -453,7 +464,7 @@ class App:
             previous_is_result = isinstance(previous, dict) and len(previous) <= 100
             if previous is not None and not (previous_is_id or previous_is_result):
                 return {"message": "The previous Lookup answer is not available. Ask the opening question again."}
-            return lookup.ask(question, previous)
+            return self.lookup.ask(question, previous)
         elif name == "quit":
             self.quit_requested.set()
         elif name == "show":
@@ -666,7 +677,7 @@ class App:
                 self.send_header("Content-Security-Policy",
                                  "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
                                  "img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
-                                 "connect-src 'self' blob:")
+                                 "connect-src 'self' blob:; frame-src 'self' https://www.youtube-nocookie.com")
                 try:
                     self.end_headers()
                     self.wfile.write(data)

@@ -25,7 +25,7 @@
       make("h2", {}, "What the source says"),
       make("blockquote", {}, ...[].concat(evidence.passage).map(part => make("p", {}, `“${part}”`))),
       evidence.note && make("p", { className: "note" }, evidence.note),
-      make("div", { className: "from" }, make("strong", {}, from.publisher), make("p", {}, from.title), web(from.url) ? link("Open the source", from.url) : ""),
+      make("div", { className: "from" }, make("strong", {}, from.publisher), make("p", {}, from.title), from.date && make("p", {}, `Page dated ${from.date}`), web(from.url) ? link("Open the source", from.url) : ""),
       make("button", { type: "button", className: "close", "aria-label": "Close the evidence", onclick: () => closeEvidence() }));
     return card;
   }
@@ -84,6 +84,18 @@
   }
 
   // ---------------------------------------------------------------- answer
+  /** At a glance: each figure has its own source, opened the same way as a sentence's. */
+  function drawFacts(result, numbers) {
+    const facts = (result.facts || []).filter(fact => result.sources[fact.evidence?.source]).slice(0, 4);
+    return facts.length ? make("div", { className: "facts", role: "group", "aria-label": "At a glance" }, ...facts.map((fact, n) => {
+      const from = result.sources[fact.evidence.source], number = numbers.get(fact.evidence.source);
+      const marker = make("button", { type: "button", className: "marker", "aria-expanded": "false", "aria-label": `Source ${number}, ${from.publisher}: show the evidence for ${fact.value}` }, String(number));
+      const tile = make("div", { className: "sentence fact" }, make("span", { className: "words" }, make("strong", {}, fact.value), make("span", { className: "label" }, fact.label), marker));
+      marker.onclick = () => openEvidence(marker, tile, () => evidenceCard(fact.evidence, from, number, `evidence-fact-${n}`));
+      return tile;
+    })) : "";
+  }
+
   function drawPanel(result, chapter, numbers) {
     const panel = make("div", { className: "panel", id: `panel-${chapter.id}` });
     chapter.sentences.forEach((item, n) => {
@@ -106,8 +118,8 @@
   function drawSources(result, chapter, numbers) {
     const used = [...new Set(chapter.sentences.filter(s => s.evidence && result.sources[s.evidence.source]).map(s => s.evidence.source))];
     return used.length ? [make("h2", {}, used.length === 1 ? "Source" : "Sources"), make("ul", {}, ...used.map(key => {
-      const { publisher, title, url } = result.sources[key];
-      return make("li", {}, make("strong", {}, String(numbers.get(key))), make("div", {}, link(publisher, url), make("small", {}, title)));
+      const { publisher, title, url, date } = result.sources[key];
+      return make("li", {}, make("strong", {}, String(numbers.get(key))), make("div", {}, link(publisher, url), make("small", {}, title), date && make("small", {}, date)));
     }))] : [];
   }
 
@@ -146,7 +158,7 @@
     const turn = turns[at], { result } = turn, { image, chapters } = result;
     opened = null;
     const numbers = new Map();
-    chapters.forEach(c => c.sentences.forEach(s => { const key = s.evidence?.source; if (result.sources[key] && !numbers.has(key)) numbers.set(key, numbers.size + 1); }));
+    [...chapters.flatMap(c => c.sentences), ...(result.facts || [])].forEach(s => { const key = s.evidence?.source; if (result.sources[key] && !numbers.has(key)) numbers.set(key, numbers.size + 1); });
 
     const panels = chapters.map(chapter => drawPanel(result, chapter, numbers));
     const sources = make("aside", { className: "sources", "aria-label": "Sources" });
@@ -175,9 +187,9 @@
 
     const subject = image ? make("figure", { className: "subject" }, crop(make("img", { src: image.src, alt: image.alt }), image),
       make("figcaption", {}, image.caption, make("small", {}, "Photo: ", ...credit(image)))) : null;
-    const reading = make("div", { className: "reading" }, subject,
-      make("div", { className: "answer" }, tabs.length ? make("div", { className: "chapters", role: "tablist", "aria-label": "Chapters" }, ...tabs) : "", make("div", { className: "panels" }, ...panels)), sources);
-    if (!image) reading.style.gridTemplateColumns = beside.matches ? "minmax(0, 1fr) var(--evidence)" : "minmax(0, 1fr)";
+    const reading = make("div", { className: image ? "reading" : "reading plain" },
+      make("div", { className: "answer" }, drawFacts(result, numbers), tabs.length ? make("div", { className: "chapters", role: "tablist", "aria-label": "Chapters" }, ...tabs) : "", make("div", { className: "panels" }, ...panels)), subject, sources);
+    $("room").replaceChildren(...(image ? [make("img", { src: image.src, alt: "" })] : []));       // the subject lights the room
     $("answer").replaceChildren(...[reading, drawMedia(result.media)].filter(Boolean));
     choose(turn.chapter);
 
@@ -185,6 +197,7 @@
     document.title = `${result.question} Winston Lookup`;
     $("back").hidden = at === 0;
     if (at) $("back").textContent = `Back to “${turns[at - 1].result.question}”`;
+    document.querySelector("label[for=followup]").textContent = "Ask a follow-up";
     $("suggestions").replaceChildren(...source.suggestions(result).map(text => make("button", { type: "button", onclick: () => ask(text) }, text)));
     $("reply").textContent = "";
   }
@@ -195,10 +208,13 @@
     if (!question) return $("followup").focus();
     const mine = ++asking;
     const slow = setTimeout(() => { $("reply").textContent = "Looking it up…"; }, 300);
+    const longer = setTimeout(() => { $("reply").textContent = "Searching the web and checking the sources. This can take up to a minute."; }, 6000);
+    if (at < 0) $("question").textContent = question;
     let answer;
     try { answer = await source.ask(question, turns[at]?.result); }
     catch { answer = { message: "I couldn't look that up just now. Please try again." }; }
     clearTimeout(slow);
+    clearTimeout(longer);
     if (mine !== asking) return;             // he has asked something else, or gone back
     if (!answer.result) { $("reply").textContent = answer.message; return; }
     const first = at < 0;
@@ -230,5 +246,11 @@
 
   $("label").textContent = source.label;
   $("label").hidden = !source.label;
-  ask(source.opening);
+  if (source.opening) ask(source.opening);
+  else {
+    $("question").textContent = "What would you like to know?";
+    document.querySelector("label[for=followup]").textContent = "Your question";
+    $("suggestions").replaceChildren(...(source.examples || []).map(text => make("button", { type: "button", onclick: () => ask(text) }, text)));
+    $("followup").focus();
+  }
 })();
