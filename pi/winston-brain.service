@@ -1,0 +1,31 @@
+[Unit]
+Description=Winston's local model, on this Pi only
+After=local-fs.target
+
+[Service]
+Type=simple
+User=winston-brain
+Group=winston-brain
+WorkingDirectory=/opt/winston/brain/current
+Environment=LD_LIBRARY_PATH=/opt/winston/brain/current/llama
+ExecStart=/opt/winston/brain/current/llama/llama-server -m /opt/winston/brain/current/model.gguf --host 127.0.0.1 --port 8791 --ctx-size 8192 --parallel 2 --threads 3 --predict 512 --cache-ram 0 --jinja --reasoning-budget 0
+Restart=on-failure
+RestartSec=10
+Nice=5
+MemoryMax=@MEMORY@
+MemorySwapMax=0
+OOMScoreAdjust=600
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target
