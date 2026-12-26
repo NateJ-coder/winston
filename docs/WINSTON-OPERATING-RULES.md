@@ -506,3 +506,16 @@ What this document said was missing, and what is true now.
 - **Still open**: M2 (a capture or window request interrupted by a restart runs again); M3 (`Tasks.add` and `create_action` default to owed); M6 and M7 (one approval rule and "which one?" live only in the proposal `docs/tool-proposals/conversation.py`, not in the WhatsApp dialogue or the desk); M8 (a request with no ID gets a random one); M9 (`bandwidth_test` fetches any URL it is given); M16 (`screen_summary_note` always opens Notepad); incidents as records, and the review queue for proactive drafts, do not exist; nothing checks an AI-written answer against its citations.
 - **Not yet one brain**: WhatsApp talks through Claude; the typed Ask Winston box and spoken requests at the desk go through the command and job paths and not the same dialogue. Decided for the next piece of work.
 - **Live listening at the desk**: his voice can be learned and checked (`pi/winston_voiceid.py`), and the desk unit speaks (`pi/winston_voice_service.py`); the chain from the microphones to a wake word to a request has not been proven end to end.
+
+## When his PC is off (26 December 2026)
+
+Decided by Nathan: the Pi answers for the PC, keeps the requests, and they run by themselves when the PC is back.
+
+- A request on WhatsApp or the phone page while the PC is off gets one reply saying so, and is saved on the Pi (`saved_requests` in `whatsapp.sqlite`, and the job in `queue/`). A restart of the Pi loses nothing. Up to ten are kept.
+- If the PC goes off with something unfinished, he is told once. A PC that is only busy gets ten minutes before it counts as gone.
+- The PC asks the Pi for work as soon as it connects, oldest request first. He gets one "back on" message, then each result with the request it belongs to.
+- "status" lists what is saved. "cancel" drops the last one, "cancel all" drops everything.
+- A "send" older than 12 hours is not sent. The email becomes a draft and he is asked (`writemail.FRESH`).
+- With several drafts ready, "send it" asks which one.
+- **Limit**: WhatsApp allows free messages only for 24 hours after he last wrote. After a longer gap the "back on" message and the results wait until he writes again, unless a template for `job_completed` is approved (`WINSTON_TEMPLATE_JOB_COMPLETED`).
+- **Code**: `pi/winston_whatsapp.py` `pc_watch`, `_track`, `_open`; `pi/winston_job_gate.py` `_next_job`. Tests: `test_whatsapp_pilot.py`.

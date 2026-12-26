@@ -42,6 +42,7 @@ class Pilot(unittest.TestCase):
         self.addCleanup(self.http.server_close)
         self.addCleanup(self.http.shutdown)
         self.counter = 0
+        self.checkin()                     # his PC is on, unless a test says otherwise
 
     def checkin(self, ago=0):
         folder = self.jobs / "checkins"
@@ -344,18 +345,168 @@ class Pilot(unittest.TestCase):
         brain.plan.side_effect = lambda role, history, body: ("search_files", {"query": body})
         self.checkin(ago=600)
         self.assertIn("looks off", self.message("levy statement"))
-        self.assertIn("Text cancel", self.message("another thing"))
+        self.assertIn("I’ve saved the search for “another thing”", self.message("another thing"))
+        self.assertIn("I still have the search for “levy statement” saved", self.message("cancel"))
         self.assertIn("Cancelled", self.message("cancel"))
+        self.assertIn("nothing", self.message("cancel").replace("no pending", "nothing"))
         self.assertEqual(self.gateway.complete_jobs(), 0)
         self.checkin()
         answer = self.message("another thing")
         self.assertIn("on your PC", answer)
         states = sorted(json.loads(p.read_text())["state"] for p in (self.jobs / "queue").glob("*.json"))
-        self.assertEqual(states, ["done", "queued"])
+        self.assertEqual(states, ["done", "done", "queued"])
         self.assertIn("still tracking", self.message("a third thing"))
         with self.gateway.store.connect() as db:
             db.execute("UPDATE conversations SET updated=updated-1900")
         self.assertIn("on your PC", self.message("a third thing"))
+
+    def sent(self):
+        """Everything he has been sent, in order."""
+        self.gateway.send_pending()
+        return [c.kwargs.get("body", "") for c in self.provider.messages.create.call_args_list]
+
+    def pc(self):
+        from winston_job_gate import Gate
+        return Gate(self.jobs, "fixture")
+
+    def do_next(self, gate, status="completed", message=None, **result):
+        """The PC collects one job and reports how it went."""
+        job = gate.handle({"op": "poll", "wait": 0})["job"]
+        gate.handle({"op": "result", "id": job["id"], "status": status, "message": message, "result": result})
+        return job
+
+    def test_requests_wait_for_the_pc_and_run_in_order_when_it_is_back(self):
+        brain = self.gateway.dialogue = Mock()
+        brain.plan.side_effect = lambda role, history, body: ("search_files", {"query": body})
+        self.checkin(ago=600)
+        asked = ["levy statement", "roof quote", "Genesis letter", "insurance schedule"]
+        for text in asked:
+            reply = self.message(text)
+            self.assertIn("looks off", reply)
+            self.assertIn("as soon as the PC is back", reply)
+        for text in asked:
+            self.assertIn(text, self.message("status"))
+        self.gateway.pc_watch()
+        self.assertEqual(len(self.sent()), 8, "he has been told once per request; the watch adds nothing")
+        # The Pi restarts while the PC is still off: the list is on its storage.
+        self.gateway = WhatsappGateway(state_dir=self.jobs, private_dir=self.gateway.private_dir,
+                                       contact_file=self.gateway.private_dir.parent / "contacts.json", public_base_url=self.base,
+                                       auth_token="fixture", sender=self.gateway.sender, transport=self.gateway.transport, device="fixture")
+        gate = self.pc()
+        first = gate.handle({"op": "poll", "wait": 0})["job"]
+        self.gateway.pc_watch(); self.gateway.pc_watch()
+        back = [m for m in self.sent() if "back on" in m]
+        self.assertEqual(len(back), 1)
+        self.assertIn("4 things you asked for", back[0])
+        gate.handle({"op": "result", "id": first["id"], "status": "completed", "result": {"candidates": []}})
+        done = [first] + [self.do_next(gate, candidates=[]) for _ in asked[1:]]
+        self.assertEqual([job["params"]["description"] for job in done], asked, "in the order he asked")
+        self.assertIsNone(gate.handle({"op": "poll", "wait": 0})["job"])
+        self.gateway.complete_jobs(); self.gateway.complete_jobs()
+        results = [m for m in self.sent() if "Your search returned" in m]
+        self.assertEqual(len(results), 4)
+        for text, message in zip(asked, results):
+            self.assertTrue(message.startswith(f"Search for “{text}”: "), message)
+        self.assertIn("completed", self.gateway._status_reply(*self.asking()))
+
+    def asking(self):
+        db = self.gateway.store.connect()
+        opened = db.__enter__()
+        self.addCleanup(lambda: db.__exit__(None, None, None))
+        item = {"sender": self.roles["operator"], "role": "operator"}
+        return opened, item, self.gateway._conversation(opened, item)
+
+    def test_pc_goes_off_after_he_asked(self):
+        brain = self.gateway.dialogue = Mock()
+        brain.plan.side_effect = lambda role, history, body: ("search_files", {"query": body})
+        self.checkin()
+        self.assertIn("on your PC", self.message("levy statement"))
+        self.gateway.pc_watch()
+        self.assertEqual(len(self.sent()), 1)
+        self.checkin(ago=600)
+        self.gateway.pc_watch(); self.gateway.pc_watch()
+        self.assertEqual(len(self.sent()), 2)
+        self.assertIn("went off before it finished the search for “levy statement”", self.sent()[-1])
+        self.assertIn("I’ve saved", self.message("roof quote"))          # the first is kept as well
+        self.checkin()
+        self.gateway.pc_watch()
+        self.assertIn("2 things", self.sent()[-1])
+
+    def test_a_busy_pc_is_not_called_off(self):
+        brain = self.gateway.dialogue = Mock()
+        brain.plan.side_effect = lambda role, history, body: ("search_files", {"query": body})
+        self.checkin()
+        self.message("levy statement")
+        self.pc().handle({"op": "poll", "wait": 0})
+        self.checkin(ago=400)                          # quiet for a while, in the middle of a long step
+        self.assertEqual(self.gateway.pc_watch(), 0)
+        self.checkin(ago=700)
+        self.assertEqual(self.gateway.pc_watch(), 1)
+
+    def test_cancel_all_and_the_limit(self):
+        brain = self.gateway.dialogue = Mock()
+        brain.plan.side_effect = lambda role, history, body: ("search_files", {"query": body})
+        self.checkin(ago=600)
+        for n in range(10):
+            self.assertIn("I’ve saved", self.message(f"file number {n}"))
+        self.assertIn("already have 10", self.message("one more"))
+        self.assertEqual(self.message("cancel all"), "Cancelled all 10.")
+        self.checkin()
+        self.assertIsNone(self.pc().handle({"op": "poll", "wait": 0})["job"])
+        self.assertEqual(self.gateway.pc_watch(), 0)
+        self.assertIn("no WhatsApp job", self.message("status"))
+
+    def test_cancel_a_job_the_pc_had_started_before_it_went_off(self):
+        brain = self.gateway.dialogue = Mock()
+        brain.plan.side_effect = lambda role, history, body: ("search_files", {"query": body})
+        self.checkin()
+        self.message("levy statement")
+        gate = self.pc()
+        job = gate.handle({"op": "poll", "wait": 0})["job"]
+        self.checkin(ago=700)
+        self.assertIn("won’t carry on", self.message("cancel"))
+        self.assertEqual(self.gateway.pc_watch(), 0)
+        # Back on, the PC picks its own unfinished job up first, and is told to stop at its first step.
+        self.assertTrue(gate.handle({"op": "progress", "id": job["id"], "status": "running", "text": "Reading"})["stop"])
+
+    def test_stopping_from_whatsapp_is_not_called_stopping_at_the_desk(self):
+        brain = self.gateway.dialogue = Mock()
+        brain.plan.side_effect = lambda role, history, body: ("search_files", {"query": body})
+        self.checkin()
+        self.message("levy statement")
+        gate = self.pc()
+        job = gate.handle({"op": "poll", "wait": 0})["job"]
+        self.assertIn("Stopping", self.message("cancel"))
+        gate.handle({"op": "result", "id": job["id"], "status": "cancelled", "message": "Done before that: Reading. Stopped at your request."})
+        self.gateway.complete_jobs()
+        self.assertIn("Done before that: Reading", self.sent()[-1])
+
+    def test_emails_saved_while_the_pc_was_off(self):
+        brain = self.gateway.dialogue = Mock()
+        people = {"antonio": "Antonio", "sulize": "Sulize"}
+        def plan(role, history, body):
+            if body.casefold().startswith("send it"):
+                return "send_last_draft", {}
+            name = next(n for key, n in people.items() if key in body.casefold())
+            return "write_email", {"to": name, "subject": "", "message": "the plumber comes on Friday"}
+        brain.plan.side_effect = plan
+        self.checkin(ago=600)
+        now = self.message("Send an email to Antonio saying the plumber comes on Friday")
+        self.assertIn("I’ve saved the email to Antonio", now)
+        self.assertIn("12 hours", now)
+        self.assertNotIn("sending it now", now)
+        self.assertEqual(self.message("cancel"), "Cancelled. It hadn’t reached your PC.")
+        for name in people.values():
+            self.assertIn("won’t be sent until", self.message(f"Draft an email to {name} saying the plumber comes on Friday"))
+        gate = self.pc()
+        jobs = [self.do_next(gate, draft_file="x.eml", recipient=f"{name.lower()}@example.test", headline=f"Draft for {name}.", sent=False)
+                for name in people.values()]
+        self.gateway.complete_jobs()
+        self.assertEqual(self.sent()[-2:], ["Draft for Antonio.", "Draft for Sulize."])
+        self.assertIn("Which one", self.message("send it"))
+        self.assertIsNone(gate.handle({"op": "poll", "wait": 0})["job"], "nothing goes until he says which")
+        self.assertIn("Sending it now", self.message("send it to Antonio"))
+        self.assertEqual(gate.handle({"op": "poll", "wait": 0})["job"]["params"]["from_job"], jobs[0]["id"])
 
     def test_any_year_works_without_the_conversation_service(self):
         self.message("Find the Azores report")

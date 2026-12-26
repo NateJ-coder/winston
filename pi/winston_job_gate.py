@@ -74,7 +74,8 @@ class Gate:
         self._write(self.dir / "checkins" / f"{self.device}.json", {"device": self.device, "seen": time.time()})
 
     def _next_job(self):
-        now = time.time()
+        """The oldest request that is ready, so what he asked while his PC was off is done in the order he asked it."""
+        now, ready = time.time(), []
         for f in sorted((self.dir / "queue").glob("*.json")):
             written = f.stat().st_mtime_ns
             if self._finished.get(f.name) == written:
@@ -92,12 +93,8 @@ class Gate:
                 self._finished[f.name] = written
                 continue
             if j["state"] == "queued" or (j["state"] == "leased" and j.get("lease_until", 0) < now):
-                j["state"] = "leased"
-                j["lease_until"] = now + LEASE_SECONDS
-                j["leased_at"] = now
-                j["deliveries"] = j.get("deliveries", 0) + 1
-                self._write(f, j)
-                return {"id": j["id"], "kind": j["kind"], "params": j["params"]}
+                ready.append((j.get("submitted", 0), f.name, f, j, j["params"]))
+                continue
             reply_path = self.dir / "replies" / f"{j['id']}.json"
             if j["state"] == "leased" and reply_path.exists():
                 reply = json.loads(reply_path.read_text())
@@ -111,12 +108,13 @@ class Gate:
                         reply_id=reply.get("id"),
                         action=reply.get("action"),
                     )
-                    j["lease_until"] = now + LEASE_SECONDS
-                    j["leased_at"] = now
-                    j["deliveries"] = j.get("deliveries", 0) + 1
-                    self._write(f, j)
-                    return {"id": j["id"], "kind": j["kind"], "params": params}
-        return None
+                    ready.append((j.get("submitted", 0), f.name, f, j, params))
+        if not ready:
+            return None
+        _, _, f, j, params = min(ready, key=lambda row: row[:2])
+        j.update(state="leased", lease_until=now + LEASE_SECONDS, leased_at=now, deliveries=j.get("deliveries", 0) + 1)
+        self._write(f, j)
+        return {"id": j["id"], "kind": j["kind"], "params": params}
 
     def _own_job(self, msg: dict):
         """Queue file and job for an ID reported by this device, or (None, None)."""

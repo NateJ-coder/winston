@@ -898,7 +898,7 @@ def job_status(state_dir, job_id):
     audit = st.read("audit", job_id)
     if audit:
         out["case_audit"] = audit
-    for k in ("source_job", "selected"):
+    for k in ("source_job", "selected", "stop_requested"):
         if k in job:
             out[k] = job[k]
     if res:

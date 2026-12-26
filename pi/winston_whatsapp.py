@@ -34,6 +34,9 @@ STUCK_SECONDS = 30 * 60      # after this an unfinished request no longer holds 
 STALLED_SECONDS = 300        # the health check fails when the message loop has been silent this long
 MAX_BODY = 1500              # Twilio refuses WhatsApp text over 1600 characters
 FINISHED = ("completed", "partial", "failed", "rejected", "cancelled")
+CANCELS = ("cancel", "stop that", "cancel all", "cancel everything")
+GONE_MID_JOB_SECONDS = 600   # a PC that is busy can be quiet for a while; after this it has gone off in the middle
+MOST_SAVED = 10              # requests kept for when his PC is back
 LOST = "I’ve lost track of your last request, so please ask me again."
 
 
@@ -91,6 +94,10 @@ class WhatsappStore:
             if "content_sid" not in columns:
                 db.execute("ALTER TABLE outbox ADD COLUMN content_sid TEXT")
             db.execute("CREATE TABLE IF NOT EXISTS dialogue_plans (sid TEXT PRIMARY KEY, plan TEXT NOT NULL)")
+            # What he asked while his PC was off, kept here on the Pi. waiting: PC off. started: PC back, not finished.
+            # done: he has been told the outcome. sent: a draft from here that has since gone.
+            db.execute("""CREATE TABLE IF NOT EXISTS saved_requests (job_id TEXT PRIMARY KEY, sender TEXT NOT NULL,
+                          role TEXT NOT NULL, state TEXT NOT NULL, asked REAL NOT NULL, finished REAL)""")
 
     @contextmanager
     def connect(self):
@@ -372,12 +379,12 @@ class WhatsappGateway:
             body = item["body"].strip()
             if (not contact or contact["opted_out"] or maintenance.PREFIX.match(body)
                     or body.casefold() in {"stop", "opt out", "unsubscribe", "start", "opt in", "subscribe",
-                                           "cancel", "stop that", "yes", "confirm", "send it", "status"}
+                                           *CANCELS, "yes", "confirm", "send it", "status"}
                     or body.startswith("[WhatsApp attachment]") or re.match(r"(?i)^yes.*send", body)):
                 return None, None
             reset = db.execute("""SELECT max(created) FROM inbound WHERE sender=? AND role=? AND state='done'
                                AND lower(trim(body)) IN ('stop','opt out','unsubscribe','start','opt in','subscribe',
-                                                         'cancel','stop that')""", (item["sender"], item["role"])).fetchone()[0]
+                                                         'cancel','stop that','cancel all','cancel everything')""", (item["sender"], item["role"])).fetchone()[0]
             since = max(time.time()-86400, reset or 0)
             history = db.execute("""SELECT speaker,body FROM (
                 SELECT 'user' speaker,body,created FROM inbound
@@ -413,7 +420,61 @@ class WhatsappGateway:
         seen = device_last_seen(str(self.state_dir), self.device)
         return not seen or time.time() - seen > PC_AWAY_SECONDS
 
-    def _status_reply(self, conversation):
+    @staticmethod
+    def _about(job):
+        """A request in a few words, for "I’ve saved the ..."."""
+        kind, params = job["kind"], job.get("params") or {}
+        if kind in ("doc_search", "filepath_search"):
+            return f"search for “{str(params.get('query') or params.get('description') or '')[:80]}”"
+        if kind == "email_write":
+            to = re.sub(r"\s*<[^>]*>", "", str(params.get("to") or "")).strip()[:80]
+            return f"email to {to}" if to else "email you told me to send"
+        if kind == "azores_financials_draft":
+            return "Azores Unit 3 draft for " + ", ".join(map(str, params.get("years") or []))
+        return "change you asked for" if kind == "preference_change" else kind.replace("_", " ")
+
+    @staticmethod
+    def _save(db, sender, role, job_id, state):
+        db.execute("INSERT OR IGNORE INTO saved_requests(job_id,sender,role,state,asked) VALUES(?,?,?,?,?)",
+                   (job_id, sender, role, state, time.time()))
+        db.execute("DELETE FROM saved_requests WHERE state IN ('done','sent') AND finished<?", (time.time() - 7 * 86400,))
+
+    def _set_down(self, db, conversation):
+        """Another request is about to take this one's place as the last thing he asked. Keep it, so he still hears how it ended."""
+        if conversation and conversation["stage"] == "queued" and self._job(conversation):
+            self._save(db, conversation["sender"], conversation["role"], conversation["job_id"],
+                       "waiting" if self._pc_away() else "started")
+
+    def _track(self, db, sender, role, job_id):
+        """This is now the last thing he asked. With his PC off, it is also saved until the PC is back."""
+        current = db.execute("SELECT * FROM conversations WHERE sender=?", (sender,)).fetchone()
+        if current and current["job_id"] != job_id:
+            self._set_down(db, current)
+        db.execute("""INSERT INTO conversations(sender,role,stage,job_id,updated) VALUES(?,?,'queued',?,?)
+                   ON CONFLICT(sender) DO UPDATE SET stage='queued',job_id=excluded.job_id,updated=excluded.updated""",
+                   (sender, role, job_id, time.time()))
+        if self._pc_away():
+            self._save(db, sender, role, job_id, "waiting")
+
+    def _open(self, db, sender):
+        """His unfinished requests, oldest first: the saved ones and the last one he asked."""
+        ids = [row[0] for row in db.execute("""SELECT job_id FROM saved_requests WHERE sender=? AND state IN ('waiting','started')
+                                            ORDER BY asked,rowid""", (sender,))]
+        last = db.execute("SELECT job_id FROM conversations WHERE sender=? AND stage='queued' AND job_id IS NOT NULL", (sender,)).fetchone()
+        ids += [last[0]] if last and last[0] not in ids else []
+        jobs = [self._job({"job_id": job_id}) for job_id in ids]
+        return [job for job in jobs if job and job["state"] not in FINISHED and not job.get("stop_requested")]
+
+    def _list(self, jobs):
+        return "; ".join(self._about(job) for job in jobs)
+
+    def _status_reply(self, db, item, conversation):
+        jobs = self._open(db, item["sender"])
+        if len(jobs) > 1 and self._pc_away():
+            return (f"Your PC looks off or asleep. I’ve saved {len(jobs)} requests and start on them when it’s back: {self._list(jobs)}. "
+                    "Text cancel to drop the last one, or cancel all.")
+        if len(jobs) > 1:
+            return f"I’m working through {len(jobs)} requests: {self._list(jobs)}."
         away = " Your PC looks off or asleep." if self._pc_away() else ""
         if not conversation or not conversation["job_id"]:
             return "I’m here. There’s no WhatsApp job in progress." + (away or " What would you like me to find?")
@@ -425,26 +486,53 @@ class WhatsappGateway:
             return f"Your {kind} is {state}.{away} I’ll carry on when it’s back, or text cancel to drop it."
         return f"Your {kind} is {state}."
 
-    def _still_busy(self, conversation):
-        """What to say when an earlier request is in the way, or nothing when he can ask something new."""
+    def _still_busy(self, db, conversation):
+        """What to say when an earlier request is in the way, or nothing when he can ask something new.
+        With his PC off, or still working through what was saved, requests are simply added to the list."""
+        waiting = self._open(db, conversation["sender"]) if conversation else []
+        if len(waiting) >= MOST_SAVED:
+            return f"I already have {len(waiting)} requests waiting for your PC. Text cancel to drop the last one, or cancel all."
+        if waiting and (self._pc_away() or db.execute("SELECT 1 FROM saved_requests WHERE sender=? AND state IN ('waiting','started')",
+                                                      (conversation["sender"],)).fetchone()):
+            return ""
         current = self._job(conversation) if conversation and conversation["stage"] == "queued" else None
         if current is None or current["state"] in FINISHED:
             return ""
-        if current["state"] == "queued" and self._pc_away():
-            return ("Your last request is still waiting, because your PC looks off or asleep. "
-                    "Text cancel to drop it, then ask me again.")
         if time.time() - conversation["updated"] > STUCK_SECONDS:
             return ""
         return "I’m still tracking your last request. Text status to check it."
 
-    def _cancel(self, db, conversation):
-        if not conversation:
+    def _drop(self, db, sender, job_id):
+        db.execute("DELETE FROM saved_requests WHERE job_id=?", (job_id,))
+        db.execute("DELETE FROM conversations WHERE sender=? AND job_id=?", (sender, job_id))
+
+    def _cancel(self, db, item, conversation, everything=False):
+        sender, jobs, away = item["sender"], self._open(db, item["sender"]), self._pc_away()
+        if everything and jobs:
+            busy = False
+            for job in jobs:
+                if request_stop(str(self.state_dir), job["job_id"]) == "asked" and not away:
+                    busy = True                     # it says itself when it has stopped
+                else:
+                    self._drop(db, sender, job["job_id"])
+            return ("Cancelled." if len(jobs) == 1 else f"Cancelled all {len(jobs)}.") + (
+                " Your PC is busy with one, which stops at its next step." if busy else "")
+        if not conversation and not jobs:
             return "There is no pending WhatsApp request to cancel."
-        current = self._job(conversation)
-        outcome = "withdrawn" if current is None else request_stop(str(self.state_dir), conversation["job_id"])
-        if outcome in ("withdrawn", "unknown"):
-            db.execute("DELETE FROM conversations WHERE sender=?", (conversation["sender"],))
-            return "Cancelled. It hadn’t reached your PC."
+        asking = conversation and not conversation["job_id"]                  # only "which year?" is open
+        current = None if asking else jobs[-1] if jobs else self._job(conversation)
+        outcome = "withdrawn" if current is None else request_stop(str(self.state_dir), current["job_id"])
+        if outcome in ("withdrawn", "unknown") or (outcome == "asked" and away):
+            if current is None:
+                db.execute("DELETE FROM conversations WHERE sender=?", (sender,))
+            else:
+                self._drop(db, sender, current["job_id"])
+            rest = self._open(db, sender)
+            left = ("" if not rest else f" I still have the {self._about(rest[-1])} saved. Text cancel again to drop that too." if len(rest) == 1
+                    else f" I still have {len(rest)} others saved. Text cancel again to drop the next one, or cancel all.")
+            if outcome == "asked":
+                return "Cancelled. Your PC had started on it before it went off, and it won’t carry on when it’s back." + left
+            return "Cancelled. It hadn’t reached your PC." + left
         if outcome == "finished" or current["state"] in FINISHED:
             return "There’s nothing to cancel. Your last request has finished."
         return ("Stopping. Your PC has that one, so it finishes the step it is on and then stops. "
@@ -453,7 +541,7 @@ class WhatsappGateway:
     def _execute_dialogue(self, db, item, conversation, plan):
         name, args = plan
         if name == "get_status":
-            return self._status_reply(conversation if item["role"] == "operator" else None)
+            return self._status_reply(db, item, conversation if item["role"] == "operator" else None)
         if name == "get_help":
             topic = args["topic"]
             if item["role"] == "operator" and re.search(r"(?i)\b(file|files|report|search|here|whatsapp)\b", topic):
@@ -482,7 +570,7 @@ class WhatsappGateway:
             return "That action is unavailable on this WhatsApp channel."
         if name == "send_last_draft":
             return self._send_last(db, item, conversation)
-        if busy := self._still_busy(conversation):
+        if busy := self._still_busy(db, conversation):
             return busy
         root = os.environ.get("WINSTON_WHATSAPP_ROOT", "work-documents")
         if name == "search_files":
@@ -512,7 +600,8 @@ class WhatsappGateway:
             return self._email(db, item, said, (
                 "I’m writing it and sending it now. I’ll tell you when it’s gone." if send and mailwords.names_them(whole["to"], said)
                 else next(filter(None, map(mailwords.held, said)), "") if "send" in item["body"].casefold() and any(map(mailwords.held, said))
-                else "I’m writing it now. It won’t be sent until you say “send it”."), **whole)
+                else "I’m writing it now. It won’t be sent until you say “send it”."),
+                sends=send and mailwords.names_them(whole["to"], said), **whole)
         else:
             year = args["year"]
             # The year and the word "draft" must come from Craige himself, but they may be split across
@@ -536,15 +625,16 @@ class WhatsappGateway:
             alert = self._incident(db, "technical-submit/" + item["sid"], item["sender"],
                                    "a PC request was not accepted")
             return "The PC tool didn’t accept that request. " + alert
-        db.execute("""INSERT INTO conversations(sender,role,stage,job_id,updated) VALUES(?,?,'queued',?,?)
-                   ON CONFLICT(sender) DO UPDATE SET stage='queued',job_id=excluded.job_id,updated=excluded.updated""",
-                   (item["sender"], item["role"], result["job_id"], time.time()))
-        if kind == "azores_financials_draft":
-            return ("I’m getting that email ready. I’ll tell you who it’s for, and it won’t be sent until you say “send it”."
-                    + (" Your PC looks off or asleep, so it starts when the PC is back." if self._pc_away() else ""))
+        self._track(db, item["sender"], item["role"], result["job_id"])
         if self._pc_away():
-            return f"I’ve queued the {label}. Your PC looks off or asleep, so it will start when the PC is back."
+            return self._saved_reply(label, " It won’t be sent until you say “send it”." if kind == "azores_financials_draft" else "")
+        if kind == "azores_financials_draft":
+            return "I’m getting that email ready. I’ll tell you who it’s for, and it won’t be sent until you say “send it”."
         return f"I’ve queued the {label} on your PC. I’ll let you know when it finishes."
+
+    @staticmethod
+    def _saved_reply(label, more=""):
+        return f"Your PC looks off or asleep, so I’ve saved the {label}. I’ll start on it as soon as the PC is back.{more}"
 
     @staticmethod
     def _said_before(db, item):
@@ -557,21 +647,44 @@ class WhatsappGateway:
         current = self._job(conversation)
         return bool(current) and current["kind"] in ("email_write", "azores_financials_draft")
 
-    def _email(self, db, item, words, reply, **email):
+    def _drafts(self, db, sender, conversation):
+        """Finished, unsent drafts he may mean by "send it", newest last. Several can be ready at once after his PC was off."""
+        ready = lambda job: (job and job["kind"] in ("email_write", "azores_financials_draft") and job["state"] in FINISHED
+                             and (job.get("result") or {}).get("draft_file") and not (job.get("result") or {}).get("sent"))
+        last = self._job(conversation)
+        # Next to a draft he was just told about, only others from about the same time are in question.
+        since = conversation["updated"] - 3600 if ready(last) else time.time() - 86400
+        ids = [row[0] for row in db.execute("SELECT job_id FROM saved_requests WHERE sender=? AND state='done' AND finished>? ORDER BY asked,rowid",
+                                            (sender, since))]
+        ids = [job_id for job_id in ids if not last or job_id != last["job_id"]] + ([last["job_id"]] if last else [])
+        return [job for job in map(lambda job_id: self._job({"job_id": job_id}), ids) if ready(job)]
+
+    def _email(self, db, item, words, reply, sends=False, **email):
         """Queue it with his own words. The sender was checked when the message came in; the PC reads the words again before sending."""
         try:
             job = submit_email(str(self.state_dir), self.device, words, "app" if item["sender"] == APP else "whatsapp", item["created"], request_id="whatsapp-" + item["sid"], **email)
         except JobToolError as problem:
             return str(problem)
-        db.execute("""INSERT INTO conversations(sender,role,stage,job_id,updated) VALUES(?,?,'queued',?,?)
-                   ON CONFLICT(sender) DO UPDATE SET stage='queued',job_id=excluded.job_id,updated=excluded.updated""",
-                   (item["sender"], item["role"], job["job_id"], time.time()))
-        return reply + (" Your PC looks off or asleep, so it starts when the PC is back." if self._pc_away() else "")
+        self._track(db, item["sender"], item["role"], job["job_id"])
+        if not self._pc_away():
+            return reply
+        return self._saved_reply(self._about({"kind": "email_write", "params": email}), (
+            " Then it goes. If that’s more than 12 hours from now, I’ll keep it as a draft and ask you first." if sends
+            else " It won’t be sent until you say “send it”."))
 
     def _send_last(self, db, item, conversation):
         """"Send it": he has been told who the draft is for and what it's about, so this is his yes."""
-        current = self._job(conversation)
-        if current is None or not self._drafted(conversation):
+        current, drafts = self._job(conversation), self._drafts(db, item["sender"], conversation)
+        if len(drafts) > 1:
+            said = set(re.findall(r"\w+", item["body"].casefold())) - {"send", "it", "to", "the", "one", "email", "mail", "and", "please", "yes"}
+            who = lambda job: f"{(job.get('params') or {}).get('to') or ''} {(job.get('result') or {}).get('recipient') or ''}"
+            named = [job for job in drafts if said & set(re.findall(r"\w+", who(job).split("@")[0].casefold()))]
+            if len(named) != 1:
+                return (f"I have {len(drafts)} drafts ready: {self._list(drafts)}. Which one? Tell me “send it to” and the name.")
+            current = named[0]
+        elif drafts:
+            current = drafts[0]
+        if current is None or not (drafts or self._drafted(conversation)):
             return "I don’t have a draft waiting here. Tell me “send an email to” someone and what to say, and it goes."
         if current["state"] not in FINISHED:
             return "I’m still busy with it. Tell me “send it” again when it’s done."
@@ -581,7 +694,8 @@ class WhatsappGateway:
             return "There’s no finished draft to send. Please ask me to write it again."
         if mailwords.wish(item["body"]) != "send":
             return "Say “send it” and it goes."
-        return self._email(db, item, [item["body"]], "Sending it now. I’ll tell you when it’s gone.", from_job=current["job_id"])
+        db.execute("UPDATE saved_requests SET state='sent' WHERE job_id=?", (current["job_id"],))
+        return self._email(db, item, [item["body"]], "Sending it now. I’ll tell you when it’s gone.", sends=True, from_job=current["job_id"])
 
     def process_one(self):
         with self._lock:
@@ -657,12 +771,13 @@ class WhatsappGateway:
             elif item["role"] != "operator":
                 reply = "Your maintenance channel is available for Winston feedback and service reports."
             elif lower == "status":
-                reply = self._status_reply(conversation)
-            elif lower in ("cancel", "stop that"):
-                reply = self._cancel(db, conversation)
-            elif "azores" in lower and "report" in lower and (busy := self._still_busy(conversation)):
+                reply = self._status_reply(db, item, conversation)
+            elif lower in CANCELS:
+                reply = self._cancel(db, item, conversation, everything=lower in CANCELS[2:])
+            elif "azores" in lower and "report" in lower and (busy := self._still_busy(db, conversation)):
                 reply = busy
             elif "azores" in lower and "report" in lower:
+                self._set_down(db, conversation)
                 db.execute(
                     """INSERT INTO conversations(sender,role,stage,job_id,updated)
                        VALUES(?,?,?,NULL,?) ON CONFLICT(sender) DO UPDATE SET
@@ -683,10 +798,9 @@ class WhatsappGateway:
                                            "a report request could not be queued")
                     reply = "I could not queue the report. Check the enrolled PC and its approved documents folder in Winston. " + alert
                 else:
-                    db.execute("UPDATE conversations SET stage='queued',job_id=?,updated=? WHERE sender=?",
-                               (result["job_id"], time.time(), item["sender"]))
-                    reply = f"I queued the {asked[1]} report. I’ll send the outcome when your PC finishes. Sending email requires review in Winston."
-            elif mailwords.send_last(lower) and self._drafted(conversation):
+                    self._track(db, item["sender"], item["role"], result["job_id"])
+                    reply = self._saved_reply(f"Azores Unit 3 draft for {asked[1]}", " Sending it needs your review in Winston.") if self._pc_away() else f"I queued the {asked[1]} report. I’ll send the outcome when your PC finishes. Sending email requires review in Winston."
+            elif mailwords.send_last(lower) and (self._drafted(conversation) or self._drafts(db, item["sender"], conversation)):
                 reply = self._send_last(db, item, conversation)
             elif lower in ("yes", "confirm", "send it") or (
                 lower.startswith("yes") and "send" in lower
@@ -720,21 +834,65 @@ class WhatsappGateway:
             message += " Some files could not be checked."
         return message
 
+    def pc_watch(self):
+        """Tell him when his PC goes off with something still to do, and again when it is back and starting on it.
+        The PC collects its work by itself the moment it connects; this only keeps the list and says so."""
+        seen, news = device_last_seen(str(self.state_dir), self.device), {}
+        quiet = time.time() - seen if seen else float("inf")
+        with self.store.connect() as db:
+            if quiet > PC_AWAY_SECONDS:
+                rows = db.execute("""SELECT sender,role,job_id FROM saved_requests WHERE state='started' UNION
+                                  SELECT sender,role,job_id FROM conversations WHERE stage='queued' AND job_id IS NOT NULL
+                                  AND job_id NOT IN (SELECT job_id FROM saved_requests)""").fetchall()
+            else:
+                rows = db.execute("SELECT * FROM saved_requests WHERE state='waiting' ORDER BY asked,rowid").fetchall()
+            for row in rows:
+                job = self._job(row)
+                if job is None or job["state"] in FINISHED or job["state"] in ("needs_input", "waiting_folder") or job.get("stop_requested"):
+                    if quiet <= PC_AWAY_SECONDS:
+                        db.execute("UPDATE saved_requests SET state='started' WHERE job_id=?", (row["job_id"],))
+                    continue
+                if quiet > PC_AWAY_SECONDS:
+                    if job["deliveries"] and quiet <= GONE_MID_JOB_SECONDS:
+                        continue                                  # collected, and perhaps only busy
+                    self._save(db, row["sender"], row["role"], row["job_id"], "waiting")
+                db.execute("UPDATE saved_requests SET state=? WHERE job_id=?",
+                           ("waiting" if quiet > PC_AWAY_SECONDS else "started", row["job_id"]))
+                news.setdefault((row["sender"], row["role"]), []).append(job)
+            for (sender, role), jobs in news.items():
+                what = "the " + self._about(jobs[0]) if len(jobs) == 1 else f"{len(jobs)} things you asked for ({self._list(jobs)})"
+                self._queue_reply(db, sender, role, (
+                    f"Your PC went off before it finished {what}. I’ve kept that, and I’ll carry on as soon as the PC is back."
+                    if quiet > PC_AWAY_SECONDS else
+                    f"Your PC is back on. I’m starting on {what if len(jobs) == 1 else 'the ' + what} now."), "job_completed")
+        return len(news)
+
     def complete_jobs(self):
         completed = []
         with self.store.connect() as db:
-            rows = db.execute(
-                "SELECT * FROM conversations WHERE job_id IS NOT NULL AND stage != 'completed'"
-            ).fetchall()
+            rows = [dict(row) for row in db.execute(
+                "SELECT * FROM conversations WHERE job_id IS NOT NULL AND stage != 'completed'")]
+            tracked = {row["job_id"] for row in rows}
+            saved = [dict(row) for row in db.execute(
+                "SELECT * FROM saved_requests WHERE state IN ('waiting','started') ORDER BY asked,rowid")]
+            rows = [row for row in saved if row["job_id"] not in tracked] + rows
+            saved = {row["job_id"] for row in saved}
             for conversation in rows:
                 status = self._job(conversation)
+                # After a wait, or with several at once, say which request this is about. An email says so itself.
+                if status and conversation["job_id"] in saved and not (
+                        status["kind"] in ("email_write", "preference_change") and status["state"] in ("completed", "partial")):
+                    about = self._about(status)
+                    conversation["lead"] = about[:1].upper() + about[1:] + ": "
                 if status is None:         # its record is gone; stop waiting for it
                     completed.append((conversation, LOST, "lost"))
                     continue
                 if status["state"] not in FINISHED:
                     continue
                 result = status.get("result") or {}
-                if status["state"] == "cancelled":
+                if status["state"] == "cancelled" and status.get("stop_requested"):
+                    message = str(status.get("message") or "Stopped, as you asked.")[:600]
+                elif status["state"] == "cancelled":
                     message = "You stopped that at your desk, so I didn't finish it."
                 elif status["kind"] in ("doc_search", "filepath_search") and status["state"] in ("completed", "partial"):
                     message = self._search_result(status)
@@ -774,7 +932,10 @@ class WhatsappGateway:
                     "UPDATE conversations SET stage='completed',updated=? WHERE sender=? AND job_id=? AND stage!='completed'",
                     (time.time(), conversation["sender"], conversation["job_id"]),
                 )
-                if updated.rowcount:
+                kept = db.execute("UPDATE saved_requests SET state='done',finished=? WHERE job_id=? AND state IN ('waiting','started')",
+                                  (time.time(), conversation["job_id"]))
+                if updated.rowcount or kept.rowcount:
+                    message = conversation.get("lead", "") + message
                     if state in ("failed", "rejected"):
                         message += " " + self._incident(
                             db, "technical-job/" + conversation["job_id"], conversation["sender"],
@@ -852,10 +1013,10 @@ class WhatsappGateway:
         """Each stage stands alone: a fault in one must never stop the others, or end the loop."""
         while not stop.is_set():
             self.last_cycle = time.monotonic()
-            stages = [self.process_one, self.complete_jobs, self.incident_followups, self.send_pending]
+            stages = [self.process_one, self.pc_watch, self.complete_jobs, self.incident_followups, self.send_pending]
             if time.monotonic() >= self._next_maintenance:
                 self._next_maintenance = time.monotonic() + 60
-                stages[3:3] = [lambda: maintenance.accept_desk_notes(self, time.time()),
+                stages[4:4] = [lambda: maintenance.accept_desk_notes(self, time.time()),
                                lambda: maintenance.report_tick(self, time.time())]
             for stage in stages:
                 try:
