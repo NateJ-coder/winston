@@ -155,6 +155,57 @@ class Desk(unittest.TestCase):
         self.assertIn(("Your meeting is at ten.", False), self.shown)
         self.assertEqual(self.talk.trouble, "today's speaking limit is used up")
 
+    # ---- explaining what is on his screen
+    def explain(self, *lines, walk="a" * 32):
+        t.write(self.jobs / "talk" / "tell.json", {"walk": walk, "lines": list(lines), "at": self.clock()})
+        self.mic.next.return_value = None
+        self.talk.step(0)
+        return json.loads((self.jobs / "talk" / "state.json").read_text())["telling"]
+
+    def test_he_explains_line_by_line_once_and_the_page_can_follow(self):
+        where = []
+        self.voice.say.side_effect = lambda text, *a, **k: where.append(json.loads((self.jobs / "talk" / "state.json").read_text())["telling"]["line"]) or self.said.append(text) or True
+        self.assertEqual(self.explain("First.", "Second."), {"walk": "a" * 32, "line": 1, "state": "done"})
+        self.assertEqual((self.said, where, self.shown), (["First.", "Second."], [0, 1], []))
+        self.talk.step(0)
+        self.assertEqual(len(self.said), 2, "not said again")
+        self.answers = ["Flats are the same."]
+        self.hear("and what about flats?")
+        self.mind.say.assert_called_once_with("and what about flats?", True)
+
+    def test_stop_on_the_page_ends_it(self):
+        def say(text, *a, **k):
+            self.said.append(text)
+            t.write(self.jobs / "talk" / "tell.json", {"walk": None, "at": self.clock()})
+            return False
+        self.voice.say.side_effect = say
+        self.assertEqual(self.explain("First.", "Second.")["state"], "cut")
+        self.assertEqual(self.said, ["First."])
+
+    def test_a_tap_ends_it_and_does_not_open_the_microphones(self):
+        self.voice.say.side_effect = lambda text, *a, **k: self.said.append(text) and False
+        self.assertEqual(self.explain("First.", "Second.")["state"], "cut")
+        self.tap("toggle") if hasattr(self, "tap") else t.write(self.jobs / "talk" / "ask.json", {"id": "tap-1", "do": "toggle", "at": self.clock()})
+        self.talk.step(0)
+        self.assertEqual(self.said, ["First."], "no greeting")
+        self.assertFalse(self.talk.wanted)
+
+    def test_without_a_voice_or_when_quiet_the_page_carries_on_alone(self):
+        self.voice.say.side_effect = t.VoiceProblem("today's speaking limit is used up")
+        self.assertEqual(self.explain("First.", "Second."), {"walk": "a" * 32, "line": 0, "state": "silent"})
+        self.prefs(quiet=True)
+        self.assertEqual(self.explain("First.", walk="b" * 32)["state"], "silent")
+        self.voice.say.side_effect = lambda text, *a, **k: self.said.append(text) or True
+        t.write(self.jobs / "talk" / "tell.json", {"walk": "d" * 32, "lines": ["Asked for."], "anyway": True, "at": self.clock()})
+        self.talk.step(0)
+        self.assertEqual(self.said, ["Asked for."], "a quiet evening doesn't stop what he asked for")
+
+    def test_an_old_explanation_is_not_started_late(self):
+        t.write(self.jobs / "talk" / "tell.json", {"walk": "c" * 32, "lines": ["Late."], "at": self.clock() - 60})
+        self.mic.next.return_value = None
+        self.talk.step(0)
+        self.assertEqual(self.said, [])
+
     def test_a_mind_that_is_away_is_said(self):
         self.mind.say.side_effect = ConnectionRefusedError
         self.hear("Winston, when is my meeting?")

@@ -31,6 +31,7 @@ import argparse
 import importlib.util
 import json
 import os
+import re
 import socket
 import sys
 import threading
@@ -269,18 +270,25 @@ class Gate:
         if op == "talk":
             # A tap, or a word typed on the PC, for the microphones on the desk.
             do, folder = msg.get("do"), self.dir / "talk"
-            if do not in ("status", "toggle", "wake", "close"):
+            if do not in ("status", "toggle", "wake", "close", "tell", "hush"):
                 return {"ok": False, "error": "unknown request"}
+            walk, lines = msg.get("walk"), msg.get("lines")
+            if do == "tell" and not (isinstance(walk, str) and re.fullmatch(r"[0-9a-f]{32}", walk) and isinstance(lines, list) and 0 < len(lines) <= 8
+                                     and all(isinstance(line, str) and 0 < len(line.strip()) <= 700 for line in lines) and sum(map(len, lines)) <= 2000):
+                return {"ok": False, "error": "nothing to say"}
             try:
                 state = json.loads((folder / "state.json").read_text(encoding="utf-8"))
                 available = state["state"] != "off" and time.time() - state["at"] < 90
             except (OSError, ValueError, KeyError, TypeError):
                 state, available = {}, False
             now = state.get("state")
-            if available and do != "status":
+            if available and do in ("tell", "hush"):      # an explanation of what is on his screen, line by line; "hush" ends it
+                self._write(folder / "tell.json", {"walk": walk, "lines": lines, "anyway": msg.get("anyway") is True, "at": time.time()} if do == "tell" else {"walk": None, "at": time.time()})
+            elif available and do != "status":
                 self._write(folder / "ask.json", {"id": uuid.uuid4().hex, "do": do, "at": time.time()})
                 now = "closed" if do == "close" or do == "toggle" and now == "open" else "open"
-            return {"ok": True, "available": available, "state": now if available else "off", "voice": str(state.get("voice") or "")[:200]}
+            return {"ok": True, "available": available, "state": now if available else "off", "voice": str(state.get("voice") or "")[:200],
+                    "telling": state.get("telling") if available else None}
         if op == "maintenance_feedback":
             try:
                 key = uuid.UUID(str(msg.get("id")))

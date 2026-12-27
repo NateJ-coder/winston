@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-from . import APP_VERSION, audio, browserai, day, fileindex, hello, itshim, lookup_desk, navindex, notebook, ocr, paths, practice, preferences, quiet, screenoverlay, sshtools, touch, winutil
+from . import APP_VERSION, audio, browserai, day, fileindex, hello, itshim, lookup_desk, lookup_walk, navindex, notebook, ocr, paths, practice, preferences, quiet, screenoverlay, sshtools, touch, winutil
 from .fixtures import create_sample_folder
 from .jobs import azores
 from .outlook import Outlook, ConnectionProblem, MAILBOX
@@ -42,6 +42,7 @@ class App:
         self.appointments = day.Appointments(self.outlook)
         self.hello = hello.Hello()
         self.lookup = lookup_desk.Desk()
+        self.walks = lookup_walk.Walks(self.lookup, self._claude_key, lambda do, **more: self.worker.desk_tell(do, **more))
 
     # ---------------------------------------------------------------- window
     def url(self):
@@ -71,6 +72,13 @@ class App:
             return self.show_today()
         winutil.focus_window(hwnds[0])
         return "focused"
+
+    @staticmethod
+    def _claude_key() -> str:
+        try:
+            return browserai.load_key()
+        except browserai.BrowserProblem:
+            return ""
 
     def show_lookup(self, question=""):
         winutil.launch_window(f"http://127.0.0.1:{self.server.server_address[1]}/Lookup%20UI/lookup.html?q={quote(question)}#t={self.token}")
@@ -465,6 +473,12 @@ class App:
             if previous is not None and not (previous_is_id or previous_is_result):
                 return {"message": "The previous Lookup answer is not available. Ask the opening question again."}
             return self.lookup.ask(question, previous)
+        elif name == "lookup-explain":
+            return self.walks.start(body.get("id"))
+        elif name == "lookup-explain-where":
+            return self.walks.where(body.get("walk"))
+        elif name == "lookup-explain-stop":
+            return self.walks.stop()
         elif name == "quit":
             self.quit_requested.set()
         elif name == "show":

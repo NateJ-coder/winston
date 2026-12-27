@@ -222,6 +222,21 @@ class Worker:
             return ""
         return str(reply.get("state") or "") if reply.get("ok") and reply.get("available") else ""
 
+    def desk_tell(self, do, **more) -> dict:
+        """Have the desk unit say something line by line ("tell"), stop it ("hush"), or say where it is ("status").
+        {} when it can't: not connected, an older one, not listening, or he wants quiet. Quiet evenings are for what he
+        didn't ask for, so they don't stop this; a call, "be quiet" and the mute switch do."""
+        transport, why = self.transport, quiet.reason(self.cfg)
+        if transport is None or transport.simulated or self.state.get("code") != "connected" or (do == "tell" and why not in ("", "evening")):
+            return {}
+        if do == "tell":
+            more["anyway"] = why == "evening"
+        try:
+            reply = transport.request({"op": "talk", "do": do, **more}, timeout=8)
+        except TransportError:
+            return {}
+        return reply if reply.get("ok") and reply.get("available") else {}
+
     def voice_status(self):
         with self._lock:
             if self.state.get("code") != "connected" or self.transport is None:
