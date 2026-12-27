@@ -154,7 +154,7 @@ def main():
 
     app = App.__new__(App)
     app.cfg = Config()
-    app.worker = SimpleNamespace(event=lambda *_: None)
+    app.worker = SimpleNamespace(event=lambda *_: None, desk_talk=lambda do: "")
     app.microphone_lock = threading.RLock()
     app.audio = FakeAudio()
     app.desktop = DesktopHelper(app)

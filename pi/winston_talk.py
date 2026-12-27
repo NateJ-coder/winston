@@ -417,7 +417,8 @@ class Talk:
     def state(self, name):
         """For the PC: whether the microphones are on, and why the voice is silent if it is."""
         try:
-            write(self.jobs / "talk" / "state.json", {"state": name, "at": self.clock(), "voice": self.trouble, "mic": self.mic.problem})
+            write(self.jobs / "talk" / "state.json", {"state": name, "at": self.clock(), "voice": self.trouble, "mic": self.mic.problem,
+                                                          "heard": getattr(self, "last", None)})
         except OSError:
             pass
 
@@ -475,6 +476,8 @@ class Talk:
     def heard(self, both, seconds):
         words = self.ears(both)
         said, awake = words.get("text", "").strip(), self.clock() < self.open_until
+        # when he last heard something and whether it was his name, for checking the microphones; never the words
+        self.last, self._told = {"at": self.clock(), "name": bool(NAME.search(said)), "clear": words.get("status") not in ("nothing", "unsure")}, None
         if words.get("status") == "nothing" or not said:
             return
         called = NAME.search(said)
