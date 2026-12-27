@@ -26,6 +26,9 @@
 
   <main id="answer"></main>
 
+  <!-- Winston, only while he is busy with something for this page. He stands on the bar, beside the answer. -->
+  <div class="helper" id="helper" aria-hidden="true"><div class="winston"><img src="../assets/winston-avatar.png" alt=""><canvas></canvas></div></div>
+
   <form class="ask" id="ask" autocomplete="off">
     <div>
       <p id="reply" role="status"></p>
@@ -44,6 +47,7 @@
     </div>
   </dialog>
 
+  <script type="importmap">{"imports":{"three":"../assets/three/three.module.min.js"}}</script>
   <script src="sample-data.js"></script>
   <script src="winston-source.js"></script>
   <script src="lookup.js"></script>

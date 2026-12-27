@@ -1,6 +1,7 @@
 /* Lookup: a dark desk with glass on it. The subject is the light source: its own picture, blurred, colours the room.
    The answer is on the left, the picture beside it, and the proof on the right, always in the same places.
-   Cyan lines hold things together; amber marks only what he touched and the sentence it proves. Nothing moves by itself.
+   Cyan lines hold things together; amber marks only what he touched and the sentence it proves. Nothing moves by itself: an answer and a
+   passage fade in once when they arrive, and Winston comes only while he is busy for this page.
    Words stay large and near-white on near-black. Shared values are in ../assets/winston-theme.css; this works offline. */
 :root {
   --night: #0a141b; --glass: rgb(28 48 61 / .58); --glass-solid: #152732; --edge: rgb(150 214 232 / .24); --glow: #9adcee;
@@ -35,6 +36,9 @@ header, main, .ask > div { width: 100%; max-width: 1760px; margin: 0 auto; paddi
 
 .answer, .sources:not(:empty), .fact, .evidence { border: 1px solid var(--edge); border-radius: 18px; background: linear-gradient(155deg, rgb(150 214 232 / .1), transparent 42%), var(--glass);
   -webkit-backdrop-filter: blur(22px); backdrop-filter: blur(22px); box-shadow: inset 0 1px 0 rgb(255 255 255 / .09), 0 18px 44px rgb(0 0 0 / .28); }
+
+/* No blur here: it would make the answer the frame its passages are placed in, and they'd open over the words. The room behind is blurred already. */
+.answer { -webkit-backdrop-filter: none; backdrop-filter: none; }
 
 /* The question */
 .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 0 6px; color: var(--muted); font: 300 20px var(--narrow); letter-spacing: .02em; }
@@ -140,6 +144,21 @@ dialog::backdrop { background: rgb(5 11 15 / .84); }
 .about h2 { font: 600 20px/1.35 var(--sans); }
 .about p { color: var(--muted); font-size: 17px; }
 
+/* What is new arrives once, softly. */
+@keyframes arrive { from { opacity: 0; } }
+main.fresh > * { animation: arrive .35s ease-out; }
+.evidence { animation: arrive .2s ease-out; }
+
+/* Winston, while he looks something up */
+.helper { position: fixed; right: max(var(--side), calc(50vw - 880px + var(--side))); bottom: calc(var(--bar) + 18px); z-index: 2; width: 172px; height: 226px; pointer-events: none;
+  opacity: 0; visibility: hidden; transition: opacity .3s ease-out, visibility 0s .3s; }
+.helper.on { opacity: 1; visibility: visible; transition-delay: 0s; }
+.winston { position: relative; width: 100%; height: 100%; overflow: hidden; border: 1px solid var(--edge); border-radius: 86px 86px 16px 16px; background: var(--sand); box-shadow: 0 14px 34px rgb(0 0 0 / .45); }
+.winston img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.winston canvas { position: absolute; inset: 0; opacity: 0; }
+.winston.ready canvas { opacity: 1; }
+.winston.ready img { visibility: hidden; }
+
 /* Ask a follow-up stays at the bottom, where Continue is in the walkthrough. */
 .ask { position: sticky; bottom: 0; z-index: 2; background: #0c1820; border-top: 1px solid var(--edge); }
 .ask > div { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding-top: 14px; padding-bottom: 14px; }
@@ -191,6 +210,7 @@ dialog::backdrop { background: rgb(5 11 15 / .84); }
   .ask label { flex: 1 0 100%; margin-bottom: -6px; }
   #suggestions button { flex: 1; }
   .ask .button { padding: 0 20px; }
+  .helper { width: 104px; height: 136px; }
 }
 @media (prefers-reduced-transparency: reduce) { .answer, .sources, .fact { background: var(--glass-solid); -webkit-backdrop-filter: none; backdrop-filter: none; } .room img { display: none; } }
 @media (forced-colors: active) { .room, .subject::before { display: none; } }

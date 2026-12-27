@@ -6,6 +6,21 @@
   const turns = [];            // each: { result, chapter, scroll }
   let at = -1, opened = null, asking = 0;
 
+  // ---------------------------------------------------------------- Winston
+  // The same movements as on Today (../Today UI/gestures.js). He is fetched the first time he is needed, and until then
+  // what he should do waits for him in winstonMoods.
+  let leaving = 0, fetched = false;
+  window.winstonMoods = [];
+  const tellWinston = detail => window.winstonMoods ? window.winstonMoods.push(detail) : document.dispatchEvent(new CustomEvent("winston:mood", { detail }));
+  /** Shows him, or lets him finish what he is doing and go. */
+  function helper(on) {
+    clearTimeout(leaving);
+    if (!on) { leaving = setTimeout(() => $("helper").classList.remove("on"), 3000); return; }
+    if (!fetched && location.protocol !== "file:") { fetched = true; import("../Today UI/winston.js").catch(() => {}); }      // without him, his picture stands there
+    $("helper").classList.add("on");
+  }
+  function thinking(on) { tellWinston({ to: "think", on }); if (!on) helper(false); }
+
   function make(tag, props = {}, ...children) {
     const node = document.createElement(tag);
     for (const [key, value] of Object.entries(props)) key in node ? node[key] = value : node.setAttribute(key, value);
@@ -207,7 +222,8 @@
     question = question.trim();
     if (!question) return $("followup").focus();
     const mine = ++asking;
-    const slow = setTimeout(() => { $("reply").textContent = "Looking it up…"; }, 300);
+    const slow = setTimeout(() => { $("reply").textContent = "Looking it up…"; helper(true); }, 300);
+    thinking(true);
     const longer = setTimeout(() => { $("reply").textContent = "Searching the web and checking the sources. This can take up to a minute."; }, 6000);
     if (at < 0) $("question").textContent = question;
     let answer;
@@ -216,6 +232,7 @@
     clearTimeout(slow);
     clearTimeout(longer);
     if (mine !== asking) return;             // he has asked something else, or gone back
+    thinking(false);
     if (!answer.result) { $("reply").textContent = answer.message; return; }
     const first = at < 0;
     if (!first) turns[at].scroll = scrollY;
@@ -223,13 +240,18 @@
     at++;
     $("followup").value = "";
     draw();
+    $("answer").classList.remove("fresh");
+    void $("answer").offsetWidth;            // so the second answer arrives like the first
+    $("answer").classList.add("fresh");
     if (first) return;
     scrollTo({ top: 0, behavior: "instant" });
     $("question").focus({ preventScroll: true });
   }
   $("back").onclick = () => {
     asking++;
+    thinking(false);
     at--;
+    $("answer").classList.remove("fresh");   // he has read this one
     draw();
     scrollTo({ top: turns[at].scroll, behavior: "instant" });
     $("question").focus({ preventScroll: true });
