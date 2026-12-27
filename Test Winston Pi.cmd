@@ -1,8 +1,8 @@
 @echo off
-rem Tries the Pi's microphones, touch sensor and camera, and shows each step here. Waits if the Pi is still off.
-rem To repeat one part: "Test Winston Pi.cmd" touch   (or mics, or camera)
+rem Tests Winston's parts on the Pi while he runs. Keeps a record Claude can read. Changes nothing on the Pi.
 title Test Winston's Pi
+chcp 65001 >nul
 cd /d "%~dp0"
-"Winston\.venv\Scripts\python.exe" "Winston\tools\test_pi.py" --wait %*
+"Winston\.venv\Scripts\python.exe" "Winston\tools\test_pi.py"
 echo.
 pause

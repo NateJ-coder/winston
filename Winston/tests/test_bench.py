@@ -1,0 +1,99 @@
+"""The Pi tests, with stand-in sound and services. Nothing is recorded, spoken or sent here."""
+import io
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "pi"), str(ROOT / "Winston" / "tools")]
+import bench  # noqa: E402
+
+rng = np.random.default_rng(4)
+
+
+def sound(left, right, seconds=1):
+    return rng.normal(size=(seconds * 48000, 2)) * [left, right]
+
+
+class Microphones(unittest.TestCase):
+    def test_left_right_and_swapped(self):
+        quiet = sound(1e-4, 1e-4)
+        self.assertTrue(bench.sides(quiet, sound(.02, .008), sound(.007, .02)).startswith("GOOD"))
+        self.assertTrue(bench.sides(quiet, sound(.008, .02), sound(.02, .007)).startswith("SWAPPED"))
+        self.assertTrue(bench.sides(quiet, sound(.02, .019), sound(.02, .019)).startswith("UNCLEAR"))
+        self.assertIn("hardly louder", bench.sides(quiet, sound(1e-4, 1e-4), sound(1e-4, 1e-4)))
+
+    def test_both_on_the_same_channel_or_dead(self):
+        dead = np.zeros((48000, 2))
+        self.assertIn("both microphones are silent", bench.sides(dead, dead, dead))
+        self.assertIn("one belongs on ground", bench.sides(sound(1e-4, 0), sound(.02, 0), sound(.02, 0)))
+        same = np.repeat(sound(.01, 0)[:, :1], 2, axis=1)
+        self.assertIn("the same sound", bench.sides(same, same, same))
+
+
+class Parts(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.jobs = Path(tmp.name)
+        (self.jobs / "talk").mkdir()
+        self.said = []
+        for p in (patch.object(bench, "JOBS", self.jobs), patch.object(bench, "say", lambda *w: self.said.append(" ".join(map(str, w)))), patch.object(bench, "ask", lambda what: "y")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def state(self, **more):
+        (self.jobs / "talk" / "state.json").write_text(json.dumps({"state": "waiting", "at": time.time(), "voice": "", "mic": "", **more}))
+
+    def test_words_are_scored(self):
+        self.assertEqual(bench.score("Find the Azores levy", "find the azores levy."), 100)
+        self.assertEqual(bench.score("Find the Azores levy", "find the others levy"), 75)
+        self.assertEqual(bench.score("Find it", ""), 0)
+
+    def test_the_voice_is_tried_through_the_running_service(self):
+        self.assertFalse(bench.voice())
+        self.state(voice="the voice account has no credit left")
+        with patch.object(bench.time, "sleep"), patch.object(bench.time, "time", side_effect=(lambda c=iter(range(int(time.time()), 10**11)): next(c))):
+            self.assertFalse(bench.voice())
+        self.assertIn("no credit left", " ".join(self.said))
+        self.assertEqual(json.loads((self.jobs / "talk" / "ask.json").read_text())["do"], "wake")
+
+    def test_a_broken_part_does_not_stop_the_others(self):
+        with patch.dict(bench.TESTS, {"5": ("x", lambda: 1 / 0)}):
+            self.assertFalse(bench.run("5"))
+        self.assertIn("ZeroDivisionError", " ".join(self.said))
+        self.assertIn("NOT RIGHT YET", self.said[-1])
+
+    def test_everything_missing_is_reported_not_raised(self):
+        with patch.object(bench, "shell", lambda *a, **k: ""):
+            bench.run("1")
+        self.assertIn("no speaker is connected", " ".join(self.said))
+
+
+class Laptop(unittest.TestCase):
+    def test_everything_it_imports_is_sent_and_nothing_secret(self):
+        import tarfile
+
+        import test_pi
+        with tarfile.open(fileobj=io.BytesIO(test_pi.bundle())) as tar:
+            self.assertEqual(sorted(tar.getnames()), sorted(test_pi.FILES))
+        text = (ROOT / "pi" / "bench.py").read_text(encoding="utf-8")
+        for never in ("sudo", "credentials", "systemd-creds", "x-api-key"):
+            self.assertNotIn(never, text)
+
+    def test_each_line_is_on_screen_and_in_the_record_at_once(self):
+        import test_pi
+        screen, log = io.BytesIO(), io.StringIO()
+        test_pi.follow(io.BytesIO("één\nPASSED\n".encode()), log, screen)
+        self.assertEqual((log.getvalue(), screen.getvalue().decode()), ("één\nPASSED\n",) * 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

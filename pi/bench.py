@@ -1,0 +1,337 @@
+"""Tests Winston's parts on the Pi while he runs, one at a time or all of them. Started from Nathan's laptop by "Test Winston Pi.cmd".
+
+Runs as the ordinary account and never needs the Pi's password. What needs a key goes through Winston's own running services, which
+hold the keys, so no key is read, shown or moved. Nothing is installed or changed, and no sound is kept. What it prints is saved on
+Nathan's laptop: the sentences read out for the test, and Winston's answers to the test questions.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+import uuid
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+JOBS = Path(os.environ.get("WINSTON_JOBS", "/var/lib/winston/jobs"))
+os.environ.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}" if hasattr(os, "getuid") else "")
+SENTENCES = ("Winston, find the Azores levy statement for March.", "Remind me to phone Zerilda about the geyser at unit 12.",
+             "What is on my calendar tomorrow morning?")
+SERVICES = ("winston-whatsapp", "winston-talk", "winston-brain", "winston-touch")
+
+
+def say(*what):
+    print(*what, flush=True)
+
+
+def ask(what) -> str:
+    say(what)
+    return sys.stdin.readline().strip()
+
+
+def shell(*command, seconds=10) -> str:
+    try:
+        return subprocess.run(command, capture_output=True, text=True, timeout=seconds).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def read(path):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+# ------------------------------------------------------------------ 1
+def health():
+    good = True
+    for name in SERVICES:
+        now = shell("systemctl", "is-active", name) or "unknown"
+        good = good and (now == "active" or name == "winston-touch")          # the touch pad isn't wired in yet
+        say(f"  {name}: {now}")
+    say("  temperature:", shell("vcgencmd", "measure_temp") or "unknown", "| power and heat warnings:", {"throttled=0x0": "none"}.get(t := shell("vcgencmd", "get_throttled"), t or "unknown"))
+    say("  memory:", next((" of ".join((p[6] + " MB free", p[1] + " MB")) for line in shell("free", "-m").splitlines() if (p := line.split()) and p[0] == "Mem:"), "unknown"))
+    out = shell("wpctl", "status")
+    sinks = [line.strip(" │├└─") for line in out[out.find("Sinks:"):out.find("Sources:")].splitlines()[1:] if line.strip(" │├└─")] if "Sinks:" in out else []
+    say("  sound goes to:", "; ".join(sinks) or "nothing found")
+    if not sinks or all("dummy" in s.lower() for s in sinks):
+        say("  PROBLEM: no speaker is connected, so he can't be heard.")
+        good = False
+    state = read(JOBS / "talk" / "state.json")
+    if state:
+        say(f"  listening: {state.get('state')} ({time.time() - state.get('at', 0):.0f} s ago) | voice problem: {state.get('voice') or 'none'} | microphone problem: {state.get('mic') or 'none'}")
+        good = good and not state.get("voice") and not state.get("mic")
+    return good
+
+
+# ------------------------------------------------------------------ 2
+def sides(quiet, first, second) -> str:
+    """What the three recordings say about the wiring. Each is samples by 2: silence, taps on his left microphone, taps on the right."""
+    import numpy as np
+
+    def peak(sound):
+        return np.sqrt(np.mean(np.square(sound - sound.mean(axis=0)), axis=0)) if len(sound) else np.zeros(2)
+    everything = np.concatenate([quiet, first, second])
+    alive = np.abs(everything - everything.mean(axis=0)).max(axis=0) > 1e-6
+    if not alive.any():
+        return "PROBLEM: both microphones are silent. Check 3.3 V (pin 17), ground, and the data wire (pin 38)."
+    if not alive.all():
+        return f"PROBLEM: only the {'left' if alive[0] else 'right'} channel has sound. Usually both L/R pads are on the same level: one belongs on ground, the other on VDD."
+    if abs(np.corrcoef(everything[:, 0], everything[:, 1])[0, 1]) > .9995:
+        return "PROBLEM: both channels are the same sound. Usually both L/R pads are on the same level, or one microphone isn't answering."
+    a, b, floor = peak(first), peak(second), peak(quiet)
+    if (a.max() < floor.max() * 2) or (b.max() < floor.max() * 2):
+        return "UNCLEAR: the taps were hardly louder than the room. Tap closer to the little hole and try again."
+    left, right = a[0] / a[1], b[0] / b[1]
+    if left > 1.25 and right < .8:
+        return "GOOD: both work, and left is left."
+    if left < .8 and right > 1.25:
+        return "SWAPPED: both work, but left and right have changed places. Nothing is wrong; tell Claude, or swap which L/R pad is on VDD."
+    return f"UNCLEAR: both work, but I can't tell which is which ({left:.2f}, {right:.2f}). Tap one at a time, close to its hole."
+
+
+def microphones():
+    import numpy as np
+    import winston_voiceid
+
+    def record(source, seconds):
+        return np.concatenate([next(source) for _ in range(round(seconds * 10))])
+    ask("  When I say TAP, tap gently next to that microphone's hole, over and over. Left and right as you look at Winston's face. Press Enter to start.")
+    source = winston_voiceid.pieces()
+    try:
+        record(source, .5)
+        say("  Quiet, please...")
+        quiet = record(source, 2)
+        say("  TAP the LEFT one now...")
+        record(source, 1)
+        first = record(source, 3)
+        say("  TAP the RIGHT one now...")
+        record(source, 1)
+        second = record(source, 3)
+    finally:
+        source.close()
+    result = sides(quiet, first, second)
+    say(" ", result)
+    return result.startswith(("GOOD", "SWAPPED"))
+
+
+# ------------------------------------------------------------------ 3
+def score(said, heard) -> int:
+    """Words that came through, out of 100."""
+    import re
+    said, heard = (re.findall(r"[a-z0-9]+", t.lower()) for t in (said, heard))
+    row = list(range(len(heard) + 1))
+    for i, a in enumerate(said, 1):
+        last, row[0] = row[0], i
+        for j, b in enumerate(heard, 1):
+            last, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, last + (a != b))
+    return max(0, round(100 - 100 * row[-1] / max(1, len(said))))
+
+
+def ears():
+    import numpy as np
+    import winston_ears
+    import winston_voiceid
+    began = time.time()
+    listener = winston_ears.Ears()
+    listener._start()
+    say(f"  Whisper is ready after {time.time() - began:.1f} s.")
+    marks = []
+    for sentence in SENTENCES:
+        ask(f"  Press Enter, wait a second, then say: {sentence}")
+        heard = winston_voiceid.hear()
+        if heard is None:
+            say("  I heard nobody.")
+            marks.append(0)
+            continue
+        both, began = heard[0], time.time()
+        louder = int(np.argmax(np.sqrt(np.mean(np.square(both - both.mean(axis=0)), axis=0))))
+        words = listener.words(winston_voiceid.tidy(both[:, louder]))
+        marks.append(score(sentence, words["text"]))
+        say(f"  I heard: \"{words['text']}\" ({words['status']}, {marks[-1]}% right, {time.time() - began:.1f} s for {len(both) / winston_voiceid.RATE:.1f} s of sound)")
+    say(f"  Speech to words: {sum(marks) / len(marks):.0f}% of the words right.")
+    return sum(marks) / len(marks) >= 80
+
+
+# ------------------------------------------------------------------ 4
+def write(path, data):
+    part = Path(path).with_name(f".{uuid.uuid4().hex[:8]}.tmp")
+    part.write_text(json.dumps(data), encoding="utf-8")
+    os.replace(part, path)
+
+
+def voice():
+    """Through the running service, which holds the ElevenLabs key. One short greeting."""
+    talk = JOBS / "talk"
+    state = read(talk / "state.json")
+    if not state or time.time() - state.get("at", 0) > 90:
+        say("  PROBLEM: the talking part isn't running.")
+        return False
+    if state.get("state") == "closed":
+        say("  His microphones are closed, or he is to be quiet. This opens them, as a tap would.")
+    began = time.time()
+    if "telling" in state:
+        walk = uuid.uuid4().hex
+        write(talk / "tell.json", {"walk": walk, "lines": ["Good day. This is Winston, testing my voice."], "anyway": True, "at": time.time()})
+        ended = lambda s: (s.get("telling") or {}).get("walk") == walk and s["telling"]["state"] not in ("speaking", "waiting")
+    else:
+        write(talk / "ask.json", {"id": uuid.uuid4().hex, "do": "wake", "at": time.time()})
+        ended = lambda s: time.time() - began > 8
+    while time.time() - began < 25 and not ended(state := read(talk / "state.json")):
+        time.sleep(.2)
+    if state.get("voice"):
+        say("  PROBLEM:", state["voice"])
+        return False
+    say(f"  He says he spoke ({time.time() - began:.1f} s).")
+    heard = ask("  Did you hear him? Type y or n, then Enter.").lower().startswith("y")
+    if not heard:
+        say("  He made the sound but it didn't reach you: check the speaker (test 1 shows where sound goes).")
+    return heard
+
+
+# ------------------------------------------------------------------ 5
+def local_model():
+    import brain_trial
+    import winston_brain
+    if not _up():
+        say("  PROBLEM: the local model isn't answering.")
+        return False
+    brain = winston_brain.Brain(brain_trial.TOOLS, winston_brain.Local())
+    began = time.time()
+    brain.plan("what's on today")
+    say(f"  First answer after {time.time() - began:.1f} s (it reads its instructions then).")
+    right, times = 0, []
+    cases = brain_trial.HELD_OUT[::4]
+    for said, wanted, _ in cases:
+        began = time.time()
+        plan = brain.plan(said)
+        times.append(time.time() - began)
+        if "no usable answer" in plan.get("why", ""):          # would otherwise pass for a choice to ask Claude
+            plan = {"tool": "nothing"}
+        got = plan.get("tool") or plan.get("do") or "ask"
+        got = {"hand_to_claude": "claude"}.get(got, got)
+        right += got == wanted
+        say(f"  {'ok ' if got == wanted else 'NO '} {times[-1]:4.1f} s  \"{said}\" -> {got}")
+    say(f"  Local model: {right} of {len(cases)} right, usually {sorted(times)[len(times) // 2]:.1f} s.")
+    return right >= len(cases) * .8
+
+
+def _up() -> bool:
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:8791/health", timeout=5) as reply:
+            return reply.status == 200
+    except OSError:
+        return False
+
+
+# ------------------------------------------------------------------ 6
+def mind():
+    """Claude and the web search, asked the way a voice asks. The running service holds the key. He may say the answers out loud."""
+    import winston_talk
+    line, good = winston_talk.Mind(), True
+    for question, seconds in (("In one sentence, what does a heat pump do?", 60), ("Look up what the South African repo rate is now.", 150)):
+        line.news()
+        began = time.time()
+        if not line.say(question, False):
+            say("  PROBLEM: he didn't take the question.")
+            return False
+        answers = []
+        while time.time() - began < seconds:
+            time.sleep(.4)
+            found = line.news()
+            for item in found["items"]:
+                answers.append(item)
+                say(f"  {time.time() - began:5.1f} s  {question}\n           -> {item[:500]}")
+            if answers and not found["thinking"]:
+                if len(answers) > 1 or time.time() - began > 12 or "look" not in question.lower():
+                    break
+        if not answers:
+            say(f"  PROBLEM: no answer to \"{question}\" within {seconds} s.")
+            good = False
+    say("  Read the answers: this checks that they came, not that they are right.")
+    return good
+
+
+# ------------------------------------------------------------------ 7
+def live(seconds=1800):
+    """Follows him while Nathan uses him: what the services report, what he is doing, and what he answers at the desk."""
+    say("  Use him as usual. Everything he does shows here. Press Enter to stop (it stops by itself after half an hour).")
+    over = threading.Event()
+    threading.Thread(target=lambda: (sys.stdin.readline(), over.set()), daemon=True).start()
+    follow = subprocess.Popen(["journalctl", "-f", "-n", "0", "-o", "short", *(x for s in SERVICES for x in ("-u", s))], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    threading.Thread(target=lambda: [say("  log ", line.rstrip()[:300]) for line in follow.stdout], daemon=True).start()
+    line = None
+    try:
+        import winston_talk
+        line = winston_talk.Mind()
+        line.news()
+    except (OSError, ValueError, KeyError, ImportError):
+        say("  (His answers can't be followed: the WhatsApp service isn't answering.)")
+        line = None
+    end, last, hot = time.time() + seconds, None, 0
+    try:
+        while not over.wait(.4) and time.time() < end:
+            state = read(JOBS / "talk" / "state.json")
+            now = tuple(json.dumps(state.get(k)) for k in ("state", "voice", "mic", "heard", "telling"))
+            if now != last:
+                last, heard = now, state.get("heard") or {}
+                say(f"  {time.strftime('%H:%M:%S')} {state.get('state', 'not running')}" + (f" | last heard {time.time() - heard['at']:.0f} s ago, {'his name' if heard.get('name') else 'not his name'}{'' if heard.get('clear') else ', unclear'}" if heard.get("at") else "")
+                    + (f" | voice: {state['voice']}" if state.get("voice") else "") + (f" | microphone: {state['mic']}" if state.get("mic") else ""))
+            if line:
+                try:
+                    for item in line.news()["items"]:
+                        say(f"  {time.strftime('%H:%M:%S')} Winston: {item[:500]}")
+                except (OSError, ValueError, KeyError):
+                    pass
+            if time.time() - hot > 60:
+                hot = time.time()
+                say(f"  {time.strftime('%H:%M:%S')} {shell('vcgencmd', 'measure_temp')}, load {os.getloadavg()[0]:.1f}")
+    finally:
+        follow.terminate()
+        if not over.is_set():
+            say("  Half an hour is up. Press Enter once to go on.")
+            over.wait()
+    return True
+
+
+TESTS = {"1": ("Is everything running, and is there a speaker", health), "2": ("The two microphones, and which is left", microphones),
+         "3": ("Speech to words (Whisper)", ears), "4": ("His voice (ElevenLabs)", voice), "5": ("The local model (Qwen)", local_model),
+         "6": ("Claude and the web search", mind), "7": ("Watch him live while you use him", live)}
+
+
+def run(which) -> bool:
+    what, test = TESTS[which]
+    say(f"\n== {which}. {what}  [{time.strftime('%H:%M:%S')}]")
+    try:
+        good = test()
+    except Exception as error:               # one broken part must not hide the others
+        good = False
+        say(f"  PROBLEM: {type(error).__name__}: {str(error)[:300]}")
+    say(f"== {which}. {'PASSED' if good else 'NOT RIGHT YET'}")
+    return good
+
+
+def main():
+    sys.path[:0] = [str(HERE), "/opt/winston/talk/current", "/opt/winston/whatsapp/current"]
+    sys.path.append(str(Path(os.environ.get("WINSTON_EARS_ROOT", "/opt/winston/ears")) / "packages"))
+    while True:
+        say("\nWhat shall I test?")
+        for key, (what, _) in TESTS.items():
+            say(f"  {key}  {what}")
+        choice = ask("Type a number, a for 1 to 6 in a row, or q to stop. Then Enter.").lower()
+        if choice in ("q", "quit", ""):
+            return 0
+        if choice == "a":
+            results = {key: run(key) for key in "123456"}
+            say("\n== ALL: " + ", ".join(f"{key} {'passed' if good else 'NOT RIGHT YET'}" for key, good in results.items()))
+        elif choice in TESTS:
+            run(choice)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

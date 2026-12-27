@@ -1,80 +1,72 @@
-"""Try the Pi's microphones, touch sensor and camera from this laptop. Usually started with "Test Winston Pi.cmd".
+"""Test Winston's parts on the Pi from Nathan's laptop, and keep a record Claude can read while it runs. Started by "Test Winston Pi.cmd".
 
-    python Winston/tools/test_pi.py [--wait] [mics] [touch] [camera]
-
-It waits for the Pi, asks once for the key's passphrase, and shows each step on the screen. Nothing is spoken.
-pi/hardware_check.py does the work on the Pi. The results, a photo and a short recording stay on this laptop, in
-%LOCALAPPDATA%\\Temp\\winston-pi-check, and the next run replaces them.
+Nathan types his key's passphrase and chooses the tests. The key is locked again when he stops. The Pi's password is never needed, and
+the keys for Claude and ElevenLabs stay on the Pi: the tests go through Winston's running services (pi/bench.py).
 """
 from __future__ import annotations
 
-import base64
+import io
 import os
-import shutil
 import subprocess
 import sys
+import tarfile
 import time
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from update_pi import ALIAS, ROOT, find_pi  # noqa: E402
+import finish_pi
+import update_pi
+from check_talk import SAVED
 
-OUT = Path(os.environ.get("LOCALAPPDATA", ".")) / "Temp" / "winston-pi-check"
-FILES = {"voice.wav", "photo.jpg"}          # nothing else may come back
+LOG = SAVED.with_name("last-pi-test.txt")
+FILES = ("bench.py", "brain_trial.py", "winston_brain.py", "winston_ears.py", "winston_voiceid.py", "winston_talk.py")
+FOLDER = "winston-updates/bench"
 
-def follow(lines, log) -> bool:
-    """Show what the Pi reports and keep its files. True when it got to the end."""
-    finished = False
-    for line in lines:
-        line = line.rstrip("\r\n")
-        if line.startswith("FILE "):
-            _, name, data = line.split(" ", 2)
-            if name in FILES:
-                (OUT / name).write_bytes(base64.b64decode(data))
-                line = f"     kept {name}"
-            else:
-                continue
-        elif line.startswith("SAY "):
-            line = "  >> " + line[4:]
-        finished = finished or line.startswith("RESULT ")
-        print(line, flush=True)
-        log.write(line + "\n")
+
+def bundle() -> bytes:
+    from setup_talk import PI
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as tar:
+        for name in FILES:
+            data = (PI / name).read_bytes().replace(b"\r\n", b"\n")
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(data), 0o644
+            tar.addfile(info, io.BytesIO(data))
+    return out.getvalue()
+
+
+def follow(stream, log, screen=None) -> None:
+    """Shows and saves every line as it comes."""
+    screen = screen or sys.stdout.buffer
+    for line in iter(stream.readline, b""):
+        screen.write(line)
+        screen.flush()
+        log.write(line.decode("utf-8", "replace").rstrip() + "\n")
         log.flush()
-    return finished
 
 
-def main(argv=None) -> int:
-    args = sys.argv[1:] if argv is None else argv
-    parts = [p for p in args if p in ("mics", "touch", "camera")]
-    host = find_pi()
-    if not host and "--wait" in args:
-        print("Waiting for Winston's Pi to come on. Leave this window open.\n"
-              "Keep your hands off the touch sensor while it starts, because it sets itself then.", flush=True)
-        while not host:
-            time.sleep(3)
-            host = find_pi()
-        time.sleep(12)                      # let the sound card, the camera and his services finish starting
-    if not host:
-        print("I can't reach Winston's Pi. Is it switched on?", file=sys.stderr)
-        return 1
-    shutil.rmtree(OUT, ignore_errors=True)
-    OUT.mkdir(parents=True, exist_ok=True)
-    print(f"Found the Pi at {host}. Type the passphrase when it asks (nothing shows while you type).", flush=True)
-    script = (ROOT / "pi" / "hardware_check.py").read_bytes().replace(b"\r\n", b"\n")
-    pi = subprocess.Popen(["ssh", "-T", "-o", f"HostName={host}", "-o", "ConnectTimeout=10", ALIAS, " ".join(["python3 -u -", *parts])],
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+def main() -> int:
+    env = finish_pi.unlock()
     try:
-        pi.stdin.write(script)
-        pi.stdin.close()
-    except OSError:
-        pass                                # refused before it could start; the exit code below says so
-    with open(OUT / "result.txt", "w", encoding="utf-8") as log:
-        finished = follow((line.decode("utf-8", "replace") for line in pi.stdout), log)
-        code = pi.wait()
-        if not finished:
-            print(f"The test didn't finish (ssh said {code}). Run it again; nothing was changed on the Pi.")
-            log.write(f"DID NOT FINISH {code}\n")
-    return 0 if finished else 1
+        host = update_pi.find_pi()
+        if not host:
+            print("I can't reach Winston's Pi. Is it switched on?")
+            return 1
+        ssh = [env.get("WINSTON_SSH", "ssh"), "-o", f"HostName={host}", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", update_pi.ALIAS]
+        if subprocess.run([*ssh, f"umask 077 && mkdir -p ~/{FOLDER} && tar xzf - -C ~/{FOLDER}"], input=bundle(), env=os.environ | env).returncode:
+            print("The tests didn't reach the Pi. Nothing was changed there.")
+            return 1
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        with open(LOG, "w", encoding="utf-8") as log:
+            log.write(time.strftime("Started %d %B %Y, %H:%M\n"))
+            running = subprocess.Popen([*ssh, f"python3 -u ~/{FOLDER}/bench.py"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=os.environ | env)
+            try:
+                follow(running.stdout, log)
+            except KeyboardInterrupt:
+                running.terminate()
+            log.write(time.strftime("Ended %H:%M\n"))
+            return running.wait()
+    finally:
+        finish_pi.lock(env)
+        print("\nYour key is locked again.")
 
 
 if __name__ == "__main__":
