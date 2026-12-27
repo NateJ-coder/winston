@@ -75,6 +75,21 @@ def keep(key, place=PLACE, run=subprocess.run):
         os.replace(fresh, place)
 
 
+def present(place=PLACE, run=subprocess.run, opener=urllib.request.urlopen) -> str:
+    """Which key is there now, by its last four characters as the ElevenLabs website shows them, and what ElevenLabs says to it."""
+    if not place.is_file():
+        return "There is no ElevenLabs key on the Pi."
+    raw = run(["systemd-creds", "decrypt", f"--name={NAME}", str(place), "-"], capture_output=True, check=True).stdout.decode("utf-8", "replace")
+    key = raw.strip()
+    said = [f"The key on the Pi ends in {key[-4:] if re.fullmatch(r'[A-Za-z0-9_-]{4,}', key) else '(odd characters)'}, and is {len(key)} characters long."]
+    if not re.fullmatch(r"[A-Za-z0-9_-]{20,200}", key):
+        return said[0] + " It wasn't pasted whole, or picked up odd characters."
+    for path in ("models", "voices"):
+        good, why = asks(key, path, opener=opener)
+        said.append(f"  {path}: " + ("it may read them" if good else f"ElevenLabs says {why}"))
+    return "\n".join(said)
+
+
 def main() -> int:
     if os.geteuid() or not sys.stdin.isatty():
         print("Start this with New ElevenLabs key.cmd on the laptop.")
@@ -82,7 +97,12 @@ def main() -> int:
     os.umask(0o077)
     warnings.simplefilter("error", getpass.GetPassWarning)
     try:
-        key = tidy(getpass.getpass("Paste the new ElevenLabs key (nothing shows), then press Enter: "))
+        print(present())
+        typed = getpass.getpass("To replace it, paste the new key (nothing shows) and press Enter. To leave it, just press Enter: ")
+        if not typed.strip():
+            print("Nothing was changed.")
+            return 0
+        key = tidy(typed)
         lacks = try_out(key)
         keep(key)
         del key

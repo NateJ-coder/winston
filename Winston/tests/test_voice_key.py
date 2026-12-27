@@ -40,6 +40,19 @@ class Key(unittest.TestCase):
         with self.assertRaisesRegex(r.Problem, "may not read Voices"):
             r.try_out(KEY, service(voices=(401, "missing_permissions")))
 
+    def test_which_key_is_there(self):
+        with tempfile.TemporaryDirectory() as folder:
+            place = Path(folder) / r.NAME
+            self.assertIn("no ElevenLabs key", r.present(place))
+            place.write_text("x")
+            reads = lambda text: lambda *a, **k: type("Done", (), {"stdout": text.encode()})
+            said = r.present(place, reads(KEY + "0c89"), service(voices=(401, "missing_permissions")))
+            self.assertIn("ends in 0c89", said)
+            self.assertIn("models: it may read them", said)
+            self.assertIn("voices: ElevenLabs says missing_permissions", said)
+            self.assertNotIn(KEY[:12], said)
+            self.assertIn("odd characters", r.present(place, reads("\x1b[200~" + KEY), service()))
+
     def test_the_old_one_stays_when_keeping_fails(self):
         with tempfile.TemporaryDirectory() as folder:
             place = Path(folder) / r.NAME
