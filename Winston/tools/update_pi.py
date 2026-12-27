@@ -13,6 +13,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import re
 import socket
 import subprocess
@@ -90,9 +91,18 @@ def bundle(ref="main", extra=None) -> tuple[str, bytes]:
     return version, out.getvalue()
 
 
-def tailscale_address(status: dict) -> str:
+def tailscale_status() -> dict:
+    """Tailscale isn't always on the PATH, so its usual place is tried too."""
+    exe = shutil.which("tailscale") or os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Tailscale", "tailscale.exe")
+    try:
+        return json.loads(subprocess.run([exe, "status", "--json"], capture_output=True, timeout=10).stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {}
+
+
+def tailscale_address(status: dict, name: str = TAILSCALE_NAME) -> str:
     for peer in (status.get("Peer") or {}).values():
-        if peer.get("HostName", "").casefold() == TAILSCALE_NAME and peer.get("Online"):
+        if name in (peer.get("HostName", "").casefold(), peer.get("DNSName", "").split(".")[0].casefold()) and peer.get("Online"):
             return next((ip for ip in peer.get("TailscaleIPs") or [] if "." in ip), "")
     return ""
 
@@ -106,11 +116,7 @@ def answers(host) -> bool:
 
 
 def find_pi() -> str:
-    try:
-        shown = subprocess.run(["tailscale", "status", "--json"], capture_output=True, timeout=10)
-        address = tailscale_address(json.loads(shown.stdout))
-    except (OSError, ValueError, subprocess.SubprocessError):
-        address = ""
+    address = tailscale_address(tailscale_status())
     return next((host for host in (address, *LAN) if host and answers(host)), "")
 
 

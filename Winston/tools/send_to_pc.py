@@ -1,0 +1,102 @@
+"""Put a checked build of Winston on Craige's PC, over Tailscale or the office network.
+
+    python Winston/tools/send_to_pc.py --look
+    python Winston/tools/send_to_pc.py --stage App_folder --version <commit>     copies and unpacks it there; changes nothing he uses
+    python Winston/tools/send_to_pc.py --switch --version <commit>               quits the old one and starts the new one
+    python Winston/tools/send_to_pc.py --back                                    the version and settings from before
+
+It uses the login Nathan already set up for that PC (`craig-admin` in the SSH settings), so it only talks to the PC whose
+key is known. pc_release.ps1 does the work there. No key, password or setting of Nathan's goes along.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import re
+import subprocess
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+ALIAS, TAILSCALE_NAME, LAN = "craig-admin", "craig-winston", "192.168.3.42"
+SCRIPT = Path(__file__).with_name("pc_release.ps1")
+NEVER = re.compile(r"(?i)\.(?:dpapi|key|pem|env|sqlite|db|db-wal|db-shm|log)$|(?:^|/)(?:id_|winston_craig_)|(?:^|/)(?:config|instance|token_cache)\.json$")
+
+
+def find_pc() -> str:
+    from update_pi import answers, tailscale_address, tailscale_status
+    address = tailscale_address(tailscale_status(), TAILSCALE_NAME)
+    return next((host for host in (address, LAN) if host and answers(host)), "")
+
+
+def options(host) -> list:
+    return ["-o", f"HostName={host}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15"]
+
+
+def remote(host, *arguments) -> int:
+    """Runs pc_release.ps1 there without leaving a copy of it behind. The arguments are checked words, never free text."""
+    if any(not re.fullmatch(r"[\w-]+", a) for a in arguments):
+        raise ValueError("unexpected argument")
+    start = "$t = [Console]::In.ReadToEnd(); & ([scriptblock]::Create($t)) " + " ".join(arguments)
+    wrapped = "$ErrorActionPreference='Stop'; try { " + start + " } catch { Write-Output ('PROBLEM: ' + $_.Exception.Message); exit 1 }"
+    encoded = base64.b64encode(wrapped.encode("utf-16-le")).decode()
+    return subprocess.run(["ssh", *options(host), ALIAS, f"powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -EncodedCommand {encoded}"],
+                          input=SCRIPT.read_bytes()).returncode
+
+
+def package(app: Path, target: Path) -> str:
+    """Zips the built app and gives its fingerprint. Refuses a build that has anything private in it."""
+    files = sorted(p for p in app.rglob("*") if p.is_file())
+    if not (app / "Winston.exe").is_file():
+        raise SystemExit(f"There is no Winston.exe in {app}.")
+    if private := [str(p.relative_to(app)) for p in files if p.name != "cacert.pem" and NEVER.search(p.relative_to(app).as_posix())]:
+        raise SystemExit("These don't belong in a build, so I stopped: " + ", ".join(private[:5]))
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as out:
+        for path in files:
+            out.write(path, "Winston/" + path.relative_to(app).as_posix())
+    digest = hashlib.sha256()
+    with open(target, "rb") as data:
+        while piece := data.read(1 << 20):
+            digest.update(piece)
+    return digest.hexdigest()
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--look", action="store_true")
+    mode.add_argument("--stage", type=Path, metavar="APP_FOLDER")
+    mode.add_argument("--switch", action="store_true")
+    mode.add_argument("--back", action="store_true")
+    parser.add_argument("--version", default="")
+    args = parser.parse_args(argv)
+    version = args.version[:12]
+    if (args.stage or args.switch) and not re.fullmatch(r"[0-9a-f]{12}", version):
+        parser.error("--version needs the commit the build was made from")
+    host = find_pc()
+    if not host:
+        print("I can't reach his PC. Is it on, and is Tailscale running on it?", file=sys.stderr)
+        return 1
+    print(f"Found his PC at {host}.", flush=True)
+    if args.look:
+        return remote(host, "-Do", "look")
+    if args.back:
+        return remote(host, "-Do", "back")
+    if args.switch:
+        return remote(host, "-Do", "switch", "-Version", version)
+    with tempfile.TemporaryDirectory() as folder:
+        packed = Path(folder) / f"{version}.zip"
+        digest = package(args.stage.resolve(), packed)
+        print(f"Sending {packed.stat().st_size // 1_000_000} MB…", flush=True)
+        make = "cmd /c if not exist AppData\\Local\\Winston\\Incoming mkdir AppData\\Local\\Winston\\Incoming"
+        if subprocess.run(["ssh", *options(host), ALIAS, make]).returncode or \
+                subprocess.run(["scp", "-q", *options(host), str(packed), f"{ALIAS}:AppData/Local/Winston/Incoming/{version}.zip"]).returncode:
+            print("The package didn't arrive. Nothing was changed on his PC.", file=sys.stderr)
+            return 1
+    return remote(host, "-Do", "stage", "-Version", version, "-Sha", digest)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
