@@ -64,6 +64,26 @@ class Pilot(unittest.TestCase):
         last = self.provider.messages.create.call_args
         return last.kwargs.get("body", "") if last else ""
 
+    def test_a_message_that_comes_in_a_moment_late_still_reaches_claude(self):
+        self.message("status")
+        self.gateway.dialogue = Mock(manner="", mishears=[])
+        self.gateway.dialogue.plan.return_value = ("reply", {"text": "It moves heat."})
+        real, came = self.gateway._plan_dialogue, []
+
+        def late():
+            plan = real()
+            if not came:
+                came.append(1)
+                with self.gateway.store.connect() as db:
+                    sender = db.execute("SELECT sender FROM inbound LIMIT 1").fetchone()[0]
+                    db.execute("INSERT INTO inbound(sid,sender,body,role,state,created) VALUES('late',?,'what does a heat pump do','operator','queued',?)", (sender, time.time()))
+            return plan
+        with patch.object(self.gateway, "_plan_dialogue", late):
+            self.assertFalse(self.gateway.process_one())
+            self.assertTrue(self.gateway.process_one())
+        self.gateway.send_pending()
+        self.assertEqual(self.provider.messages.create.call_args.kwargs["body"], "It moves heat.")
+
     def test_maintainer_and_cancellation(self):
         self.message("Find the Azores report", "maintainer")
         self.message("Only 2022", "maintainer")

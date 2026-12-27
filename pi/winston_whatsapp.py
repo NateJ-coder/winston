@@ -399,10 +399,12 @@ class WhatsappGateway:
             return {}
 
     def _plan_dialogue(self):
+        self._seen = None                         # the message this round is about
         if self.dialogue is None:
             return None, None
         with self.store.connect() as db:
             item = db.execute("SELECT * FROM inbound WHERE state='queued' ORDER BY created,rowid LIMIT 1").fetchone()
+            self._seen = item["sid"] if item else None
             if not item:
                 return None, None
             saved = db.execute("SELECT plan FROM dialogue_plans WHERE sid=?", (item["sid"],)).fetchone()
@@ -803,8 +805,8 @@ class WhatsappGateway:
             item = db.execute(
                 "SELECT * FROM inbound WHERE state='queued' ORDER BY created,rowid LIMIT 1"
             ).fetchone()
-            if not item:
-                return False
+            if not item or (self.dialogue is not None and item["sid"] != self._seen):
+                return False                      # nothing, or it came in after Claude was asked: the next round takes it properly
             contact = self._contact(db, item)
             if not contact:
                 db.execute("UPDATE inbound SET state='blocked_contact' WHERE sid=?", (item["sid"],))

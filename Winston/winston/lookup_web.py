@@ -394,6 +394,12 @@ def add_media(result: dict, youtube_key: str = "", show: str = "", watch: str = 
 
 
 # ------------------------------------------------------------------ as a message
+def _figure_first(result, words) -> str:
+    """The key figure, when the sentence that had it was left out because nothing backed it up."""
+    fact = next(iter(result.get("facts") or []), None)
+    return f"{fact['label'][:1].upper() + fact['label'][1:]}: {fact['value']}. " if fact and fact["value"].casefold() not in words.casefold() else ""
+
+
 def as_text(result: dict, most: int = 1350) -> str:
     """For WhatsApp: the answer, then where it comes from."""
     used, lines, room = [], [], most - 420
@@ -425,4 +431,4 @@ def as_speech(result: dict, most: int = 420) -> str:
             break
         said.append(sentence["text"])
         used.append(result["sources"][sentence["evidence"]["source"]]["publisher"])
-    return " ".join(said) + f" That's according to {used[0]}."
+    return _figure_first(result, " ".join(said)) + " ".join(said) + f" That's according to {used[0]}."
