@@ -90,6 +90,12 @@ class Parts(unittest.TestCase):
         self.assertIs(json.loads((self.jobs / "talk" / "hearing.json").read_text())["online"], True)
         self.assertIn("ElevenLabs:", " ".join(self.said))
 
+    def test_the_background_checks_go_on_past_a_fault(self):
+        fine = lambda: True
+        with patch.multiple(bench, health=fine, mind=lambda: 1 / 0, local_model=fine, way_in=fine), patch.object(bench, "shell", lambda *a, **k: ""):
+            self.assertFalse(bench.background())
+        self.assertIn("Claude and the web: LOOK AT THIS; local model: good", self.said[-1])
+
     def test_the_touch_pad(self):
         import hardware_check as h
         taps = iter([[], [.1], [.1, .1], [.1] * 3, [2.0]])

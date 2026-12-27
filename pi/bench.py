@@ -336,8 +336,66 @@ def hardware(part):
         if wait:
             time.sleep(1.2 + len(text) * .075)
     h.say = step
-    h.touch(h.mic_card(h.run("arecord", "-l")[1])) if part == "touch" else h.camera()
+    h.touch(None) if part == "touch" else h.camera()
     return bool(h.results) and not [name for name, ok, _ in h.results if ok is False]
+
+
+# ------------------------------------------------------------------ b: nothing to do or watch
+def about_him():
+    """What can be seen without anybody: which version runs, room on the card, services that failed, and complaints since it started."""
+    good = True
+    for what, file, mark in (("online listening", "/opt/winston/talk/current/winston_talk.py", "_listen_check"), ("the words he mishears", "/opt/winston/whatsapp/current/winston_whatsapp.py", "mishears")):
+        try:
+            there = mark in Path(file).read_text(encoding="utf-8")
+        except OSError:
+            there = False
+        good = good and there
+        say(f"  newest version, {what}: {'yes' if there else 'NO, run Let Winston talk'}")
+    say("  room on the card:", next((p[3] + " free of " + p[1] for line in shell("df", "-h", "/").splitlines()[1:] if len(p := line.split()) > 4), "unknown"), "| up", shell("uptime", "-p").removeprefix("up ") or "unknown")
+    failed = [line.split()[0] for line in shell("systemctl", "--failed", "--no-legend", "--plain").splitlines() if line.strip()]
+    say("  services that failed:", ", ".join(failed) or "none")
+    trouble = [line[:200] for name in SERVICES for line in shell("journalctl", "-b", "-u", name, "-p", "warning", "-o", "cat", "-n", "4").splitlines() if line.strip() and "No entries" not in line]
+    for line in trouble:
+        say("    complaint:", line)
+    return good and not failed
+
+
+def way_in():
+    """Whether WhatsApp's messages can reach him: the gateway here, and the same page from outside."""
+    good = True
+    addresses = [("on the Pi", "http://127.0.0.1:8787/healthz")]
+    try:
+        import winston_phone
+        outside = winston_phone.address(str(JOBS))
+        if outside:
+            addresses.append(("from the internet", outside.rstrip("/").removesuffix("/app") + "/healthz"))
+    except Exception:
+        say("  I can't see his public address from this account.")
+    for where, address in addresses:
+        try:
+            with urllib.request.urlopen(address, timeout=15) as reply:
+                fine = reply.read() == b"ok"
+        except OSError as error:
+            fine = False
+            say(f"  {where}: {type(error).__name__}")
+        good = good and fine
+        say(f"  WhatsApp gateway {where}: {'answers' if fine else 'NOT ANSWERING'}")
+    return good
+
+
+def background():
+    """Everything that needs nobody, one after the other. He may say an answer or two out loud."""
+    say("  Nothing to do for you. It takes about five minutes, and he may speak.")
+    results = {}
+    for name, test in (("services and speaker", health), ("version and complaints", about_him), ("WhatsApp's way in", way_in), ("Claude and the web", mind), ("local model", local_model), ("services, after all that", health)):
+        say(f"\n  -- {name}")
+        try:
+            results[name] = bool(test())
+        except Exception as error:
+            results[name] = False
+            say(f"  PROBLEM: {type(error).__name__}: {str(error)[:200]}")
+    say("\n  " + "; ".join(f"{name}: {'good' if good else 'LOOK AT THIS'}" for name, good in results.items()))
+    return all(results.values())
 
 
 # ------------------------------------------------------------------ 7
@@ -386,7 +444,8 @@ TESTS = {"1": ("Is everything running, and is there a speaker", health), "2": ("
          "3": ("Speech to words (Whisper)", ears), "4": ("His voice (ElevenLabs)", voice), "5": ("The local model (Qwen)", local_model),
          "6": ("Claude and the web search", mind), "7": ("Watch him live while you use him", live),
          "8": ("Whisper against ElevenLabs, on the same sentences", compare),
-         "9": ("The touch pad", lambda: hardware("touch")), "0": ("The webcam", lambda: hardware("camera"))}
+         "9": ("The touch pad", lambda: hardware("touch")), "0": ("The webcam", lambda: hardware("camera")),
+         "b": ("Everything that needs nobody, in the background", background)}
 
 
 def run(which) -> bool:
