@@ -328,7 +328,7 @@ def layout_checks():
 
 class Cfg:
     def __init__(self):
-        self.values = {"mode": "live", "roots": {}, "paused": False}
+        self.values = {"mode": "live", "roots": {}, "paused": False, "speak_until": 9e9}     # not quiet, whatever the time is
 
     def get(self, key, default=None):
         return self.values.get(key, default)
