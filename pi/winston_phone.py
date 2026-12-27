@@ -278,14 +278,15 @@ class Phone:
             return self._json(web, no.status, {"error": no.said})
 
     def _api(self, web, what):
+        length = int(web.headers.get("Content-Length") or 0)
+        sent = web.rfile.read(length) if 0 <= length <= 32768 else b""       # read first, or a refusal can cut the connection before it is seen
         # Only this page may ask: another site can't set these, so it can't act through his open session.
         if web.headers.get("Origin") != passkey.origin(self.url) or (web.headers.get("Content-Type") or "").split(";")[0] != "application/json":
             raise No("Not from here.", 403)
-        length = int(web.headers.get("Content-Length") or 0)
         if not 0 <= length <= 32768:
             raise No("That's too long.", 413)
         try:
-            body = json.loads(web.rfile.read(length) or b"{}")
+            body = json.loads(sent or b"{}")
         except ValueError:
             body = None
         if not isinstance(body, dict):
