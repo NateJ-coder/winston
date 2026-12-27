@@ -84,6 +84,19 @@ class Asking(unittest.TestCase):
         self.assertIn("(email address)", str(sent))
         self.assertEqual(web.private("Rules since 2011, section 3(1), R1 500"), "Rules since 2011, section 3(1), R1 500")
 
+    def test_years_dates_and_amounts_are_not_private(self):
+        for plain in ("tax brackets for 2025 2026", "tables for 2025-2026", "Is 2027-01-01 a public holiday", "a flat of R10 000 000"):
+            self.assertEqual(web.private(plain), plain)
+        for hidden in ("call 082 555 0199", "ID 8001015009087", "account 1234-5678-90", "+27 82 555 0199"):
+            self.assertIn("(number)", web.private(hidden), hidden)
+
+    def test_a_long_answer_keeps_whole_links(self):
+        result = {"sources": {f"s{n}": {"publisher": "Pub", "url": f"https://x.org/{n}" + "a" * 150, "title": "t"} for n in range(3)},
+                  "chapters": [{"open": "o" * 300, "sentences": [{"text": "w" * 420 + ".", "evidence": {"source": f"s{n}", "passage": ["p"]}} for n in range(3)]}]}
+        said = web.as_text(result)
+        self.assertLessEqual(len(said), 1350)
+        self.assertTrue(said.split("From:\n")[1])
+
     def test_a_paused_search_goes_on_where_it_stopped(self):
         sent, replies = [], [answer(REPLY[:2], "pause_turn"), answer(REPLY[2:])]
         result = web.search("q", "k", call=lambda key, payload, left: sent.append(list(payload["messages"])) or replies.pop(0))
@@ -118,6 +131,12 @@ class Media(unittest.TestCase):
             has_one = web.add_media({"image": {"url": "https://x.org/1"}, "wants": {"picture": "bank"}})
             self.assertEqual([m["title"] for m in has_one["media"]], ["0", "2"])
             self.assertNotIn("wants", has_one)
+
+    def test_one_broken_download_does_not_cost_the_rest(self):
+        import http.client
+        with patch.object(web, "_commons", return_value=[self.picture("Heat pump"), self.picture("Heat pump two")]), patch.object(web, "_openverse", return_value=[]), \
+                patch.object(web, "get_picture", side_effect=[http.client.IncompleteRead(b""), "data:x"]):
+            self.assertEqual(len(web.pictures("heat pump")), 1)
 
     def test_nothing_is_fetched_when_nothing_fits(self):
         with patch.object(web, "_get", side_effect=AssertionError("fetched")):

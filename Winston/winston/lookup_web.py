@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import html
+import http.client
 import json
 import re
 import time
@@ -107,14 +108,15 @@ def call_claude(key: str, payload: dict, timeout: float) -> dict:
             else "I couldn't search the web just now. Please try again in a minute."))
         failed.code, failed.why = problem.code, why
         raise failed from None
-    except (OSError, ValueError):
+    except (OSError, ValueError, http.client.HTTPException):
         raise SearchFailed("I couldn't reach the web just now. Check the internet connection and try again.") from None
 
 
 # ------------------------------------------------------------------ the question
 def private(text: str) -> str:
     text = re.sub(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", "(email address)", text)
-    return re.sub(r"(?<!\d)\+?\d(?:[ ()-]*\d){7,}(?!\d)", "(number)", text)
+    # Rand amounts, two years side by side and a plain date are not private numbers.
+    return re.sub(r"(?<![\dRr])(?!(?:19|20)\d\d[ -](?:19|20)\d\d(?![ -]?\d))(?!(?:19|20)\d\d-\d\d-\d\d(?!\d))\+?\d(?:[ ()-]*\d){7,}(?!\d)", "(number)", text)
 
 
 # ------------------------------------------------------------------ reading the reply
@@ -268,7 +270,7 @@ def _several(work, items):
     def one(item):
         try:
             return work(item)
-        except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, http.client.HTTPException):
             return None
     with ThreadPoolExecutor(6) as pool:
         return [found for found in pool.map(one, items) if found]
@@ -357,7 +359,7 @@ def videos(query: str, key: str = "", seen=(), most: int = 3) -> list:
                         videoSyndicated="true", relevanceLanguage="en", regionCode="ZA").get("items") or []
             ids = [i["id"]["videoId"] for i in found if (i.get("id") or {}).get("videoId")]
             lengths = {i["id"]: _length((i.get("contentDetails") or {}).get("duration")) for i in ask("videos", part="contentDetails", id=",".join(ids)).get("items") or []} if ids else {}
-        except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        except (OSError, ValueError, KeyError, AttributeError, TypeError, http.client.HTTPException):
             found = []                      # the day's searches are used up, or the key is wrong: use what the web search saw
         if found:
             return _several(lambda i: {"type": "video", "youtube": i["id"]["videoId"], "title": _plain(i["snippet"]["title"])[:100], "publisher": _plain(i["snippet"]["channelTitle"]),
@@ -403,9 +405,13 @@ def as_text(result: dict, most: int = 1350) -> str:
             used.append(sentence["evidence"]["source"])
     if result["chapters"][0].get("open"):
         lines.append(result["chapters"][0]["open"][:220])
-    where = []
-    for key in used[:3]:
+    where, left = [], most - len(" ".join(lines)) - 10
+    for key in used:
         source = result["sources"][key]
-        if len(source["url"]) <= 160:
-            where.append(f"{source['publisher']}{', ' + source['date'] if source.get('date') else ''}: {source['url']}")
+        line = f"{source['publisher']}{', ' + source['date'] if source.get('date') else ''}: {source['url']}"
+        if len(where) < 3 and len(line) < left:
+            where.append(line)
+            left -= len(line) + 1
+    if not where:                           # never without a source, even when every link is long
+        where = list(dict.fromkeys(result["sources"][key]["publisher"] for key in used[:3]))
     return " ".join(lines) + ("\n\nFrom:\n" + "\n".join(where) if where else "")

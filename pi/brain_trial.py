@@ -2,7 +2,7 @@
 
     python3 brain_trial.py [--url http://127.0.0.1:8791] [--show]
 
-Every request, name and amount here is made up. The rules are left out on purpose, so this measures the model alone.
+Every request and amount here is made up. The building and first names are ones Winston has to know. The rules are left out on purpose, so this measures the model alone.
 """
 from __future__ import annotations
 

@@ -14,7 +14,7 @@ from twilio.request_validator import RequestValidator
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "pi"))
 from winston_whatsapp import TwilioTransport, WhatsappGateway, create_server
-from winston_jobs import add_device
+from winston_jobs import add_device, job_status
 
 
 class Pilot(unittest.TestCase):
@@ -407,6 +407,19 @@ class Pilot(unittest.TestCase):
         self.assertIn("haven’t sent it", self.message("who is jan@example.com"))
         self.gateway.look_up()
         self.assertEqual(search.call_count, 1)
+
+    def test_cancel_all_stops_the_look_up_and_the_pc_work(self):
+        self.ask_the_web(lambda *a, **k: self.FOUND)
+        self.gateway.dialogue.plan.side_effect = [("search_files", {"query": "Azores"}), ("look_up_online", {"question": "What is the repo rate?"})]
+        self.message("find the azores file")
+        self.message("whats the repo rate")
+        with self.gateway.store.connect() as db:
+            job_id = db.execute("SELECT job_id FROM conversations").fetchone()[0]
+        said = self.message("cancel all")
+        self.assertIn("stopped looking", said)
+        self.assertGreater(len(said), 35)                 # and what became of the PC work
+        job = job_status(str(self.jobs), job_id)
+        self.assertTrue(job["state"] == "cancelled" or job.get("stop_requested"), job["state"])
 
     def test_cancel_stops_a_look_up_and_nate_is_not_offered_it(self):
         search = self.ask_the_web(lambda *a, **k: self.FOUND)

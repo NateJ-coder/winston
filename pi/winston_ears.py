@@ -1,7 +1,7 @@
 """Turns what the Pi's microphones heard into words, on the Pi itself. No sound is stored or sent anywhere.
 
 Whisper (through faster-whisper) is told the names it should expect: people, buildings and property words. Without them it
-hears "Azores" as "others". The names live in a file on the Pi, so they are never part of the program.
+hears "Azores" as "others". The names live in a file on the Pi (it starts as a copy of ears-names.json), so they can change without the program.
 """
 from __future__ import annotations
 

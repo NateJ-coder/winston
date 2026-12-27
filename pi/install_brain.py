@@ -6,7 +6,8 @@ Nathan starts this from the laptop with "Set up Winston local models.cmd".
     sudo python3 install_brain.py --apply      download, check, install, start and measure
     sudo python3 install_brain.py --remove     stop it and take it off again
 
-Every download is one exact file, checked against the fingerprint below before it is used. Nothing here touches Winston's
+Every model file and program is one exact file, checked against the fingerprint below before it is used. The two speech packages come
+from PyPI at a fixed version. Nothing here touches Winston's
 other services, his keys or his jobs, and nothing in Winston uses these models until it is told to.
 """
 from __future__ import annotations
@@ -41,6 +42,14 @@ WHISPER = f"{HF}/Systran/faster-whisper-@/resolve"
 EARS = {
     "base.en": (f"{WHISPER.replace('@', 'base.en')}/3d3d5dee26484f91867d81cb899cfcf72b96be6c", "2a166925539a16005f14ff328359f9b9adb9dc4fb631bb3b227526862e93e2ef", 146),
     "small.en": (f"{WHISPER.replace('@', 'small.en')}/d1d751a5f8271d482d14ca55d9e2deeebbae577f", "62b2a45b05ee59acb4a5341b33ee35e041395d378d418a18acfe4c9e768ee37a", 484),
+}
+SMALL = {      # the little files beside each speech model
+    "base.en/config.json": "f3bc3821e9fc76a27bae538e11ae5b677dcdd352b4600429ce7951d398569aeb",
+    "base.en/tokenizer.json": "929c5252409436dce1b38a75d1abbcb5e132d170d8e324e4e04ed915fa2d22df",
+    "base.en/vocabulary.txt": "ff77588746d3a2595d32ab5b69ffd7b95ce2441ac57533cb66fc3eb575a115cf",
+    "small.en/config.json": "666a9605530ac1f61fa8177f3702b4dacec9966749e42610839fcc32661d5fae",
+    "small.en/tokenizer.json": "929c5252409436dce1b38a75d1abbcb5e132d170d8e324e4e04ed915fa2d22df",
+    "small.en/vocabulary.txt": "ff77588746d3a2595d32ab5b69ffd7b95ce2441ac57533cb66fc3eb575a115cf",
 }
 PACKAGES = ("faster-whisper==1.2.1", "ctranslate2==4.9.5")
 USER, UNIT = "winston-brain", "winston-brain.service"
@@ -168,7 +177,7 @@ class Installer:
         (fresh / "model").mkdir(parents=True)
         base, digest, _size = EARS[ears]
         for name in ("config.json", "tokenizer.json", "vocabulary.txt"):
-            self.get(f"{base}/{name}", "", fresh / "model" / name, self.say)
+            self.get(f"{base}/{name}", SMALL[f"{ears}/{name}"], fresh / "model" / name, self.say)
         self.get(f"{base}/model.bin", digest, fresh / "model" / "model.bin", self.say)
         self.say("Installing the speech packages")
         with tempfile.TemporaryDirectory() as folder:       # a throwaway pip of its own, so the Pi's Python stays as it is

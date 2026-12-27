@@ -41,7 +41,8 @@ OPERATOR = [
 
 
 PRIVATE = {"email": re.compile(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}"),
-           "number": re.compile(r"(?<!\w)\+?\d(?:[ ()-]*\d){7,}(?!\w)")}
+           # Two years side by side and a plain date are not private numbers.
+           "number": re.compile(r"(?<!\w)(?!(?:19|20)\d\d[ -](?:19|20)\d\d(?![ -]?\d))(?!(?:19|20)\d\d-\d\d-\d\d(?!\d))\+?\d(?:[ ()-]*\d){7,}(?!\w)")}
 
 
 def restore(value, original):

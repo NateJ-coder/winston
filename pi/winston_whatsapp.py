@@ -823,6 +823,8 @@ class WhatsappGateway:
             elif lower in CANCELS and db.execute("UPDATE lookups SET state='stopped' WHERE sender=? AND state IN ('queued','running')",
                                                  (item["sender"],)).rowcount:
                 reply = "I’ve stopped looking that up."
+                if lower in CANCELS[2:] and (conversation or db.execute("SELECT 1 FROM saved_requests WHERE sender=? AND state<>'done'", (item["sender"],)).fetchone()):
+                    reply += " " + self._cancel(db, item, conversation, everything=True)
             elif lower in CANCELS:
                 reply = self._cancel(db, item, conversation, everything=lower in CANCELS[2:])
             elif "azores" in lower and "report" in lower and (busy := self._still_busy(db, conversation)):

@@ -61,11 +61,14 @@ function Save-Data($to) {
 
 function Restore-From($backup) {
     $was = Get-Content (Join-Path $backup 'switch.json') -Raw | ConvertFrom-Json
+    # What the newer version hadn't yet folded into its databases must not be replayed into the older ones.
+    Get-ChildItem $Data -Recurse -File -Include '*-wal', '*-shm' | Where-Object { $_.FullName -notmatch '\\(indexes|window-profile[^\\]*)\\' } | Remove-Item -Force
     robocopy (Join-Path $backup 'Companion') $Data /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "His old settings are in $backup but could not be put back." }
     $global:LASTEXITCODE = 0
     Point-To $was.before
     Start-ScheduledTask -TaskName $Task
+    Rename-Item (Join-Path $backup 'switch.json') 'switch.used.json'          # once only: later work is never rolled back by accident
     return $was.before
 }
 
@@ -109,7 +112,10 @@ switch ($Do) {
             if (-not (Answers $new 10)) { throw 'The new Winston stopped again.' }
         } catch {
             $why = $_.Exception.Message
-            Quit-Winston
+            try { Quit-Winston } catch {
+                Point-To $old
+                throw "$why The new version would not close, so his settings were left as they are. After he signs out and in again he is on the old version. His old settings: $backup."
+            }
             if (Test-Path (Join-Path $backup 'switch.json')) { Restore-From $backup | Out-Null } else { Point-To $old; Start-ScheduledTask -TaskName $Task }
             throw "$why He is back on the version he had: $(Answers $old 60)."
         }
@@ -119,8 +125,10 @@ switch ($Do) {
         $backup = Get-ChildItem $Backups -Directory -ErrorAction SilentlyContinue | Where-Object { Test-Path (Join-Path $_.FullName 'switch.json') } | Sort-Object Name | Select-Object -Last 1
         if (-not $backup) { throw 'There is nothing to go back to.' }
         Quit-Winston
+        $kept = Join-Path $Backups ("before-back-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+        Save-Data (Join-Path $kept 'Companion')
         $exe = Restore-From $backup.FullName
         if (-not (Answers $exe 60)) { throw 'The old version is set, but it does not answer.' }
-        "His PC is back on $exe."
+        "His PC is back on $exe. What he did since then is kept in $kept."
     }
 }
