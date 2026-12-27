@@ -10,6 +10,7 @@ good recording or a copied voice from the real one, so it must never be the only
 """
 from __future__ import annotations
 
+import difflib
 import json
 import math
 import os
@@ -135,12 +136,22 @@ def tidy(samples):
     return (out / (np.abs(out).max() + 1e-9) * 0.7).astype("float32")
 
 
+def apart(line, heard) -> tuple:
+    """How much of a line came through, in percent, and the pieces that didn't: [[what he read, what was heard], ...]."""
+    said, got = (re.findall(r"[a-z0-9']+", text.casefold().replace("\u2019", "'")) for text in (line, heard))
+    steps = difflib.SequenceMatcher(None, said, got, autojunk=False).get_opcodes()
+    right = sum(b - a for how, a, b, _, _ in steps if how == "equal")
+    wrong = [[" ".join(said[a:b]), " ".join(got[c:d])] for how, a, b, c, d in steps if how == "replace" and b - a <= 4 and d - c <= 5]
+    return round(100 * right / max(1, len(said))), wrong
+
+
 class Voices:
     """One gate keeps one of these. The model takes about a second to start, so it is only started when it is needed."""
 
-    def __init__(self, private, root=ROOT, source=pieces, describe=None):
+    def __init__(self, private, root=ROOT, source=pieces, describe=None, words=None):
         self.private, self.root, self.source = Path(private), Path(root), source
         self._describe, self._model, self._lock, self._lines = describe, None, threading.Lock(), []
+        self._words, self._heard, self._hearing = words, [], []          # words: sound to text, when it isn't Whisper
 
     # ---- the model
     def ready(self) -> bool:
@@ -191,10 +202,45 @@ class Voices:
         return {"available": self.ready(), "learned": bool(saved), "at": saved["at"] if saved else None, "lines": len(self._lines)}
 
     def begin(self):
-        self._lines = []
+        self._lines, self._heard, self._hearing = [], [], []
         return self.status()
 
-    def listen(self):
+    def _compare(self, line, both, heard):
+        """What Whisper makes of a line he just read, while he reads the next one. It only helps, so any trouble is left at that."""
+        import numpy as np
+
+        try:
+            if self._words is None:
+                import winston_ears
+                ears = winston_ears.Ears()
+                ears._start()
+                self._words = lambda sound: ears.words(sound)["text"]
+            louder = int(np.argmax(np.sqrt(np.mean(np.square(both - both.mean(axis=0)), axis=0))))
+            heard.append((line, self._words(tidy(both[:, louder]))))
+        except Exception as error:
+            print("Learning how he sounds:", type(error).__name__, file=sys.stderr, flush=True)
+
+    def _keep_hearing(self) -> dict:
+        """The words Winston mishears from him. winston_talk.py hands them to Claude with what he says. Only words, no sound."""
+        for work in self._hearing:
+            work.join(15)
+        found = [apart(line, heard) for line, heard in list(self._heard)]
+        found = [(right, wrong) for right, wrong in found if right >= 40]                 # less, and he said something else than the line
+        self._hearing, self._heard = [], []
+        if not found:
+            return {}
+        out = {"right": round(sum(right for right, _ in found) / len(found)), "lines": len(found), "at": time.time(),
+               "pairs": [pair for _, wrong in found for pair in wrong][:20]}
+        self._write("hearing.json", out)
+        return {"heard_right": out["right"]}
+
+    def _write(self, name, what):
+        part = self.private / f".{name}.new"
+        with open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640), "w", encoding="utf-8") as out:
+            json.dump(what, out)
+        os.replace(part, self.private / name)
+
+    def listen(self, line=""):
         """One line of the six. Says how it went, in a word the page has a sentence for."""
         import numpy as np
 
@@ -210,6 +256,11 @@ class Voices:
         if self._lines and float(voice @ (so_far := np.mean(self._lines, axis=0)) / np.linalg.norm(so_far)) < SAME_PERSON:
             return {"status": "different"}
         self._lines.append(voice)
+        if line:
+            before = self._hearing[-1] if self._hearing else None
+            work = threading.Thread(target=lambda: (before and before.join(), self._compare(line, both, self._heard)), daemon=True)
+            self._hearing.append(work)
+            work.start()
         return {"status": "heard", "lines": len(self._lines)}
 
     def finish(self):
@@ -219,23 +270,21 @@ class Voices:
         if len(self._lines) < NEEDED:
             return {"status": "more", "lines": len(self._lines)}
         lines = np.array(self._lines)
-        apart = [float(line @ (rest := np.delete(lines, at, axis=0).mean(axis=0)) / np.linalg.norm(rest)) for at, line in enumerate(lines)]
+        agree = [float(line @ (rest := np.delete(lines, at, axis=0).mean(axis=0)) / np.linalg.norm(rest)) for at, line in enumerate(lines)]
         self._lines = []
-        if sorted(apart)[1] < STEADY:             # one odd line is fine, two mean it wouldn't know him later
+        if sorted(agree)[1] < STEADY:             # one odd line is fine, two mean it wouldn't know him later
             return {"status": "unclear"}
         middle = lines.mean(axis=0)
         middle = middle / np.linalg.norm(middle)
         self.private.mkdir(mode=0o750, parents=True, exist_ok=True)
         os.chmod(self.private, 0o750)                 # the group may read it: that is how he is known when he talks at the desk
-        part = self.file.with_name(".voice.new")
-        with open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640), "w", encoding="utf-8") as out:
-            json.dump({"voice": [round(float(v), 6) for v in middle], "lines": len(lines), "at": time.time()}, out)
-        os.replace(part, self.file)
-        return {"status": "learned", "score": round(min(apart), 2)}
+        self._write(self.file.name, {"voice": [round(float(v), 6) for v in middle], "lines": len(lines), "at": time.time()})
+        return {"status": "learned", "score": round(min(agree), 2), **self._keep_hearing()}
 
     def forget(self):
         self._lines = []
         self.file.unlink(missing_ok=True)
+        (self.private / "hearing.json").unlink(missing_ok=True)
         return self.status()
 
     def is_him(self, both, seconds) -> dict:
@@ -254,7 +303,7 @@ class Voices:
         heard = hear(self.source())
         return {"match": False, "why": "nothing"} if heard is None else self.is_him(*heard)
 
-    def do(self, what: str) -> dict:
+    def do(self, what: str, line: str = "") -> dict:
         """What the gate may ask. One at a time: there is one pair of microphones."""
         if what == "status":
             return self.status()
@@ -267,6 +316,6 @@ class Voices:
         if not self._lock.acquire(blocking=False):
             return {"status": "busy", "match": False}
         try:
-            return getattr(self, what)()
+            return self.listen(line) if what == "listen" else getattr(self, what)()
         finally:
             self._lock.release()

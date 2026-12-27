@@ -94,7 +94,10 @@ def action(app, name: str, body: dict) -> dict:
     do = name.removeprefix("voiceid-")
     if do == "begin" and body.get("consent") is not True:
         return {"error": "I only learn your voice when you ask me to."}
-    reply = ask_pi(worker, {"op": "voiceid", "do": do, "consent": do in ("begin", "listen", "finish")}, timeout=45)
+    asked = {"op": "voiceid", "do": do, "consent": do in ("begin", "listen", "finish")}
+    if do == "listen":
+        asked["line"] = str(body.get("line") or "")[:200]           # what is on his screen to read, to compare with what the Pi heard
+    reply = ask_pi(worker, asked, timeout=45)
     if do in ("begin", "finish", "forget", "status"):
         worker.refresh_voiceid()
     if do == "finish" and reply.get("status") == "learned":

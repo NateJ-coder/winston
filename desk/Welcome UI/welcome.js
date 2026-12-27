@@ -340,8 +340,8 @@
         eyebrow: "recognising your voice",
         title: "I can also learn to recognise your voice.",
         small: true,
-        body: [support("You read six short lines aloud, and one more so I can check. A few are tongue twisters. It takes about a minute, and it's best when the room is quiet."),
-          note("I keep no recording, only a set of numbers that describes your voice, and only on Winston. Your voice alone is never enough for banking or passwords.")],
+        body: [support("You read six short lines aloud, and one more so I can check. Three are tongue twisters. It takes about a minute, and it's best when the room is quiet."),
+          note("I keep no recording, only a set of numbers that describes your voice, and the words I tend to mishear. When we talk, those words help Claude work out what you meant. Your voice alone is never enough for banking or passwords.")],
         answers: [primary("Learn my voice", learnVoice), action("Skip for now", () => { state.choices.voiceId = "skipped"; afterVoice(); })],
       });
     },
@@ -672,7 +672,7 @@
       let trouble = "";
       for (let go = 0; go < 4; go += 1) {
         show(line, at, trouble);
-        const result = at ? await R.speaker.listen() : await R.speaker.check();
+        const result = at ? await R.speaker.listen(line) : await R.speaker.check();
         if (!here() || learnVoice.run !== run) return null;
         if (at ? result.status === "heard" : result.match) return true;
         trouble = at ? F.voiceTrouble(result.status) : F.voiceTrouble(result.why || "again");

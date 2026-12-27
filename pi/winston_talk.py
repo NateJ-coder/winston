@@ -36,6 +36,7 @@ JOBS = Path(os.environ.get("WINSTON_JOBS", "/var/lib/winston/jobs"))
 OWN = Path(os.environ.get("WINSTON_TALK_DIR", "/var/lib/winston/talk"))
 DESK = os.environ.get("WINSTON_DESK_SOCKET", "/var/lib/winston/whatsapp/desk.sock")
 MIC_WANTED = Path(os.environ.get("WINSTON_MIC_WANTED", str(JOBS / "mic-wanted")))
+VOICE_PROFILE = Path(os.environ.get("WINSTON_VOICE_PROFILE", "/var/lib/winston/voiceid"))
 OPEN_SECONDS = 25           # after an answer he can go on without saying the name again
 ANSWER_SECONDS = 75         # the gateway tries Claude, then the model on the Pi
 FILLER_SECONDS = 3.0        # silence longer than this gets a "one moment"
@@ -375,7 +376,13 @@ class Mind:
                 return json.loads(reply.readline(200_000))
 
     def say(self, text, him) -> bool:
-        return self._ask({"op": "say", "text": text, "him": him}).get("ok") is True
+        return self._ask({"op": "say", "text": text, "him": him, "mishears": self.mishears()}).get("ok") is True
+
+    @staticmethod
+    def mishears(folder=VOICE_PROFILE) -> list:
+        """The words Winston got wrong when he read the lines in Welcome: [[what he said, what was heard], ...]."""
+        found = (read(Path(folder) / "hearing.json") or {}).get("pairs")
+        return found[:20] if isinstance(found, list) else []
 
     def news(self) -> dict:
         """What he has to say since last time: {"items": [...], "thinking"}. What was there before this program started is old."""
@@ -614,7 +621,7 @@ def listener():
     return words
 
 
-def recogniser(private=Path(os.environ.get("WINSTON_VOICE_PROFILE", "/var/lib/winston/voiceid"))):
+def recogniser(private=VOICE_PROFILE):
     """Whether this was his voice. Without a learned voice nobody is him, and what needs him stays a draft."""
     import winston_voiceid
     voices = winston_voiceid.Voices(private)

@@ -73,6 +73,7 @@ class Dialogue:
     def __init__(self, key, model):
         self.key = key
         self.model = model
+        self.mishears = []      # [[what he said, what was heard], ...] from the lines he read in Welcome
         self.manner = ""        # how Craige wants to be spoken to, from the PC
 
     def plan(self, role, history, message, spoken=False):
@@ -91,7 +92,11 @@ class Dialogue:
         if spoken:
             system = system.replace(f"You are texting {who}.", f"{who} is talking to you at his desk and hears your answer.")
             system += (" Answer the way a person speaks: one or two short sentences, no lists, links, symbols or headings. "
-                       "What he says was turned into words by a machine, so expect misheard names, and check a name, amount or date with him when it matters.")
+                       "What he says was turned into words by a machine, so expect misheard names, and check a name, amount or date with him when it matters. "
+                       "People and places he mentions often: Zerilda, Antonio, Sulize, Andy, Mpho, Azores, Genesis, Phanda Lodge, Vista Del Monte, Sundene. "
+                       "When a word makes no sense and one clearly sounds like it and fits, take that one. When a person, unit, amount or date isn't clear, ask him; never guess.")
+            if self.mishears:
+                system += " Words that were misheard when he said them before: " + "; ".join(f"“{said}” was heard as “{heard}”" for said, heard in self.mishears) + ". That is a hint, not proof."
         if role == "operator" and self.manner:
             system += f" Your manner: {self.manner} This changes how you say it, never the rules above."
         messages = [{"role": r, "content": minimize(t)} for r, t in history if t.strip()]

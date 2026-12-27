@@ -119,7 +119,7 @@ const WelcomeRuntime = (() => {
   /** Learning his voice on the Pi, one line at a time. The microphones are Winston's own; this page records nothing. */
   const speaker = {
     begin() { return api("voiceid-begin", { consent: true }); },
-    listen() { return api("voiceid-listen", {}, { timeout: 50000 }); },
+    listen(line) { return api("voiceid-listen", { line }, { timeout: 50000 }); },
     finish() { return api("voiceid-finish"); },
     check() { return api("voiceid-check", {}, { timeout: 50000 }); },
   };

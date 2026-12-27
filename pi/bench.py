@@ -141,7 +141,7 @@ def ears():
     listener = winston_ears.Ears()
     listener._start()
     say(f"  Whisper is ready after {time.time() - began:.1f} s.")
-    marks = []
+    marks, slow = [], []
     for sentence in SENTENCES:
         ask(f"  Press Enter, wait a second, then say: {sentence}")
         heard = winston_voiceid.hear()
@@ -151,9 +151,15 @@ def ears():
             continue
         both, began = heard[0], time.time()
         louder = int(np.argmax(np.sqrt(np.mean(np.square(both - both.mean(axis=0)), axis=0))))
-        words = listener.words(winston_voiceid.tidy(both[:, louder]))
+        sound = winston_voiceid.tidy(both[:, louder])
+        words = listener.words(sound)
         marks.append(score(sentence, words["text"]))
         say(f"  I heard: \"{words['text']}\" ({words['status']}, {marks[-1]}% right, {time.time() - began:.1f} s for {len(both) / winston_voiceid.RATE:.1f} s of sound)")
+        began = time.time()
+        careful = listener.words(sound, beams=5)
+        slow.append(score(sentence, careful["text"]))
+        say(f"  Listening more carefully: \"{careful['text']}\" ({slow[-1]}% right, {time.time() - began:.1f} s)")
+    say(f"  More carefully: {sum(slow) / max(1, len(slow)):.0f}% right.")
     say(f"  Speech to words: {sum(marks) / len(marks):.0f}% of the words right.")
     return sum(marks) / len(marks) >= 80
 

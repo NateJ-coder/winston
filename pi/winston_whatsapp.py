@@ -173,6 +173,7 @@ class WhatsappGateway:
         self.transport = transport
         self.device = device
         self.dialogue = dialogue
+        self.mishears = []         # words Winston gets wrong in his accent, from winston_talk.py
         self.local, self.local_first = local, local_first
         self.store = WhatsappStore(self.private_dir / "whatsapp.sqlite")
         self.phone = Phone(self, self.public_base_url)
@@ -426,6 +427,8 @@ class WhatsappGateway:
                 AND state IN ('sent','submitted','delivered','read')
                 ) ORDER BY created DESC LIMIT 8""",
                 (item["sender"], item["role"], since, item["sender"], item["role"], since)).fetchall()
+        if self.mishears and item["sender"] == DESK:
+            self.dialogue.mishears = self.mishears
         self.dialogue.manner = self._preferences().get("manner_prompt", "")
         before = next((r[1] for r in history if r[0] == "user"), "")
         plan = self._local_plan(item, body, before) if self.local_first else None
@@ -1160,6 +1163,7 @@ def desk_request(gateway, asked):
         with gateway.store.connect() as db:
             if db.execute("SELECT count(*) FROM inbound WHERE sender=? AND state='queued'", (DESK,)).fetchone()[0] >= 5:
                 return {"ok": False, "error": "busy"}
+            gateway.mishears = [[str(a)[:60], str(b)[:60]] for a, b in asked.get("mishears") or []][:20]
             db.execute("INSERT INTO desk_lines(sid,him) VALUES(?,?)", (sid, int(asked.get("him") is True)))
             db.execute("INSERT INTO inbound(sid,sender,body,role,state,created) VALUES(?,?,?,'operator','queued',?)", (sid, DESK, text, time.time()))
         return {"ok": True, "sid": sid}

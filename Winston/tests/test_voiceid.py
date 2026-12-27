@@ -65,6 +65,47 @@ class Learning(unittest.TestCase):
         self.assertTrue(self.hear("check", said(HIM))["match"])
         self.assertFalse(self.hear("check", said(HER))["match"])
 
+    def test_it_learns_what_it_mishears(self):
+        texts = ["Red lorry yellow lorry", "Remind me to find the router about the Giza at unit 12", "something else entirely"]
+        lines = ["Red lorry, yellow lorry.", "Remind me to phone Zerilda about the geyser at unit 12.", "She sells seashells on the seashore."]
+        self.voices._words = lambda sound: texts.pop(0) if texts else "Red lorry"
+        self.voices.do("begin")
+        for line in lines + [""] * 3:
+            self.voices.source = said(HIM)
+            self.assertEqual(self.voices.do("listen", line)["status"], "heard")
+        self.assertEqual(self.voices.do("finish")["heard_right"], 86)
+        kept = json.loads((self.private / "hearing.json").read_text(encoding="utf-8"))
+        self.assertEqual(kept["pairs"], [["phone zerilda", "find the router"], ["geyser", "giza"]])
+        self.assertNotIn("seashells", json.dumps(kept), "a line he didn't read says nothing about how he sounds")
+        self.voices.do("forget")
+        self.assertFalse((self.private / "hearing.json").exists())
+
+    def test_without_whisper_it_still_learns_his_voice(self):
+        def broken(sound):
+            raise OSError("no model")
+        self.voices._words = broken
+        self.voices.do("begin")
+        for _ in range(6):
+            self.voices.source = said(HIM)
+            self.voices.do("listen", "Red lorry")
+        self.assertEqual(self.voices.do("finish")["status"], "learned")
+        self.assertFalse((self.private / "hearing.json").exists())
+
+    def test_claude_is_told_and_only_at_the_desk(self):
+        import whatsapp_dialogue
+        import winston_talk
+        asked = []
+        talk = whatsapp_dialogue.Dialogue("k", "m")
+        talk._ask = lambda payload: asked.append(payload["system"]) or {"stop_reason": "end_turn", "content": [{"type": "text", "text": "Who must I phone?"}]}
+        self.private.mkdir(parents=True)
+        self.assertEqual(winston_talk.Mind.mishears(self.private), [])
+        (self.private / "hearing.json").write_text(json.dumps({"pairs": [["geyser", "giza"]]}), encoding="utf-8")
+        talk.mishears = winston_talk.Mind.mishears(self.private)
+        talk.plan("operator", [], "the giza is broken", spoken=True)
+        talk.plan("operator", [], "the giza is broken")
+        self.assertIn("“geyser” was heard as “giza”", asked[0])
+        self.assertNotIn("giza", asked[1])
+
     def test_a_short_word_or_silence_is_never_him(self):
         self.learn()
         self.assertEqual(self.hear("check", said(HIM, 0.8)), {"match": False, "why": "short"})
@@ -86,7 +127,7 @@ class Learning(unittest.TestCase):
         self.assertEqual(set(json.loads(self.voices.file.read_text())), {"voice", "lines", "at"})
         self.assertLess(self.voices.file.stat().st_size, 4096)
         if os.name == "posix":
-            self.assertEqual(self.voices.file.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(self.voices.file.stat().st_mode & 0o777, 0o640)
         self.assertFalse(self.voices.do("forget")["learned"])
         self.assertFalse(list(self.private.iterdir()))
 

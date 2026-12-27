@@ -51,10 +51,10 @@ class Ears:
                 raise Unavailable("The part that turns speech into words doesn't start.") from exc
         return self._model
 
-    def words(self, samples) -> dict:
+    def words(self, samples, beams=1) -> dict:
         """{"status": "heard" | "unsure" | "nothing", "text"}. `samples`: 16 kHz, one channel, as `winston_voiceid.tidy` makes them."""
         with self._lock:
-            pieces, _ = self._start().transcribe(samples, language="en", beam_size=1, temperature=0, without_timestamps=True,
+            pieces, _ = self._start().transcribe(samples, language="en", beam_size=beams, temperature=0, without_timestamps=True,
                                                  condition_on_previous_text=False, initial_prompt=expected(self.names))
             pieces = [p for p in pieces if p.no_speech_prob < NOBODY or p.avg_logprob > UNSURE / 2]
         text = " ".join(" ".join(p.text for p in pieces).split())

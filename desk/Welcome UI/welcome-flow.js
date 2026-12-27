@@ -56,14 +56,15 @@ const WelcomeFlow = (() => {
   ];
   const STRAIGHT = "Thank you. Now look at me straight on, for one fresh check.";
 
-  /** He reads these aloud. Tongue twisters bring out more of a voice than plain sentences, and they're more fun. */
+  /** He reads these aloud. Tongue twisters bring out more of a voice than plain sentences, and they're more fun. The last three have the names
+      and words he uses at work, so Winston also learns which of those he mishears in his accent. */
   const VOICE_LINES = [
     "Red lorry, yellow lorry, red lorry, yellow lorry, red lorry, yellow lorry.",
     "She sells seashells on the seashore, and the shells she sells are seashells, I'm sure.",
-    "Good morning, Winston. What do I have on today, and what can wait until tomorrow?",
-    "The bakkie is parked at the robots, just past the big blue gate on the left.",
     "How much wood would a woodchuck chuck, if a woodchuck could chuck wood?",
-    "Winston, please send an email to Antonio about the meeting on Friday.",
+    "The bakkie is parked at the robots, just past the big blue gate on the left.",
+    "Winston, remind me to phone Zerilda about the geyser at unit twelve.",
+    "Please email Antonio and Sulize the Azores levy statement before Friday.",
   ];
   const VOICE_CHECK = "Winston, it's me. Can you tell my voice from everybody else's now?";
   const VOICE_TROUBLE = {

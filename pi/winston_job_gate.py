@@ -495,7 +495,7 @@ class Gate:
                     self._voices = winston_voiceid.Voices(self.dir.parent / "voiceid")
                 if msg.get("do") in ("begin", "listen", "finish") and msg.get("consent") is not True:
                     return {"ok": False, "error": "he hasn't agreed to this"}
-                return {"ok": True, **self._voices.do(str(msg.get("do")))}
+                return {"ok": True, **self._voices.do(str(msg.get("do")), str(msg.get("line") or "")[:200])}
             except Exception as exc:
                 known = type(exc).__name__ == "Unavailable"
                 return {"ok": False, "error": str(exc) if known else f"voice learning failed ({type(exc).__name__})"}
