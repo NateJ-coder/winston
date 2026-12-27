@@ -164,6 +164,66 @@ def ears():
     return sum(marks) / len(marks) >= 80
 
 
+def elevenlabs(sound) -> dict:
+    """What ElevenLabs makes of it, asked through the running service, which holds the key: {"text", "seconds"} or {"error"}."""
+    import numpy as np
+    talk, mark = JOBS / "talk", uuid.uuid4().hex
+    file, began = talk / f"listen-{mark}.pcm", time.time()
+    try:
+        with open(os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
+            out.write((np.clip(sound, -1, 1) * 32767).astype("<i2").tobytes())
+        write(talk / "listen.json", {"id": mark, "at": time.time()})
+        while time.time() - began < 15:
+            found = read(talk / "listened.json")
+            if found.get("id") == mark:
+                return found
+            time.sleep(.1)
+        return {"error": "Winston's talking part doesn't know this yet. Run \"Let Winston talk\" once, then try again."}
+    finally:
+        file.unlink(missing_ok=True)
+
+
+def compare():
+    """Whisper on the Pi and ElevenLabs online, on the same three sentences, and then the choice."""
+    import numpy as np
+    import winston_ears
+    import winston_voiceid
+    say("  This sends the three sentences you say now to ElevenLabs. It costs less than a cent.")
+    listener = winston_ears.Ears()
+    listener._start()
+    ways = {"Whisper": lambda s: listener.words(s), "Whisper, careful": lambda s: listener.words(s, beams=5), "ElevenLabs": elevenlabs}
+    marks, times = {name: [] for name in ways}, {name: [] for name in ways}
+    for sentence in SENTENCES:
+        ask(f"  Press Enter, wait a second, then say: {sentence}")
+        heard = winston_voiceid.hear()
+        if heard is None:
+            say("  I heard nobody, so this one doesn't count.")
+            continue
+        both = heard[0]
+        sound = winston_voiceid.tidy(both[:, int(np.argmax(np.sqrt(np.mean(np.square(both - both.mean(axis=0)), axis=0))))])
+        for name, listen in ways.items():
+            began = time.time()
+            found = listen(sound)
+            if found.get("error"):
+                say(f"    {name}: PROBLEM: {found['error']}")
+                continue
+            marks[name].append(score(sentence, found["text"]))
+            times[name].append(time.time() - began)
+            say(f"    {name}: \"{found['text']}\" ({marks[name][-1]}% right, {times[name][-1]:.1f} s)")
+    for name in ways:
+        say(f"  {name}: " + (f"{sum(marks[name]) / len(marks[name]):.0f}% right, {sum(times[name]) / len(times[name]):.1f} s a sentence" if marks[name] else "no result"))
+    if not marks["ElevenLabs"]:
+        return False
+    now = read(JOBS / "talk" / "hearing.json").get("online") is True
+    say(f"  Winston now listens with {'ElevenLabs, and Whisper when the internet is off' if now else 'Whisper only'}.")
+    say("  With ElevenLabs, Whisper still waits for his name on the Pi. Only what is said to Winston goes to ElevenLabs.")
+    choice = ask("  Type e for ElevenLabs, w for Whisper only, or just Enter to leave it. Then Enter.").lower()
+    if choice in ("e", "w"):
+        write(JOBS / "talk" / "hearing.json", {"online": choice == "e", "at": time.time()})
+        say("  Done. It counts from the next thing you say.")
+    return True
+
+
 # ------------------------------------------------------------------ 4
 def write(path, data):
     part = Path(path).with_name(f".{uuid.uuid4().hex[:8]}.tmp")
@@ -307,7 +367,8 @@ def live(seconds=1800):
 
 TESTS = {"1": ("Is everything running, and is there a speaker", health), "2": ("The two microphones, and which is left", microphones),
          "3": ("Speech to words (Whisper)", ears), "4": ("His voice (ElevenLabs)", voice), "5": ("The local model (Qwen)", local_model),
-         "6": ("Claude and the web search", mind), "7": ("Watch him live while you use him", live)}
+         "6": ("Claude and the web search", mind), "7": ("Watch him live while you use him", live),
+         "8": ("Whisper against ElevenLabs, on the same sentences", compare)}
 
 
 def run(which) -> bool:

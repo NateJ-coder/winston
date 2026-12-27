@@ -57,6 +57,60 @@ class Desk(unittest.TestCase):
     def prefs(self, **chosen):
         (self.jobs / "preferences" / "pc.json").write_text(json.dumps({"name": "Craige", "manner": "butler", "voice": "", "quiet": False, "at": 1, **chosen}))
 
+    def test_online_listening_only_when_chosen_and_only_for_him(self):
+        asked = []
+
+        def online(both):
+            asked.append(1)
+            if online.fails:
+                raise OSError("no internet")
+            return {"status": "heard", "text": "Winston, phone Zerilda about the geyser."}
+        online.fails = False
+        self.talk.online = online
+        self.hear("Winston, find the router about the Giza")
+        self.assertEqual(asked, [])
+        (self.jobs / "talk" / "hearing.json").write_text(json.dumps({"online": True}))
+        self.talk.open_until = 0
+        self.hear("the neighbours are loud tonight")
+        self.assertEqual(asked, [], "not said to Winston, so it stays here")
+        self.hear("Winston, find the router about the Giza")
+        self.assertEqual((len(asked), self.mind.say.call_args[0][0]), (1, "phone Zerilda about the geyser"))
+        online.fails = True
+        self.hear("Winston, find the router about the Giza")
+        self.assertEqual(self.mind.say.call_args[0][0], "find the router about the Giza")
+
+    def test_what_goes_to_elevenlabs(self):
+        import io
+        import urllib.error
+
+        import winston_ears as e
+        sent = []
+
+        class Reply(io.BytesIO):
+            pass
+
+        def opener(request, timeout):
+            sent.append(request)
+            return Reply(b'{"text": " Phone  Zerilda "}')
+        names = self.jobs / "names.json"
+        names.write_text(json.dumps({"people": ["Zerilda", "bad{term}"], "words": ["geyser"]}))
+        ears = e.Online("k", self.jobs, names, opener, self.clock)
+        self.assertEqual(ears.words(np.zeros(16000 * 3, "float32")), {"status": "heard", "text": "Phone Zerilda"})
+        body = sent[0].data
+        self.assertEqual((sent[0].full_url, sent[0].headers["Xi-api-key"]), ("https://api.elevenlabs.io/v1/speech-to-text", "k"))
+        self.assertIn(b'name="keyterms"\r\n\r\nZerilda\r\n', body)
+        self.assertNotIn(b"bad{", body)
+        self.assertGreater(len(body), 96000)
+        ears.DAILY = 5
+        with self.assertRaisesRegex(e.Unavailable, "limit"):
+            ears.words(np.zeros(16000 * 3, "float32"))
+        self.assertEqual(len(sent), 1)
+
+        def refuse(request, timeout):
+            raise urllib.error.HTTPError("u", 401, "no", {}, None)
+        with self.assertRaisesRegex(e.Unavailable, "allowed to listen"):
+            e.Online("k", self.jobs, names, refuse, lambda: self.clock.now + 90000).words(np.zeros(16000, "float32"))
+
     def hear(self, text, status="heard"):
         self.words = {"status": status, "text": text}
         self.mic.next.return_value = (np.zeros((10, 2)), 2.0)

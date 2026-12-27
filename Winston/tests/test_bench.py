@@ -65,6 +65,31 @@ class Parts(unittest.TestCase):
         self.assertIn("no credit left", " ".join(self.said))
         self.assertEqual(json.loads((self.jobs / "talk" / "ask.json").read_text())["do"], "wake")
 
+    def test_elevenlabs_is_asked_through_the_service(self):
+        import winston_talk as t
+        talk = t.Talk.__new__(t.Talk)
+        talk.jobs, talk.clock, talk.seen_check = self.jobs, time.time, None
+        got = []
+        talk.online = lambda sound: got.append(sound) or {"text": "phone Zerilda"}
+        with patch.object(bench.time, "sleep", lambda s: talk._listen_check()):
+            self.assertEqual(bench.elevenlabs(np.full(16000, .5))["text"], "phone Zerilda")
+            self.assertAlmostEqual(float(got[0].mean()), .5, 3)
+            talk.online = lambda sound: 1 / 0
+            self.assertIn("division", bench.elevenlabs(np.zeros(16000))["error"])
+        self.assertEqual(list((self.jobs / "talk").glob("*.pcm")), [], "the sound is gone")
+        with patch.object(bench.time, "sleep"), patch.object(bench.time, "time", side_effect=(lambda c=iter(range(int(time.time()), 10**11)): next(c))):
+            self.assertIn("Let Winston talk", bench.elevenlabs(np.zeros(16000))["error"])
+
+    def test_the_comparison_ends_in_a_choice(self):
+        import winston_ears
+        import winston_voiceid
+        ears = type("E", (), {"_start": lambda s: None, "words": lambda s, x, beams=1: {"status": "heard", "text": "find the router"}})
+        with patch.object(winston_ears, "Ears", ears), patch.object(winston_voiceid, "hear", lambda: (sound(.1, .05), 1.0)), \
+             patch.object(bench, "elevenlabs", lambda s: {"text": bench.SENTENCES[1], "seconds": 1}), patch.object(bench, "ask", lambda what: "e"):
+            self.assertTrue(bench.compare())
+        self.assertIs(json.loads((self.jobs / "talk" / "hearing.json").read_text())["online"], True)
+        self.assertIn("ElevenLabs:", " ".join(self.said))
+
     def test_a_broken_part_does_not_stop_the_others(self):
         with patch.dict(bench.TESTS, {"5": ("x", lambda: 1 / 0)}):
             self.assertFalse(bench.run("5"))

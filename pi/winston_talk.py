@@ -4,7 +4,8 @@
     open       after his name, or a tap: he can go on talking without the name until it has been quiet for a while
     closed     the microphones are off: he was told to be quiet, a tap closed them, or his voice is being learned
 
-What is said is turned into words here (winston_ears.py). Sound is never kept or sent. Without his name in it, a line is dropped
+What is said is turned into words here (winston_ears.py). Sound is never kept, and never sent unless online listening was chosen;
+then only a line meant for Winston goes to ElevenLabs. Without his name in it, a line is dropped
 before anything else sees it. The words go to the WhatsApp gateway over a socket on this Pi, so every channel has one mind, one
 memory and one set of rules. Answers are spoken by ElevenLabs: only the text of the answer goes there. Every line he says also
 appears on the PC, so with the voice unavailable he is still understood.
@@ -393,7 +394,8 @@ class Mind:
 
 # ------------------------------------------------------------------ the conversation
 class Talk:
-    def __init__(self, mic, ears, mind, voice, verify=None, jobs=JOBS, packs=Pack, clock=time.time, say_on_pc=None):
+    def __init__(self, mic, ears, mind, voice, verify=None, jobs=JOBS, packs=Pack, clock=time.time, say_on_pc=None, online=None):
+        self.online, self.seen_check = online, None          # a second opinion on what was said, for the test and when it is chosen
         self.mic, self.ears, self.mind, self.voice, self.verify, self.jobs, self.clock = mic, ears, mind, voice, verify, Path(jobs), clock
         self.packs, self.pack, self.judge = packs, None, None
         self.open_until, self.asked_at, self.manner, self.unsure = 0.0, 0.0, None, 0
@@ -490,6 +492,14 @@ class Talk:
         called = NAME.search(said)
         if not awake and not called:
             return                               # not for him: gone, unread by anything else
+        if self.online and (read(self.jobs / "talk" / "hearing.json") or {}).get("online") is True:
+            try:
+                better = self.online(both)
+                if better["text"]:
+                    words, said = better, better["text"]
+                    called = NAME.search(said) or called
+            except Exception as error:           # no internet, no credit: Whisper's words will do
+                log("Online listening:", error if type(error).__name__ == "Unavailable" else type(error).__name__)
         if words.get("status") == "unsure" and not (called and len(said) < 25):
             self.unsure += 1
             if self.unsure == 1:
@@ -497,7 +507,7 @@ class Talk:
             self.stay()
             return
         self.unsure = 0
-        rest = NAME.sub(" ", said).strip(" ,.!?") if called else said
+        rest = NAME.sub(" ", said).strip(" ,.!?") if called else said.strip()
         if not rest:
             self.stay()
             self.phrase(self._greeting())
@@ -561,6 +571,27 @@ class Talk:
                 self.phrase("one_moment")
         self.phrase("trouble")
 
+    def _listen_check(self):
+        """The Pi test sends one line it recorded, to hear what ElevenLabs makes of it. The key never leaves this program, and the sound is gone at once."""
+        import numpy as np
+
+        talk = self.jobs / "talk"
+        ask = read(talk / "listen.json") or {}
+        mark = str(ask.get("id") or "")
+        if not re.fullmatch(r"[0-9a-f]{32}", mark) or mark == self.seen_check:
+            return
+        self.seen_check, file, began = mark, talk / f"listen-{mark}.pcm", self.clock()
+        try:
+            sound = np.frombuffer(file.read_bytes()[:16000 * 2 * 60], dtype="<i2").astype("float32") / 32768
+            if self.clock() - ask.get("at", 0) > 30 or self.online is None:
+                raise RuntimeError("too late" if self.online else "online listening isn't installed")
+            out = {"text": self.online(sound)["text"]}
+        except Exception as error:
+            out = {"error": str(error)[:200] or type(error).__name__}
+        finally:
+            file.unlink(missing_ok=True)
+        write(talk / "listened.json", {"id": mark, "seconds": round(self.clock() - began, 2), **out})
+
     # ---- the PC's taps, and what he told the PC
     def _asked_by_tap(self):
         ask = read(self.jobs / "talk" / "ask.json") or {}
@@ -582,6 +613,7 @@ class Talk:
         """One turn of the loop."""
         prefs = self.prefs()
         self._asked_by_tap()
+        self._listen_check()
         shut = bool(prefs.get("quiet")) or not self.wanted
         if shut != self.mic.closed.is_set():
             self.mic.closed.set() if shut else self.mic.closed.clear()
@@ -621,6 +653,20 @@ def listener():
     return words
 
 
+def second_opinion(key, folder=OWN):
+    """What ElevenLabs hears in a line from the microphones, or in one that is tidied already."""
+    import winston_ears
+    import winston_voiceid
+    ears = winston_ears.Online(key, folder)
+
+    def words(sound):
+        import numpy as np
+        if sound.ndim == 2:
+            sound = winston_voiceid.tidy(sound[:, int(np.argmax(np.sqrt(np.mean(np.square(sound - sound.mean(axis=0)), axis=0))))])
+        return ears.words(sound)
+    return words
+
+
 def recogniser(private=VOICE_PROFILE):
     """Whether this was his voice. Without a learned voice nobody is him, and what needs him stays a draft."""
     import winston_voiceid
@@ -642,7 +688,8 @@ def main():
     words = listener()
     mic = Mic()
     mic.start()
-    talk = Talk(mic, words, Mind(), Voice(credential("ELEVENLABS_API_KEY"), limit=int(os.environ.get("WINSTON_VOICE_DAILY", "5000"))), recogniser())
+    talk = Talk(mic, words, Mind(), Voice(credential("ELEVENLABS_API_KEY"), limit=int(os.environ.get("WINSTON_VOICE_DAILY", "5000"))), recogniser(),
+                online=second_opinion(credential("ELEVENLABS_API_KEY")))
     over = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: (over.set(), talk.voice.stop()))
     log("Winston is listening for his name")
