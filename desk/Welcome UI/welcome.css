@@ -20,17 +20,13 @@ h1, p, dl, dd, figure { margin: 0; }
 .surface :focus-visible { outline: max(2px, 3 * var(--u)) solid var(--ivory); outline-offset: calc(5 * var(--u)); }
 .surface h1:focus { outline: none; }
 
-/* ---------------------------------------------------------------- the light. Only this moves, and only behind the arch. */
+/* ---------------------------------------------------------------- the light behind the arch. It comes up once, then stays still. */
 .light { position: absolute; left: calc(1125 * var(--u) - 620 * var(--u)); top: calc(380 * var(--u) - 620 * var(--u));
-  width: calc(1240 * var(--u)); height: calc(1240 * var(--u)); pointer-events: none; will-change: opacity, transform;
-  border-radius: 50%; animation: breathe 14s ease-in-out infinite, drift 23s ease-in-out infinite;
+  width: calc(1240 * var(--u)); height: calc(1240 * var(--u)); pointer-events: none;
+  border-radius: 50%; opacity: .92; animation: rise 2.4s ease-out both;
   background: radial-gradient(circle, rgb(var(--amber) / .95), rgb(var(--amber) / .74) 12%, rgb(var(--amber) / .5) 24%,
     rgb(var(--amber) / .31) 36%, rgb(var(--amber) / .17) 48%, rgb(var(--amber) / .07) 60%, rgb(var(--amber) / .02) 70%, rgb(var(--amber) / 0) 78%); }
-@keyframes breathe { 0%, 100% { opacity: .78; } 50% { opacity: 1; } }
-@keyframes drift {
-  0%, 100% { transform: translate(calc(6 * var(--u)), calc(-5 * var(--u))) scale(1); }
-  50% { transform: translate(calc(-7 * var(--u)), calc(6 * var(--u))) scale(1.035); }
-}
+@keyframes rise { from { opacity: .66; } }
 .panel .light { left: calc(1180 * var(--u) - 620 * var(--u)); top: calc(110 * var(--u) - 620 * var(--u)); }
 
 /* ---------------------------------------------------------------- Winston's arch, and the camera preview in the same frame */

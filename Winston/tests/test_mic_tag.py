@@ -64,7 +64,7 @@ class MicTests(unittest.TestCase):
             cfg=self.cfg, worker=worker, tray=tray, microphone_lock=threading.RLock(),
             audio=SimpleNamespace(busy=lambda: False)))
         self.voice = self.helper.voice = Voice(self.cfg)
-        for name, value in (("state", lambda: SimpleNamespace(phase=self.phase)),
+        for name, value in (("state", lambda: SimpleNamespace(phase=self.phase, speaking=self.phase == "talking")),
                             ("mic", lambda text: self.tags.append(text) or True)):
             p = patch.object(screenoverlay, name, value)
             p.start()

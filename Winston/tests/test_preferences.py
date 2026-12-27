@@ -218,7 +218,7 @@ def main():
     check("a longer sentence is never taken for a command", not any(commands.parse(line) for line in (
         "stop the newsletter", "cancel the meeting with Genesis", "today's levies", "look for the Azores report", "record the payment", "quiet enjoyment clause", "listen to the voicemail from Amos")))
     kinds = lambda: [r["kind"] for r in worker.store.desktop_requests(50)]
-    with patch.object(screenoverlay, "mic") as tag, patch.object(screenoverlay, "state", return_value=SimpleNamespace(phase="talking")), patch.object(worker, "stop_speaking") as hush:
+    with patch.object(screenoverlay, "mic") as tag, patch.object(screenoverlay, "state", return_value=SimpleNamespace(phase="talking", speaking=True)), patch.object(worker, "stop_speaking") as hush:
         text = commands.say(app, "quiet")["said"]
         check("\"quiet\" works with no desk unit at all, and stops him mid-sentence", hush.called and quiet.reason(cfg) == "asked" and worker.muted() and app.desktop.voice.quiet)
         check("he sees at once that it worked, and until when", re.fullmatch(r"Quiet until \d\d:\d\d", text) and tag.call_args.kwargs == {"always": True})

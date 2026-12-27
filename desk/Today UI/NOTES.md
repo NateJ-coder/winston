@@ -33,6 +33,20 @@ The previous home screen is in `desk/Old UI/`. Nothing uses it, so it can be del
 - No text is smaller than 18px, and there are no badges.
 - Winston moves once when something changes, then stays still.
 
+## When Winston moves
+
+`gestures.js` decides, `winston.js` moves him, and `today.js` says what happened. The same reason never moves him twice, and nothing loops.
+
+| Movement | When | Then |
+| --- | --- | --- |
+| Bow | First look each morning, afternoon and evening, the start of the briefing, and Good night | Rests |
+| Shows something | A new question or approval, the list in the briefing, something urgent. Cuts in on anything else | Rests, or goes back to work |
+| Thinks | He was asked something, or a file search, and it takes longer than half a second | Holds hand to chin until he knows, then raises a finger |
+| Types | A job is running | Holds still at the typewriter until it's finished |
+| Tea | Nothing needs Craige. At most every 45 minutes, never while working | Rests |
+
+With Windows' animations off he changes pose without moving. `index.html?preview` has a button for each movement.
+
 ## Files
 
 | File | What it does |
@@ -40,7 +54,8 @@ The previous home screen is in `desk/Old UI/`. Nothing uses it, so it can be del
 | `../index.html`, `today.css` | The page and its look |
 | `today.js` | What shows when, and the buttons |
 | `Winston/winston/day.py` | The real day behind it. Tested by `Winston/tests/test_day.py` |
-| `winston.js` | 3D Winston. He needs internet for now; without it, his picture shows |
+| `gestures.js` | Which movement he makes, and when. Tested by `gestures.test.js` (`node --test`) |
+| `winston.js` | 3D Winston. Everything he needs is in `../assets/three`, so he works without internet |
 | `make_sample.py` | Makes `sample-days.js`, using the real priority rules in temporary stores |
 
 ## Not connected yet

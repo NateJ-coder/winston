@@ -36,7 +36,23 @@ const words = ["No", "One", "Two", "Three"];
 const count = (n, one, many = one + "s") => `${words[n] || n} ${n === 1 ? one : many}`;
 const clock = () => LIVE ? day.now : CLOCK[moment];
 const hello = part => `Good ${part}${name ? ", " + name : ""}.`;
-const mood = to => document.dispatchEvent(new CustomEvent("winston:mood", { detail: to }));
+/** What Winston does about it. `about` is the reason: the same one never moves him twice. See gestures.js.
+ *  Until he has loaded, what happens is kept for him in winstonMoods. */
+window.winstonMoods = [];
+const tellWinston = detail => window.winstonMoods ? window.winstonMoods.push(detail) : document.dispatchEvent(new CustomEvent("winston:mood", { detail }));
+function mood(to, about = "") {
+  // Coming back to this page is not a new hello, or a new cup of tea.
+  if (LIVE && to === "greet") { if (keep.get("bow") === about) return; keep.set("bow", about); }
+  if (LIVE && to === "tea") { if (day.working || Date.now() - keep.get("tea") < 45 * 60e3) return; keep.set("tea", Date.now()); }
+  tellWinston({ to, about: String(about) });
+}
+/** He thinks, or works, until it's over. */
+const during = (to, on) => tellWinston({ to, on: Boolean(on) });
+let puzzles = 0;
+async function thinking(work) {
+  if (++puzzles === 1) during("think", true);
+  try { return await work; } finally { if (--puzzles === 0) during("think", false); }
+}
 
 // ---------------------------------------------------------------- what is left
 const all = () => [...day.brief.first, ...day.brief.more];
@@ -159,7 +175,7 @@ function changes(item) {
 
 // ---------------------------------------------------------------- what Winston needs from him
 function needBlock(need) {
-  mood("present");
+  mood("present", need.id);
   const send = async (what, body, text, pressed) => {
     pressed.disabled = true;
     try { const reply = await api(what, body); tell(reply.message || text); delete typed[need.id]; } catch (error) { tell(error.message); }
@@ -193,7 +209,7 @@ function winstonBars() {
 const scenes = {
   /** The morning briefing: hello, each main item by itself, then the day. */
   brief() {
-    mood("present");
+    if (card === 0) mood("greet", "morning " + day.brief.date); else mood("present", "brief " + day.brief.date);     // a bow, then the list
     const items = all().filter(item => plan.has(item.id)).slice(0, AT_ONCE);
     while (card > 0 && card <= items.length && (done.has(items[card - 1].id) || later.has(items[card - 1].id))) card += 1;
     const go = () => { card += 1; open = null; draw(true); }, start = () => { scene = "home"; keep.set("brief", day.brief.date); draw(true); };
@@ -236,7 +252,7 @@ const scenes = {
 
   /** Nothing needs him: the time, the next event, and Winston. */
   calm() {
-    mood("tea");
+    mood("tea", clock());                              // gestures.js allows it every 45 minutes at most
     const event = nextEvent(), waiting = left();
     if (LIVE) {
       const free = waiting.filter(i => i.status !== "waiting").slice(0, AT_ONCE), rest = waiting.length - free.length;
@@ -253,7 +269,7 @@ const scenes = {
   },
 
   evening() {
-    mood("still");
+    mood("greet", "evening " + day.brief.date);
     const finished = [...day.done, ...all().filter(i => done.has(i.id)).map(i => i.text)];
     const tomorrow = [...planned(), ...all().filter(i => later.has(i.id) && !done.has(i.id))], event = day.events.find(e => e.day === 1);
     return [mainBlock(h("p", { className: "lead" }, hello("evening")), heading(finished.length ? `You got ${count(finished.length, "thing").toLowerCase()} done` : "That's the day"),
@@ -266,7 +282,7 @@ const scenes = {
         LIVE && button("I'm still working", () => { scene = "home"; keep.set("evening", day.brief.date); draw(true); }))];
   },
   night() {
-    mood("still");
+    mood("greet", "night " + day.brief.date);
     return [mainBlock(h("p", { className: "time" }, clock()), heading("Good night"), h("p", { className: "why" }, "I'll be quiet unless something can't wait."),
       LIVE && h("div", { className: "actions" }, button("Back to my day", () => { scene = "home"; draw(true); })))];
   },
@@ -299,7 +315,7 @@ function liveSays() {
 
 /** The only thing allowed to interrupt. It leads Today until he answers, and stays in sight on the other pages. */
 function interruption() {
-  mood("present");
+  mood("present", "urgent " + emergency.text);
   return [h("p", { className: "lead" }, "Urgent: this can't wait"), heading(emergency.text), h("p", { className: "why" }, `${emergency.asked_by} reported it just now.`),
     h("div", { className: "actions" }, button("I'm on it", () => { urgent = false; draw(true); tell("All right. Everything else can wait."); }, "main"),
       button("Remind me in 10 minutes", () => { urgent = false; draw(true); tell("I'll remind you in 10 minutes."); }))];
@@ -399,7 +415,7 @@ async function find() {
   if (!search.query.trim()) return $("find")?.focus();
   search.files = null; search.note = "Looking…"; search.asked = search.query; draw();
   try {
-    search.files = (await api("day-find", { query: search.query })).files;
+    search.files = (await thinking(api("day-find", { query: search.query }))).files;
     search.note = search.files.length ? "" : "I didn't find that. Try fewer words, or a different one.";
   } catch (error) { search.note = error.message; }
   if (page === "find") draw();
@@ -466,8 +482,10 @@ async function load(changed) {
     moment = when;
     scene = when === "evening" && data.done.length && keep.get("evening") !== date ? "evening" : when === "morning" && data.now >= data.morning && keep.get("brief") !== date && planned().length ? "brief" : "home";
     if (scene === "brief") card = 0;
+    if (first && scene === "home") mood("greet", `${when} ${date}`);      // the first time he looks this morning, or this afternoon
   }
   if (opened) opened = all().find(i => i.id === opened.id) || null;
+  during("work", data.working && data.link.ok);
   const calendar = document.querySelector("[data-page=calendar]");
   calendar.hidden = data.calendar.state === "off" && page !== "calendar";
   $("label").hidden = !data.practice;
@@ -496,11 +514,15 @@ $("preview").hidden = !PREVIEW;
 document.querySelectorAll("nav button").forEach(b => { b.onclick = () => go(b.dataset.page); });
 document.querySelectorAll("[data-day]").forEach(b => { b.onclick = () => begin(b.dataset.day, moment); });
 document.querySelectorAll("[data-moment]").forEach(b => { b.onclick = () => begin(dayName, b.dataset.moment); });
+document.querySelectorAll("[data-move]").forEach(b => { b.onclick = () => {        // ?preview: see each movement, as often as you like
+  const to = b.dataset.move, lasts = to === "think" || to === "work", on = b.getAttribute("aria-pressed") !== "true";
+  if (lasts) { b.setAttribute("aria-pressed", on); during(to, on); } else mood(to, `preview ${Date.now()}`);
+}; });
 $("emergency").onclick = () => { urgent = true; go("today"); };
 let lastFeedback = null;
 const LOOKUP = "/Lookup%20UI/lookup.html?q=";
-$("ask").onsubmit = async event => {
-  event.preventDefault();
+$("ask").onsubmit = event => { event.preventDefault(); thinking(answerHim()); };
+async function answerHim() {
   const question = $("question");
   if (!question.value.trim() || question.readOnly) return;
   const command = question.value.trim().match(/^just let nate know\b[\s,:-]*(.*)$/is);
@@ -610,9 +632,9 @@ $("ask").onsubmit = async event => {
     return;
   }
   $("question").value = "";
-  mood("think");
+  await new Promise(done => setTimeout(done, 5000));
   tell("This is a sample, so I can't answer yet.");
-};
+}
 document.querySelector(".skip").onclick = event => { event.preventDefault(); $("question").focus(); };
 addEventListener("keydown", event => {              // "/" goes to Ask Winston from anywhere
   if (event.key !== "/" || event.ctrlKey || event.altKey || event.metaKey || event.target.matches("input, textarea")) return;

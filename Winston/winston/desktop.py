@@ -105,7 +105,7 @@ class DesktopHelper:
     def _cut_off_speech(self) -> bool:
         """Stop Winston if he is talking. True when he was."""
         from . import screenoverlay
-        if screenoverlay.state().phase != "talking":
+        if not screenoverlay.state().speaking:
             return False
         self.worker.stop_speaking("tap")
         return True

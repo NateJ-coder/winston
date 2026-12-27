@@ -84,7 +84,7 @@ def _quiet(app, said: dict) -> str:
     until = _until(app, said, now)
     cfg.set("quiet_until", until.timestamp())
     cfg.set("speak_until", 0)
-    if screenoverlay.state().phase == "talking":
+    if screenoverlay.state().speaking:
         app.worker.stop_speaking("command")
     desktop.voice.set_quiet(True)
     desktop.voice.interrupt()

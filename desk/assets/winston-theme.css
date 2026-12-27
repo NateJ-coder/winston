@@ -30,12 +30,12 @@
 .w-state.attention, [data-state=attention].w-state { color: var(--attention); background: #f6e3d6; }
 .w-state.attention::before, [data-state=attention].w-state::before { width: 0; height: 0; border-radius: 0; border: solid transparent; border-width: 0 .42em .72em; border-bottom-color: currentColor; }
 
-/* The amber light. It stays still unless the page is greeting someone. */
+/* The amber light. When the page greets someone it comes up once, then stays still. */
 .w-light { position: absolute; pointer-events: none; border-radius: 50%;
   background: radial-gradient(circle, rgb(var(--amber) / .9), rgb(var(--amber) / .62) 14%, rgb(var(--amber) / .36) 30%,
     rgb(var(--amber) / .16) 46%, rgb(var(--amber) / .05) 62%, rgb(var(--amber) / 0) 74%); }
-.greeting .w-light { animation: w-breathe 14s ease-in-out infinite; }
-@keyframes w-breathe { 0%, 100% { opacity: .8; } 50% { opacity: 1; } }
+.greeting .w-light { animation: w-rise 2.4s ease-out both; }
+@keyframes w-rise { from { opacity: .7; } }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }

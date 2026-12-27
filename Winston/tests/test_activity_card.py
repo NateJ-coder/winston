@@ -25,7 +25,7 @@ import winston_jobs as operator  # noqa: E402
 from winston import hud, screenoverlay  # noqa: E402
 from winston.screencoord import ScreenBounds  # noqa: E402
 from winston.screenoverlay import MAX_LINES, OverlayController  # noqa: E402
-from winston.screenui import DoublePress, FADE_AFTER, corner_position, dodge_corner, drag_area, reading_time, under  # noqa: E402
+from winston.screenui import DoublePress, FADE_AFTER, corner_position, dodge_corner, drag_area, reading_time, strength, under  # noqa: E402
 from winston.store import TERMINAL  # noqa: E402
 from winston.worker import JobCancelled, Worker  # noqa: E402
 
@@ -177,6 +177,35 @@ def card_checks():
         card.observation("One moment.", phase="analyzing")
         check("a notification never covers looking at the screen, so the caller uses a Windows one",
               card.notice("Mail", "x") is None and card.state.phase == "analyzing")
+        talk = OverlayController()
+        talk.activity_enabled = True
+        talk.speech("Right away.", first=True)
+        talk.activity("working", "Finding the Azores levies", fresh=True, task={"expected": 3})
+        s = talk.state
+        check("a job that starts while he speaks takes the card and keeps his words on it",
+              s.phase == "working" and s.look == "task" and s.aside == "Right away." and s.speaking)
+        talk.speech("", over="done")
+        talk.speech("One moment, I'm reading them.", first=True)
+        s = talk.state
+        check("speaking during a job never takes the job's card away",
+              s.phase == "working" and s.title == "Finding the Azores levies" and s.aside == "One moment, I'm reading them." and s.speaking)
+        talk.speech("", over="done")
+        s = talk.state
+        check("and the end of his words is not the end of the job", s.phase == "working" and not s.speaking and not s.ended)
+        talk.speech("And", first=True)
+        talk.speech("I'll be quiet.", over="stopped")
+        check("cutting him off doesn't say the job stopped", talk.state.phase == "working" and not talk.state.speaking)
+        talk.activity("done", "Found 3 files.")
+        talk.speech("", over="done")
+        check("a late end of speech leaves the job's result alone", talk.state.phase == "done" and talk.state.dialogue.endswith("Found 3 files."))
+        talk.speech("I found three files.", first=True)
+        talk.activity("working", "Opening the first")
+        check("work after speech gets its own card", talk.state.look == "task" and talk.state.phase == "working")
+        talk.close()
+        talk.speech("Good morning.", first=True)
+        with patch("winston.screenoverlay.time.time", return_value=time.time() + 60):
+            check("if word that he finished gets lost, nobody thinks he is still speaking",
+                  not talk.state.speaking and talk.request_stop("tap") is False)
         quiet = OverlayController()
         check("with the card off, nothing is shown and the caller is told",
               quiet.notice("Mail", "x") is None and quiet.ask("a", "x") is False)
@@ -288,6 +317,11 @@ def layout_checks():
     check("finished cards stay long enough to read, and work or speech never fades",
           reading_time(short) == FADE_AFTER["done"] == 8.0 and reading_time(long) > 25
           and reading_time(hud.View("working")) is None and reading_time(hud.View("talking")) is None)
+    check("things arrive quickly, stay solid, then leave",
+          strength(0, 0) == 0 and strength(.09, 0) > .8 and strength(1, 0) == 1 and strength(5, 0, 5) == 1
+          and 0 < strength(5.3, 0, 5) < strength(5.1, 0, 5) < 1 and strength(6, 0, 5) == 0)
+    check("with Windows' animations off they are there or they aren't",
+          strength(0, 0, moving=False) == 1 and strength(4.99, 0, 5, False) == 1 and strength(5, 0, 5, False) == 0)
     check("the microphone tag sits just under a card that has the corner",
           under((20, 20), (96, 34), [(20, 20, 396, 140)], 8) == (20, 148) and under((20, 20), (96, 34), [], 8) == (20, 20))
 
@@ -441,12 +475,15 @@ def worker_checks():
         shown.clear()
 
         acks = Pi()
+        hear = patch("winston.worker.screenoverlay.speech", side_effect=lambda *a, **k: shown.append((a, k)))
+        hear.start()
         w._on_event(acks, {"id": "said-1", "kind": "winston_said", "payload": {"text": "Good  morning.", "first": True}})
         w._on_event(acks, {"id": "said-2", "kind": "winston_said", "payload": {"text": "You have two meetings."}})
         w._on_event(acks, {"id": "said-3", "kind": "winston_said", "payload": {"done": True}})
+        hear.stop()
         check("lines Winston speaks on the Pi show as subtitles, then the card finishes",
-              [a for a, _ in shown] == [("talking", "Good morning."), ("talking", "You have two meetings."), ("done", "")]
-              and shown[0][1] == {"fresh": True}
+              [(a[0], k.get("first", False), k.get("over", "")) for a, k in shown]
+              == [("Good morning.", True, ""), ("You have two meetings.", False, ""), ("", False, "done")]
               and [m["id"] for m in acks.sent if m["op"] == "event_ack"] == ["said-1", "said-2", "said-3"])
 
     asked, queued = [], []

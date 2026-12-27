@@ -19,6 +19,8 @@ FINISHED_SCREEN = {"ready", "not_captured", "pointing"}
 ACTIVITY_PHASES = {"working", "waiting", "talking", "notice", "done", "stopped", "problem"}
 ENDINGS = {"done", "stopped", "problem", "waiting"}
 STOPPABLE = {"working", "talking", "watching"}
+SPEECH_LIMIT = 25.0     # the longest a spoken line can go without news of its end: this, and SPEECH_WORD for each word
+SPEECH_WORD = 0.6
 MAX_LINES = 8   # lines kept on the card; the full record is in Winston's window
 
 
@@ -45,6 +47,11 @@ class OverlayState:
     expected: int = 0
     started: float = 0.0
     ended: float = 0.0
+    said_until: float = 0.0   # he is speaking, and will have finished by then even if nobody says so
+
+    @property
+    def speaking(self) -> bool:
+        return time.time() < self.said_until
 
 
 BLANK = dict(dialogue="", whole_path=None, selection_path=None, watch_seconds=0.0, selection_bounds=None, source="",
@@ -176,14 +183,17 @@ class OverlayController:
 
         def build(current):
             now = time.time()
-            starts = fresh or (phase in ("talking", "notice") and current.phase != phase)  # speech gets its own card
+            starts = (fresh or (phase in ("talking", "notice") and current.phase != phase)  # speech gets its own card
+                      or (phase == "working" and current.phase in ACTIVITY_PHASES and current.look == "notice"))  # and so does work
             # Something new may replace a finished answer about the screen (its record is in Winston's window),
             # but a stray step may not, and nothing covers a capture or analysis that is still going.
             if current.phase not in ACTIVITY_PHASES | {"idle"} | (FINISHED_SCREEN if starts else set()):
                 return None
             if starts or current.phase not in ACTIVITY_PHASES:
                 look = "notice" if phase in ("talking", "notice") else "task"
-                meta = {"look": look, "title": text if look == "task" else "", "aside": "", "steps": 0,
+                # Work that starts while he is still speaking takes the card, and keeps his words on it.
+                saying = current.dialogue.split("\n\n")[-1] if look == "task" and current.speaking and current.phase == "talking" else ""
+                meta = {"look": look, "title": text if look == "task" else "", "aside": saying, "steps": 0,
                         "expected": int(info.get("expected") or 0), "started": now, "ended": 0.0}
                 lines, new = [], True
             else:
@@ -198,14 +208,33 @@ class OverlayController:
                 if meta["look"] == "task" and phase == "working" and not new and not note:
                     meta["steps"] += 1
             if phase in ENDINGS:
-                meta["ended"], meta["aside"] = meta["ended"] or now, ""
+                meta["ended"], meta["aside"] = meta["ended"] or now, meta["aside"] if current.speaking else ""
             else:
                 meta["ended"] = 0.0
+            if phase == "talking":
+                meta["said_until"] = now + SPEECH_LIMIT + SPEECH_WORD * len(text.split())
             return dict(phase=phase, **{**BLANK, "dialogue": "\n\n".join(lines[-MAX_LINES:])},
                         hidden=current.hidden and current.phase in ACTIVITY_PHASES,  # a capture may be under way
                         **meta)
 
         return self._apply(build)
+
+    def speech(self, text: str, *, first: bool = False, over: str = ""):
+        """What Winston is saying out loud. `over` is "done" or "stopped" when he has finished or been cut off.
+
+        While a job runs, its card stays, with his words on it. His words never end a job's card.
+        """
+        if not self.activity_enabled:
+            return None
+        text = " ".join(str(text or "").split())
+        until = 0.0 if over else time.time() + SPEECH_LIMIT + SPEECH_WORD * len(text.split())
+        if joined := self._apply(lambda current: dict(aside=text or current.aside, said_until=until, hidden=current.hidden)
+                                 if current.phase == "working" else None):
+            return joined
+        if over:
+            self._apply(lambda current: dict(said_until=0.0, hidden=current.hidden) if current.said_until else None)
+            return self.activity(over, text) if self.state.phase == "talking" or (text and self.state.phase == "idle") else None
+        return self.activity("talking", text, fresh=first)
 
     def notice(self, title: str, text: str):
         """One of Winston's notifications. None when it could not be shown, so the caller uses a Windows one.
@@ -279,7 +308,7 @@ class OverlayController:
 
     def request_stop(self, how: str) -> bool:
         phase = self.state.phase
-        if phase not in STOPPABLE:
+        if phase not in STOPPABLE or (phase == "talking" and not self.state.speaking):
             return False
         if phase == "watching":
             self._watch_stopped.set()
@@ -308,6 +337,11 @@ def enable_activity(enabled: bool = True):
 
 def activity(phase: str, text: str = "", *, fresh: bool = False, task: dict | None = None, note: bool = False):
     return _controller.activity(phase, text, fresh=fresh, task=task, note=note)
+
+
+def speech(text: str, *, first: bool = False, over: str = ""):
+    """Show what Winston is saying out loud, or that he has finished ("done") or been cut off ("stopped")."""
+    return _controller.speech(text, first=first, over=over)
 
 
 def notice(title: str, text: str):

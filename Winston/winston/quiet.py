@@ -115,7 +115,7 @@ class Watch:
         self.last = now
         if now:
             from . import screenoverlay
-            if screenoverlay.state().phase == "talking":
+            if screenoverlay.state().speaking:
                 self.app.worker.stop_speaking(now)
         desktop = getattr(self.app, "desktop", None)
         if desktop is not None:

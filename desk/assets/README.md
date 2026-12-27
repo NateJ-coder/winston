@@ -7,6 +7,7 @@
 | `Winston_animated_clean.blend` | yes | Input to `rework_winston_v2.py`. The script never modifies it. |
 | `rework_winston_v2.py` | yes | Rebuilds v2 from the clean file: writes `Winston_animated_v2.blend` and `Winston_animated_v2.glb`. |
 | `cleanup_winston_animations.py` | yes | Historical step that produced the clean file from `Winston_animated.blend`. That input is not in Git. |
+| `three/` | yes | three.js 0.169 (MIT) and its model loader, so 3D Winston needs no internet. |
 | `winston-avatar.png`, `winsotn-reference.png` | yes | UI fallback avatar; design reference image. |
 | `*.blend1`, older models/exports, `Videos/` | no | Kept on the original machine only (see `.gitignore`). |
 

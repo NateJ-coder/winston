@@ -39,10 +39,11 @@ DODGE_PAUSE = 0.35           # seconds between moves, so it never flickers betwe
 # The least time a finished card stays up; longer text stays longer. Its record is in Winston's window.
 FADE_AFTER = {"done": 8.0, "stopped": 8.0, "problem": 14.0, "waiting": 25.0, "notice": 10.0}
 SECONDS_PER_WORD = 0.4
-FADE_SECONDS = 0.4
-APPEAR_SECONDS = 0.15
+# Movement says one of three things: this is new, this has gone somewhere else, this is over. Nothing moves otherwise.
+FADE_SECONDS = 0.35
+APPEAR_SECONDS = 0.18
 MIC_SECONDS = 2.5            # how long "Mic on" or "Mic off" stays before it fades
-FRAME_SECONDS = 1 / 24
+FRAME_SECONDS = 0.012        # under the 16 ms between looks, so no frame is skipped
 POINT_SECONDS = 60.0         # the longest a box stays up
 
 COLOUR = {name: "#%02x%02x%02x" % getattr(hud, name) for name in ("SURFACE", "EDGE", "IVORY", "SOFT", "SKY", "AMBER", "TRACK", "SADDLE")}
@@ -61,6 +62,26 @@ def reading_time(view: hud.View) -> float | None:
         return None
     words = len(" ".join((view.title, *view.lines[-1:])).split())
     return max(least, 3 + words * SECONDS_PER_WORD) * hud.LOOK.stays
+
+
+def strength(now: float, since: float, until: float | None = None, moving: bool = True) -> float:
+    """How solid something is, 0 to 1: quick to arrive, unhurried to leave. Without movement it is there or it isn't."""
+    if not moving:
+        return 0.0 if until is not None and now >= until else 1.0
+    here = 1 - (1 - min(1.0, max(0.0, (now - since) / APPEAR_SECONDS))) ** 3
+    if until is not None and now > until:
+        here = min(here, max(0.0, 1 - ((now - until) / FADE_SECONDS) ** 2))
+    return here
+
+
+def animations_on() -> bool:
+    """Whether Windows shows animations (Settings, Accessibility, Visual effects). His choice counts here too."""
+    wanted = ctypes.c_int(1)
+    try:
+        ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(wanted), 0)      # SPI_GETCLIENTAREAANIMATION
+    except (AttributeError, OSError):
+        pass
+    return bool(wanted.value)
 
 
 def corner_position(bounds, size, corner="top_left"):
@@ -207,6 +228,7 @@ class HudWindow:
         self.visible = False
         self.rect = (0, 0, 0, 0)
         self._surface = None   # (size, memory DC, bitmap, previous object, pixel pointer), kept between frames
+        self._painted = None   # the image on it, so a fade only changes how solid the window is
 
     def _surface_for(self, size):
         """A drawing surface of this size, made once and reused for every frame of that size."""
@@ -222,6 +244,7 @@ class HudWindow:
             self.gdi32.DeleteDC(memory)
             return None
         self._surface = (size, memory, bitmap, self.gdi32.SelectObject(memory, bitmap), bits)
+        self._painted = None
         return self._surface
 
     def _free_surface(self):
@@ -237,8 +260,10 @@ class HudWindow:
         surface = self._surface_for(image.size)
         if surface is None:
             return False
-        data = image.convert("RGBa").tobytes("raw", "BGRa")   # premultiplied, as Windows wants it
-        ctypes.memmove(surface[4], data, len(data))
+        if image is not self._painted:
+            data = image.convert("RGBa").tobytes("raw", "BGRa")   # premultiplied, as Windows wants it
+            ctypes.memmove(surface[4], data, len(data))
+            self._painted = image
         screen = self.user32.GetDC(None)
         try:
             ok = bool(self.user32.UpdateLayeredWindow(
@@ -506,7 +531,10 @@ class OverlayRenderer:
         self.mic_at = self.mic_drawn = 0.0
         self.mic_bounds = None
         self.asks = {}                     # what waits for him, by id, oldest first
-        self.ask = self.ask_later = None
+        self.ask = self.ask_later = self.ask_image = None
+        self.ask_id, self.ask_at, self.ask_spot = None, 0.0, (0, 0)
+        self.moving = True                 # Windows' own animation setting, read again for each thing that opens
+        self.point_image, self.point_at = None, 0.0
         self.pointer = self.pointed = None      # the dimmed screen's window, and the state it shows
         self.point_down = True
         self._forget_hud()
@@ -517,7 +545,7 @@ class OverlayRenderer:
         self.view = None
         self.hud_bounds = None
         self.hud_size = (0, 0)
-        self.shown_at = None
+        self.shown_at = None       # when it appeared in the place it is now
         self.drawn_at = 0.0
         self.drawn_left = 0
         self.moved_at = 0.0
@@ -592,14 +620,21 @@ class OverlayRenderer:
         if not self.asks:
             if self.ask:
                 self.ask.destroy()
-            self.ask = None
+            self.ask = self.ask_id = None
             return
         bounds = active_monitor()
         if self.ask is None:
             self.ask = HudWindow(self.root, takes_clicks=True)
-        image, self.ask_later = hud.ask_card(next(iter(self.asks.values())), len(self.asks) - 1, bounds.scale_x * hud.LOOK.size)
+        first = next(iter(self.asks.values()))
+        image, self.ask_later = hud.ask_card(first, len(self.asks) - 1, bounds.scale_x * hud.LOOK.size)
         x, y = corner_position(bounds, image.size, "bottom_left" if hud.LOOK.corner == "bottom_right" else "bottom_right")
-        self.ask.draw(image, (x, y - round(ASK_LIFT * bounds.scale_x)))
+        self.ask_image, self.ask_spot = image, (x, y - round(ASK_LIFT * bounds.scale_x))
+        if first.id != self.ask_id:        # another question arrives like the first did, so it isn't taken for the old one
+            self.ask_id, self.ask_at, self.moving = first.id, time.time(), animations_on()
+        self._draw_ask(time.time())
+
+    def _draw_ask(self, now):
+        self.ask.draw(self.ask_image, self.ask_spot, max(0.02, strength(now, self.ask_at, moving=self.moving)))
 
     def _ask_clicked(self, x, y):
         """Either way the card goes. The question itself stays first on Today until it is answered."""
@@ -623,6 +658,8 @@ class OverlayRenderer:
             del self.asks[key]
         if late:
             self._show_ask()
+        elif now - self.ask_at < APPEAR_SECONDS + 0.1:
+            self._draw_ask(now)
 
     # ---- the microphone tag
 
@@ -638,8 +675,10 @@ class OverlayRenderer:
         self.mic_image = hud.mic_tag(tag.text, self.mic_bounds.scale_x * hud.LOOK.size)
         self.mic_at = time.time()
         if self.mic is None:
-            self.mic = HudWindow(self.root)
-        self._draw_mic(self.mic_at)
+            self.mic, self.moving = HudWindow(self.root), animations_on()
+        else:
+            self.mic_at -= APPEAR_SECONDS  # already there: the words change, and it doesn't blink
+        self._draw_mic(time.time())
 
     def _draw_mic(self, now):
         taken = [self.hud.rect] if self.hud and self.hud.visible else []
@@ -647,16 +686,14 @@ class OverlayRenderer:
         size = self.mic_image.size
         corner = hud.LOOK.corner
         spot = under(corner_position(self.mic_bounds, size, corner), size, taken, round(GAP * self.mic_bounds.scale_x), corner.startswith("bottom"))
-        age = now - self.mic_at
-        alpha = min(1.0, age / APPEAR_SECONDS, 1 - (age - MIC_SECONDS) / FADE_SECONDS)
-        self.mic.draw(self.mic_image, spot, max(0.02, alpha))
+        self.mic.draw(self.mic_image, spot, max(0.02, strength(now, self.mic_at, self.mic_at + MIC_SECONDS, self.moving)))
         self.mic_drawn = now
 
     def _animate_mic(self):
         if self.mic is None:
             return
         now = time.time()
-        if now - self.mic_at >= MIC_SECONDS + FADE_SECONDS:
+        if now - self.mic_at >= MIC_SECONDS + (FADE_SECONDS if self.moving else 0):
             self._close_mic()
         elif now - self.mic_drawn >= FRAME_SECONDS:
             self._draw_mic(now)
@@ -671,10 +708,11 @@ class OverlayRenderer:
     def _show_pointing(self, state):
         import win32gui
         bounds = active_monitor()
-        image = hud.point_image(state.screen, state.target, state.dialogue, bounds.scale_x * hud.LOOK.size)
+        self.point_image = hud.point_image(state.screen, state.target, state.dialogue, bounds.scale_x * hud.LOOK.size)
         if self.pointer is None:
             self.pointer = HudWindow(self.root)
-        self.pointer.draw(image, state.screen[:2])
+            self.point_at, self.moving = time.time(), animations_on()      # the screen dims, rather than goes dark
+        self.pointer.draw(self.point_image, state.screen[:2], max(0.02, strength(time.time(), self.point_at, moving=self.moving)))
         self.pointer.raise_up()
         self.pointed, self.point_down = state, True     # a button still held from before doesn't count
         try:
@@ -685,7 +723,7 @@ class OverlayRenderer:
     def _hide_pointing(self):
         if self.pointer:
             self.pointer.destroy()
-        self.pointer = self.pointed = None
+        self.pointer = self.pointed = self.point_image = None
 
     def _watch_pointing(self):
         """The box marks a place, so it goes at his first click, at Esc, or when that window moves, closes or is covered."""
@@ -693,7 +731,10 @@ class OverlayRenderer:
             return
         import win32api
         import win32gui
-        state, gone = self.pointed, time.time() - self.pointed.started > POINT_SECONDS
+        now = time.time()
+        state, gone = self.pointed, now - self.pointed.started > POINT_SECONDS
+        if now - self.point_at < APPEAR_SECONDS + 0.1:
+            self.pointer.draw(self.point_image, state.screen[:2], max(0.02, strength(now, self.point_at, moving=self.moving)))
         down = win32api.GetAsyncKeyState(0x01) < 0 or win32api.GetAsyncKeyState(0x02) < 0
         if down and not self.point_down:
             gone = True
@@ -755,7 +796,7 @@ class OverlayRenderer:
             # is the sheet across every monitor, so the pointer decides.
             bounds = pointer_monitor() if state.phase == "selecting" else active_monitor()
             if self.hud is None:
-                self.hud = HudWindow(self.root)
+                self.hud, self.moving = HudWindow(self.root), animations_on()
                 self.shown_at = None
                 self.corner = hud.LOOK.corner
             scale = bounds.scale_x * hud.LOOK.size
@@ -765,6 +806,8 @@ class OverlayRenderer:
         self.view = view
         stay = reading_time(view)
         self.fade_at = time.time() + stay if stay else None   # anything new brings it back to full
+        if view.phase == "talking" and state.said_until:
+            self.fade_at = state.said_until      # word that he has finished can get lost; the card still goes
         self._draw_hud(time.time())
 
     def _draw_hud(self, now):
@@ -772,10 +815,8 @@ class OverlayRenderer:
         self.hud_size, self.drawn_left = image.size, self.view.left(now)
         if self.shown_at is None:
             self.shown_at = now
-        alpha = min(1.0, (now - self.shown_at) / APPEAR_SECONDS)
-        if self.fade_at is not None and now > self.fade_at:
-            alpha = min(alpha, 1 - (now - self.fade_at) / FADE_SECONDS)
-        self.hud.draw(image, corner_position(self.hud_bounds, image.size, self.corner), max(0.02, alpha))
+        self.hud.draw(image, corner_position(self.hud_bounds, image.size, self.corner),
+                      max(0.02, strength(now, self.shown_at, self.fade_at, self.moving)))
         self.drawn_at = now
 
     def _animate_hud(self):
@@ -790,7 +831,7 @@ class OverlayRenderer:
         except win32api.error:  # the lock screen and UAC own the pointer
             return
         now = time.time()
-        if self.fade_at is not None and now >= self.fade_at + FADE_SECONDS:
+        if self.fade_at is not None and now >= self.fade_at + (FADE_SECONDS if self.moving else 0):
             self._close_hud()
             self.corner = hud.LOOK.corner   # the next card starts back where he likes it
             return
@@ -805,6 +846,7 @@ class OverlayRenderer:
             corner = dodge_corner(self.hud_bounds, self.corner, area, self.hud_size)
             if corner != self.corner:
                 self.corner, self.moved_at, moved = corner, now, True
+                self.shown_at = now            # it arrives in the new corner, so the eye finds it there
 
         down = win32api.GetAsyncKeyState(win32con.VK_ESCAPE) < 0
         if down and not self.esc_down and self.view.phase in hud.ACTIVE and self.escape.press(now):

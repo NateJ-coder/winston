@@ -363,7 +363,7 @@ class Worker:
         threading.Thread(target=run, name="winston-stop-speaking", daemon=True).start()
         self.event({"call": "A call started, so Winston stopped speaking", "evening": "It's evening, so Winston stopped speaking"}.get(
             how, "You asked Winston to stop speaking" + (" (Esc twice)" if how == "esc" else "")))
-        screenoverlay.activity("stopped", "I'll be quiet.")
+        screenoverlay.speech("I'll be quiet.", over="stopped")
 
     def set_touch_practice(self, enabled: bool):
         self._touch_practice_until = time.time() + 300 if enabled else 0.0
@@ -615,9 +615,9 @@ class Worker:
                 elif text:
                     self.event("Kept quiet: " + text[:120])
             elif payload.get("done"):
-                screenoverlay.activity("done", text)
+                screenoverlay.speech(text, over="done")
             elif text:
-                screenoverlay.activity("talking", text, fresh=bool(payload.get("first")))
+                screenoverlay.speech(text, first=bool(payload.get("first")))
             if event_id:
                 transport.request({"op": "event_ack", "id": event_id}, timeout=10)
             return

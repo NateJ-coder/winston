@@ -90,7 +90,7 @@
     .pad image { filter: drop-shadow(0 14px 18px rgba(57,39,31,.28)); }
     .ring, .ripple { transform-origin: 360px 845px; fill: none; stroke: var(--bronze); stroke-width: 11; }
     .ring { transition: transform .12s, fill .12s; }
-    .ripple { animation: ripple 2.2s ease-out infinite; }
+    .ripple { animation: ripple 2.2s ease-out 3 both;      /* shows where to tap, then leaves him to it */ }
     .pad.down .ring { transform: scale(.93); fill: rgba(141,98,48,.2); }
     .felt .ring { stroke: #4f7d3a; fill: rgba(79,125,58,.2); }
     .here path { stroke: var(--espresso); stroke-width: 7; }
