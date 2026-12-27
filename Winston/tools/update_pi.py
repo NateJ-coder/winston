@@ -121,7 +121,7 @@ def find_pi() -> str:
 
 
 def ssh(host, command, data=None, terminal=False) -> int:
-    args = ["ssh", "-o", f"HostName={host}", "-o", "ConnectTimeout=10", *(["-t"] if terminal else []), ALIAS, command]
+    args = [os.environ.get("WINSTON_SSH", "ssh"), "-o", f"HostName={host}", "-o", "ConnectTimeout=10", *(["-t"] if terminal else []), ALIAS, command]
     return subprocess.run(args, input=data).returncode
 
 
