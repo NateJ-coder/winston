@@ -6,6 +6,7 @@
 param([ValidateSet('look', 'stage', 'switch', 'back')][string]$Do = 'look', [string]$Version = '', [string]$Sha = '')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+trap { Write-Output "PROBLEM: $($_.Exception.Message)"; exit 1 }
 $Home1 = Join-Path $env:LOCALAPPDATA 'Winston'
 $Data = Join-Path $Home1 'Companion'
 $Releases = Join-Path $Home1 'Releases'

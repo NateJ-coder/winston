@@ -11,7 +11,6 @@ key is known. pc_release.ps1 does the work there. No key, password or setting of
 from __future__ import annotations
 
 import argparse
-import base64
 import hashlib
 import re
 import subprocess
@@ -21,6 +20,7 @@ import zipfile
 from pathlib import Path
 
 ALIAS, TAILSCALE_NAME, LAN = "craig-admin", "craig-winston", "192.168.3.42"
+INBOX = "AppData/Local/Winston/Incoming"
 SCRIPT = Path(__file__).with_name("pc_release.ps1")
 NEVER = re.compile(r"(?i)\.(?:dpapi|key|pem|env|sqlite|db|db-wal|db-shm|log)$|(?:^|/)(?:id_|winston_craig_)|(?:^|/)(?:config|instance|token_cache)\.json$")
 
@@ -35,15 +35,30 @@ def options(host) -> list:
     return ["-o", f"HostName={host}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15"]
 
 
-def remote(host, *arguments) -> int:
-    """Runs pc_release.ps1 there without leaving a copy of it behind. The arguments are checked words, never free text."""
+def ssh(host, command, seconds=60) -> int:
+    try:
+        return subprocess.run(["ssh", *options(host), ALIAS, command], stdin=subprocess.DEVNULL, timeout=seconds).returncode
+    except subprocess.TimeoutExpired:
+        print("His PC stopped answering. Look again before trying anything else.", file=sys.stderr)
+        return 1
+
+
+def scp(host, source, name, seconds=900) -> int:
+    try:
+        return subprocess.run(["scp", "-q", *options(host), str(source), f"{ALIAS}:{INBOX}/{name}"], stdin=subprocess.DEVNULL, timeout=seconds).returncode
+    except subprocess.TimeoutExpired:
+        return 1
+
+
+def remote(host, *arguments, seconds=60) -> int:
+    """Runs pc_release.ps1 there. The arguments are checked words, never free text."""
     if any(not re.fullmatch(r"[\w-]+", a) for a in arguments):
         raise ValueError("unexpected argument")
-    start = "$t = [Console]::In.ReadToEnd(); & ([scriptblock]::Create($t)) " + " ".join(arguments)
-    wrapped = "$ErrorActionPreference='Stop'; try { " + start + " } catch { Write-Output ('PROBLEM: ' + $_.Exception.Message); exit 1 }"
-    encoded = base64.b64encode(wrapped.encode("utf-16-le")).decode()
-    return subprocess.run(["ssh", *options(host), ALIAS, f"powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -EncodedCommand {encoded}"],
-                          input=SCRIPT.read_bytes()).returncode
+    folder = INBOX.replace("/", "\\")
+    if ssh(host, f"cmd /c if not exist {folder} mkdir {folder}") or scp(host, SCRIPT, SCRIPT.name, 60):
+        print("I couldn't reach his PC properly. Nothing was changed.", file=sys.stderr)
+        return 1
+    return ssh(host, f"powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {folder}\\{SCRIPT.name} " + " ".join(arguments), seconds)
 
 
 def package(app: Path, target: Path) -> str:
@@ -83,19 +98,17 @@ def main(argv=None) -> int:
     if args.look:
         return remote(host, "-Do", "look")
     if args.back:
-        return remote(host, "-Do", "back")
+        return remote(host, "-Do", "back", seconds=300)
     if args.switch:
-        return remote(host, "-Do", "switch", "-Version", version)
+        return remote(host, "-Do", "switch", "-Version", version, seconds=420)
     with tempfile.TemporaryDirectory() as folder:
         packed = Path(folder) / f"{version}.zip"
         digest = package(args.stage.resolve(), packed)
         print(f"Sending {packed.stat().st_size // 1_000_000} MB…", flush=True)
-        make = "cmd /c if not exist AppData\\Local\\Winston\\Incoming mkdir AppData\\Local\\Winston\\Incoming"
-        if subprocess.run(["ssh", *options(host), ALIAS, make]).returncode or \
-                subprocess.run(["scp", "-q", *options(host), str(packed), f"{ALIAS}:AppData/Local/Winston/Incoming/{version}.zip"]).returncode:
+        if remote(host, "-Do", "look") or scp(host, packed, f"{version}.zip"):
             print("The package didn't arrive. Nothing was changed on his PC.", file=sys.stderr)
             return 1
-    return remote(host, "-Do", "stage", "-Version", version, "-Sha", digest)
+    return remote(host, "-Do", "stage", "-Version", version, "-Sha", digest, seconds=600)
 
 
 if __name__ == "__main__":
