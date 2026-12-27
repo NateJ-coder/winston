@@ -1,10 +1,8 @@
 """The Pi's hardware test, on made-up signals, and what the laptop does with its report. No Pi, sound or camera."""
 import array
-import base64
 import io
 import math
 import sys
-import tempfile
 import unittest
 import wave
 from pathlib import Path
@@ -64,16 +62,11 @@ class Camera(unittest.TestCase):
 
 
 class Laptop(unittest.TestCase):
-    def test_steps_are_shown_and_only_the_two_files_are_kept(self):
-        with tempfile.TemporaryDirectory() as folder:
-            laptop.OUT = Path(folder)
-            photo = base64.b64encode(b"picture").decode()
-            log = io.StringIO()
-            self.assertFalse(laptop.follow(["SAY Tap it once."], log))
-            self.assertTrue(laptop.follow([f"FILE photo.jpg {photo}", f"FILE ../evil.cmd {photo}", "RESULT everything passed"], log))
-            self.assertEqual([p.name for p in Path(folder).iterdir()], ["photo.jpg"])
-        self.assertIn(">> Tap it once.", log.getvalue())
-        self.assertNotIn(photo, log.getvalue())
+    def test_every_line_is_shown_and_kept(self):
+        log, screen = io.StringIO(), io.BytesIO()
+        laptop.follow(io.BytesIO("Tap it once.\nI heard: \u201cgeyser\u201d\n".encode()), log, screen)
+        self.assertEqual(log.getvalue(), "Tap it once.\nI heard: \u201cgeyser\u201d\n")
+        self.assertEqual(screen.getvalue().decode(), log.getvalue())
 
 
 if __name__ == "__main__":
