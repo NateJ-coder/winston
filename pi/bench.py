@@ -323,6 +323,23 @@ def mind():
     return good
 
 
+# ------------------------------------------------------------------ 9 and 0
+def hardware(part):
+    """The touch pad or the camera, with hardware_check.py. Its spoken steps are read here, and its photo isn't kept."""
+    import hardware_check as h
+    h.results.clear()
+    h.show = lambda text: say("  " + text)
+    h.send = lambda name, data: None
+
+    def step(text, wait=True):
+        say("  >> " + text)
+        if wait:
+            time.sleep(1.2 + len(text) * .075)
+    h.say = step
+    h.touch(h.mic_card(h.run("arecord", "-l")[1])) if part == "touch" else h.camera()
+    return bool(h.results) and not [name for name, ok, _ in h.results if ok is False]
+
+
 # ------------------------------------------------------------------ 7
 def live(seconds=1800):
     """Follows him while Nathan uses him: what the services report, what he is doing, and what he answers at the desk."""
@@ -368,7 +385,8 @@ def live(seconds=1800):
 TESTS = {"1": ("Is everything running, and is there a speaker", health), "2": ("The two microphones, and which is left", microphones),
          "3": ("Speech to words (Whisper)", ears), "4": ("His voice (ElevenLabs)", voice), "5": ("The local model (Qwen)", local_model),
          "6": ("Claude and the web search", mind), "7": ("Watch him live while you use him", live),
-         "8": ("Whisper against ElevenLabs, on the same sentences", compare)}
+         "8": ("Whisper against ElevenLabs, on the same sentences", compare),
+         "9": ("The touch pad", lambda: hardware("touch")), "0": ("The webcam", lambda: hardware("camera"))}
 
 
 def run(which) -> bool:

@@ -151,6 +151,27 @@ class Pi(unittest.TestCase):
         self.assertEqual((real / "winston_jobs.py").read_text(), "old jobs")
         self.assertFalse((real / "winston_phone.py").exists())
 
+    def test_a_strict_umask_shuts_nobody_out_and_is_put_right(self):
+        old = os.umask(0o077)
+        self.addCleanup(os.umask, old)
+        self.updater.apply()
+        updater = self.updater
+        folder = updater.drop_in.parent
+        self.assertEqual(folder.stat().st_mode & 0o777, 0o755)
+        self.assertNotIn("phone page", updater._around())
+        os.chmod(folder, 0o700)                    # as it is on his Pi now
+        self.assertIn("phone page", updater._around())
+        real = Path.is_file
+
+        def refused(path, **more):
+            if path == updater.drop_in:
+                raise PermissionError(13, "Permission denied")
+            return real(path, **more)
+        with patch.object(Path, "is_file", refused):
+            self.assertIn("phone page", updater._around(), "the look beforehand goes on without being let in")
+        updater.apply()
+        self.assertEqual(folder.stat().st_mode & 0o777, 0o755)
+
     def test_the_phone_page_gets_its_folder_and_its_permission(self):
         self.updater.apply()
         self.assertTrue((self.root / "var/lib/winston/jobs/phone").is_dir())

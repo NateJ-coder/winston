@@ -216,11 +216,18 @@ ReadWritePaths=/var/lib/winston/jobs/phone /var/lib/winston/jobs/approvals
     def _around(self):
         """What still has to be put in place, as {name: how}."""
         out = {}
-        if (self.app / "current").is_dir() and (not (self.jobs / "phone").is_dir() or not self.drop_in.is_file() or self.drop_in.read_text(encoding="utf-8") != self.DROP_IN):
+
+        def right(folder, file, text):
+            """There, the same, and open to the ordinary accounts. A strict umask on the Pi once made these root's only."""
+            try:
+                return folder.stat().st_mode & 0o005 == 0o005 and file.is_file() and file.read_text(encoding="utf-8") == text
+            except OSError:
+                return False
+        if (self.app / "current").is_dir() and not ((self.jobs / "phone").is_dir() and right(self.drop_in.parent, self.drop_in, self.DROP_IN)):
             out["phone page"] = self._phone_place
         if all((self.stage / n).is_file() for n in VOICE):
             mark = hashlib.sha256("".join(sha(self.stage / n) for n in VOICE).encode()).hexdigest()
-            if not (self.voice / "version").is_file() or (self.voice / "version").read_text(encoding="utf-8") != mark:
+            if not right(self.voice / "packages", self.voice / "version", mark):
                 out["voice learning"] = lambda: self._voice_place(mark)
         else:
             self.say("Note: the voice files didn't come along, so Winston can't learn voices yet.")
@@ -236,6 +243,7 @@ ReadWritePaths=/var/lib/winston/jobs/phone /var/lib/winston/jobs/approvals
                 os.chmod(place, 0o2770)
         self.drop_in.parent.mkdir(parents=True, exist_ok=True)
         self.drop_in.write_text(self.DROP_IN, encoding="utf-8")
+        os.chmod(self.drop_in.parent, 0o755)
         os.chmod(self.drop_in, 0o644)
         subprocess.run([self.systemctl, "daemon-reload"], check=True)
 
@@ -255,7 +263,8 @@ ReadWritePaths=/var/lib/winston/jobs/phone /var/lib/winston/jobs/approvals
             shutil.rmtree(fresh, ignore_errors=True)
             raise UpdateProblem("The part that knows voices doesn't start on this Pi")
         (fresh / "version").write_text(mark, encoding="utf-8")
-        os.chmod(fresh, 0o755)
+        for path in (fresh, *fresh.rglob("*")):               # whatever the umask was
+            os.chmod(path, 0o755 if path.is_dir() else 0o644)
         shutil.rmtree(self.voice, ignore_errors=True)
         fresh.rename(self.voice)
         if os.geteuid() == 0 and self.root == Path("/"):

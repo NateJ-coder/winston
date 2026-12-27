@@ -90,6 +90,17 @@ class Parts(unittest.TestCase):
         self.assertIs(json.loads((self.jobs / "talk" / "hearing.json").read_text())["online"], True)
         self.assertIn("ElevenLabs:", " ".join(self.said))
 
+    def test_the_touch_pad(self):
+        import hardware_check as h
+        taps = iter([[], [.1], [.1, .1], [.1] * 3, [2.0]])
+        with patch.object(h, "pin", lambda: False), patch.object(h, "watch", lambda seconds, idle: next(taps)), patch.object(h, "run", lambda *a, **k: (0, "active")), \
+             patch.object(h, "service_saw", lambda since: None), patch.object(bench.time, "sleep"):
+            self.assertTrue(bench.hardware("touch"), self.said)
+            self.assertIn("  >> Tap it once.", self.said)
+            taps = iter([[]] * 5)
+            self.assertFalse(bench.hardware("touch"))
+        self.assertIn("check pin 11", " ".join(self.said))
+
     def test_a_broken_part_does_not_stop_the_others(self):
         with patch.dict(bench.TESTS, {"5": ("x", lambda: 1 / 0)}):
             self.assertFalse(bench.run("5"))

@@ -17,7 +17,7 @@ import update_pi
 from check_talk import SAVED
 
 LOG = SAVED.with_name("last-pi-test.txt")
-FILES = ("bench.py", "brain_trial.py", "winston_brain.py", "winston_ears.py", "winston_voiceid.py", "winston_talk.py")
+FILES = ("bench.py", "hardware_check.py", "brain_trial.py", "winston_brain.py", "winston_ears.py", "winston_voiceid.py", "winston_talk.py")
 FOLDER = "winston-updates/bench"
 
 
