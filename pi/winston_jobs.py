@@ -118,7 +118,7 @@ UNAVAILABLE_TOOLS = {
     "contact_find": "offline", "draft_create": "offline", "draft_revise": "offline",
     "draft_approve": "offline", "draft_discard": "offline", "outlook_read": "proposed",
     "outlook_draft": "proposed", "away_mode": "proposed", "phone_calls": "idea",
-    "lookup": "proposed", "pc_check": "proposed", "pc_repair": "proposed",
+    "lookup": "proposed", "pc_repair": "proposed",
     "pi_check": "proposed", "screen_select": "idea", "conversation": "proposed",
     "voice": "proposed", "setup_chat": "idea",
 }
@@ -128,7 +128,15 @@ RELEASE_TOOLS["microsoft365_check_one"] = {
 }
 RELEASE_TOOLS["browser_task"] = {
     "kind": "browser_task", "access": "change", "approval": "ask",
-    "inputs": {"site": ("text", True), "task": ("text", True), "route": ("text", False), "details": ("list", False)},
+    "inputs": {"site": ("text", True), "task": ("text", True), "route": ("text", False), "details": ("list", False),
+               "address": ("text", False)},           # a website he has not used with Winston before; always the finger itself
+}
+RELEASE_TOOLS["pc_check"] = {"kind": "pc_check", "access": "read", "approval": "none", "inputs": {"what": ("text", True)}}
+RELEASE_TOOLS["print_file"] = {"kind": "print_file", "access": "create", "approval": "none", "inputs": {"query": ("text", True), "everything": ("yes/no", False)}}
+# His yes to something a tool from the sandbox wants (winston_workshop.py). Nothing but that yes comes back.
+RELEASE_TOOLS["workshop_allow"] = {
+    "kind": "workshop_allow", "access": "note", "approval": "ask",
+    "inputs": {"action": ("text", True), "tool": ("text", True), "does": ("text", True), "reaches": ("list", True), "reason": ("text", True), "version": ("text", True)},
 }
 RELEASE_TOOLS["preference_change"] = {
     "kind": "preference_change", "access": "note", "approval": "none",

@@ -347,7 +347,8 @@ BAD = {
     "screen_describe_latest": {"question": 7}, "screen_point": {"question": " "}, "troubleshoot": {"symptom": ""},
     "azores_financials_draft": {"building": "Azores", "unit": "3", "years": [], "root_id": "work-documents"},
     "microsoft365_check_one": {"mailbox": "stranger@example.invalid"}, "browser_task": {"site": "my bank", "task": "pay"},
-    "preference_change": {"request": " "},
+    "preference_change": {"request": " "}, "pc_check": {"what": " "}, "print_file": {"query": " "},
+    "workshop_allow": {"action": "", "tool": "x", "does": "x", "reaches": [], "reason": "x", "version": "x"},
     "outlook_confirmed_send": {"from_job": "job-nothing", "mailbox": outlook.MAILBOX, "to": ["a@example.invalid"], "subject": "x", "body": "x", "attachments": []},
 }
 

@@ -10,6 +10,7 @@ const Toolbox = (() => {
         tools: ["doc_search", "doc_retrieve", "filepath_search", "file_index_status", "screen_open_file", "file_ocr", "screen_summary_note"] },
       { name: "Writing and editing", about: "Letters, spreadsheets and PDFs. Your originals stay as they are.",
         tools: ["document_create", "document_edit", "workbook_create", "workbook_edit", "pdf_merge", "file_edit_copy", "file_job"] },
+      { name: "Printing", about: "Print a document on your usual printer, when you ask.", tools: ["print_file"] },
       { name: "Tidying my files", about: "Suggest where files belong. You agree before anything moves.", off: true, tools: ["filing"] },
     ] },
     { name: "My day", help: [
@@ -35,7 +36,7 @@ const Toolbox = (() => {
     ] },
   ];
   // Part of Winston himself, so there is no switch.
-  const ALWAYS = ["conversation", "voice", "setup_chat", "pi_check", "context_create", "find_case", "case_history", "case_todo", "job_correct", "preference_change"];
+  const ALWAYS = ["conversation", "voice", "setup_chat", "pi_check", "context_create", "find_case", "case_history", "case_todo", "job_correct", "preference_change", "workshop_allow"];
   // Left out on purpose: a fixed demonstration, and an idea with no script.
   const LEFT_OUT = ["azores_financials_draft", "phone_calls"];
 

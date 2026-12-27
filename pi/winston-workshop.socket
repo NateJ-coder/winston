@@ -1,0 +1,13 @@
+[Unit]
+Description=Winston's sandbox: one fresh, sealed run for each connection
+
+[Socket]
+ListenStream=/run/winston-workshop.sock
+Accept=yes
+SocketUser=winstonadmin
+SocketGroup=winstonadmin
+SocketMode=0600
+MaxConnections=2
+
+[Install]
+WantedBy=sockets.target

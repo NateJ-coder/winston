@@ -8,7 +8,7 @@ import time
 
 
 LOCAL = timezone(timedelta(hours=2), "SAST")
-PREFIX = re.compile(r"^just let nate know\b[\s,:-]*", re.I)
+PREFIX = re.compile(r"^(?:please )?(?:just )?let nate know\b[\s,:-]*", re.I)
 EVENTS = ("operator_feedback", "maintenance_daily", "maintenance_weekly", "maintenance_incident")
 GROUPS = {
     "doc_search": "file searches", "filepath_search": "file searches",

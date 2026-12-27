@@ -39,6 +39,7 @@ passkey, asks = beside("passkey"), beside("asks")
 
 APP = "app"                          # his name as a sender, where WhatsApp has a phone number
 IDLE = 20 * 60
+FRESH = 120                 # his own tools, a walk-through and a new website want a fingerprint this recent
 INVITE_SECONDS = 600
 ASKED_SECONDS = 180
 COOKIE = "__Host-winston"
@@ -251,6 +252,9 @@ class Phone:
         item, yes = str(body.get("id") or ""), body.get("yes")
         if yes not in (True, False) or item not in {n["id"] for n in self.needs()}:
             raise No("That one isn't waiting any more.", 409)
+        asked = read(Path(self.state_dir) / "approvals" / f"{item}.json") or {}
+        if yes and self.gateway.strict(asked.get("tool", ""), asked.get("params") or {}) and self.clock() - session["signed"] > FRESH:
+            raise No("Please use your fingerprint once more for this one.", 401)      # an open page in someone else's hands isn't him
         try:
             if yes:
                 winston_jobs.apply_trusted_approval(str(self.state_dir), item, self.device, phone=session["proof"])

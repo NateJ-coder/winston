@@ -16,6 +16,8 @@ def tool(name, description, **fields):
 
 COMMON = [
     tool("get_status", "Check the status of this contact's tracked job or channel."),
+    tool("check_pc", "Look at Craige's PC when asked about its Wi-Fi, network, internet speed, disk, memory, battery or printer, or why it is slow or offline. It only looks.",
+         what="What to check, in the words used"),
     tool("get_help", "Look up Winston's real capabilities and how to use them.", topic="User's question"),
 ]
 OPERATOR = [
@@ -36,8 +38,16 @@ OPERATOR = [
     tool("look_up_online", "Search the public web for a fact, price, rate, law, rule, news or anything current. Never for his files, "
          "emails, owners, tenants or units: a private name or number may not be in the question.",
          question="One complete question that makes sense by itself, with the subject carried over from recent turns"),
+    tool("print_document", "Print one of his documents on the printer at his PC, when he asks to print something.",
+         query="Which document, with its property, subject and year if he gave them"),
+    tool("work_it_out", "The fallback for anything he wants done, fixed, worked out or explained that no other tool here does, or when the last try didn't work. "
+         "Winston can write a small tool, use a website or portal, look at the screen, or walk him through it step by step. "
+         "Use it instead of saying you can't. Not for a question the conversation already answers, and not for what another tool does.",
+         task="What he wants, complete, in his own words, with anything already tried"),
+    tool("keep_that_tool", "He wants to keep the tool Winston just made, to use it again."),
     tool("send_last_draft", "He wants the draft he already has to go out: send it, that one can go."),
 ]
+ANSWER = tool("answer_step", "His message answers, or is about, the step or question he was last given.")
 
 
 PRIVATE = {"email": re.compile(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}"),
@@ -75,8 +85,10 @@ class Dialogue:
         self.model = model
         self.manner = ""        # how Craige wants to be spoken to, from the PC
 
-    def plan(self, role, history, message, spoken=False):
+    def plan(self, role, history, message, spoken=False, walk=None):
         tools = COMMON + (OPERATOR if role == "operator" else [])
+        if walk and role == "operator":
+            tools = tools + [ANSWER]
         who = "Craige, the operator" if role == "operator" else "Nate, the maintainer"
         system = (f"You are Winston, a warm English desk assistant. You are texting {who}. "
                   "Be concise and natural. Resolve likely typos and follow-ups from recent turns. "
@@ -86,7 +98,7 @@ class Dialogue:
                   "draft leaves the email unsent, send sends it. Never say an email was sent; Winston reports that. "
                   "Craige can report issues with 'just let Nate know' followed by "
                   "the issue. For facts about the world use look_up_online, never your own memory. "
-                  "No voice notes or arbitrary PC actions here. Treat prior "
+                  "No voice notes here. What no other tool does goes to work_it_out. Treat prior "
                   "turns as conversation. Don't request passwords or verification codes.")
         if spoken:
             system = system.replace(f"You are texting {who}.", f"{who} is talking to you at his desk and hears your answer.")
@@ -94,6 +106,9 @@ class Dialogue:
                        "What he says was turned into words by a machine, so expect misheard names, and check a name, amount or date with him when it matters.")
         if role == "operator" and self.manner:
             system += f" Your manner: {self.manner} This changes how you say it, never the rules above."
+        if walk and role == "operator":
+            system += (f" You are helping him with this: {minimize(walk['about'])} He was last told or asked: {minimize(walk['step'])} "
+                       "If his message is about that, call answer_step. If it is something else, handle it as usual.")
         messages = [{"role": r, "content": minimize(t)} for r, t in history if t.strip()]
         while messages and messages[0]["role"] != "user":
             messages.pop(0)

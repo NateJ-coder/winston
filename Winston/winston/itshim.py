@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import time
 
-from . import asks, passkey
+from . import asks, passkey, permissions
 from .transport import TransportError
 
 NAMES = ("phone-status", "phone-add", "phone-remove", "voiceid-status", "voiceid-begin", "voiceid-listen", "voiceid-finish", "voiceid-check", "voiceid-forget")
@@ -28,7 +28,15 @@ def ask_pi(worker, request, timeout=15) -> dict:
 def before_yes(app, approval_id: str) -> str:
     """His fingerprint before a yes at this PC counts. Nothing when it's him, otherwise what to tell him."""
     row = next((r for r in app.worker.store.approval_requests(100) if r["id"] == approval_id and r["status"] == "pending"), None)
-    return app.hello.confirm("Winston asks: " + asks.approval_view(row, time.time())["title"]) if row else ""
+    if not row:
+        return ""
+    title = "Winston asks: " + asks.approval_view(row, time.time())["title"]
+    if not permissions.strict(row["tool"], (row.get("action") or {}).get("inputs") or {}):
+        return app.hello.confirm(title)
+    # The finger itself, now: an earlier yes doesn't cover this, and neither does a PC that can't check.
+    if not app.hello.ready():
+        return "This needs your fingerprint, and Windows can't check it here. Set up Windows Hello, or answer on Winston's page on your phone."
+    return app.hello.confirm(title, always=True)
 
 
 # ------------------------------------------------------------------ his phone

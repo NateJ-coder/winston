@@ -35,8 +35,8 @@ def main():
     jobs.add_device(state, device, ["work-documents"], "Nathan's laptop")
     catalog = jobs.discover_tools(state, device)
     check(
-        "discovery exposes only the 18 registered release tools",
-        len(catalog["tools"]) == 19
+        "discovery exposes only the registered release tools",
+        len(catalog["tools"]) == 22
         and {item["name"] for item in catalog["tools"]}
         == {tool.name for tool in toollibrary.TOOLS if tool.status == "live"}
         and {item["name"] for item in catalog["tools"]}.issuperset(

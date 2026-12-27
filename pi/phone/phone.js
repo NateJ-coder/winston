@@ -116,7 +116,7 @@
     const reply = yes => async event => {
       const both = event.target.parentElement.querySelectorAll("button");
       both.forEach(b => { b.disabled = true; });
-      try { await api("answer", { id: item.id, yes }); } catch (error) { if (error.name === LOCKED) return locked(); $("trouble").textContent = error.message; }
+      try { await api("answer", { id: item.id, yes }); } catch (error) { if (error.name === LOCKED) return locked(error.message); $("trouble").textContent = error.message; }
       event.target.blur();
       again();
     };
