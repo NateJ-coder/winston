@@ -22,6 +22,7 @@ sys.path[:0] = [str(ROOT.parent / "pi"), str(ROOT)]
 
 import winston_job_gate as gate  # noqa: E402
 import winston_jobs as operator  # noqa: E402
+os.environ["WINSTON_IGNORE_CALLS"] = "1"      # a call on this PC must not change what the tests see
 from winston import hud, screenoverlay  # noqa: E402
 from winston.screencoord import ScreenBounds  # noqa: E402
 from winston.screenoverlay import MAX_LINES, OverlayController  # noqa: E402
@@ -328,7 +329,7 @@ def layout_checks():
 
 class Cfg:
     def __init__(self):
-        self.values = {"mode": "live", "roots": {}, "paused": False, "speak_until": 9e9}     # not quiet, whatever the time is
+        self.values = {"mode": "live", "roots": {}, "paused": False}
 
     def get(self, key, default=None):
         return self.values.get(key, default)
