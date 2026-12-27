@@ -225,6 +225,7 @@ silently attempted through another profile.
 - **`winston_phone.py`** serves the page at `/app/` on the same address as WhatsApp. `phone/` holds its files, `passkey.py` checks the fingerprint’s signature and
   `asks.py` words the questions (both live in `Winston/winston/` and are copied here). Phones are added from Settings on the PC. The keys are in
   `jobs/phone/<device>.json`, and only the public half is ever on the Pi.
+- **`winston_brain.py`**, **`winston_ears.py`** and **`install_brain.py`** are the local models: Qwen (Apache 2.0) through llama.cpp (MIT), and Whisper (MIT). They go to `/opt/winston/brain` and `/opt/winston/ears`, the model answers only on this Pi (127.0.0.1:8791), and `Set up Winston local models.cmd` installs or removes them (`--remove`). Not connected to anything yet.
 - **`winston_voiceid.py`** learns his voice for the job gate. Its parts (sherpa-onnx, Apache 2.0, and WeSpeaker’s ResNet34-LM, CC BY 4.0) go to `/opt/winston/voiceid`. His
   voice is kept as numbers in `/var/lib/winston/voiceid/voice.json`, readable only by the gate’s account. No recording is kept.
 - `update_winston.py` installs both, gives the WhatsApp service its folder through `phone.conf`, and lets the gate’s account use the microphones.
