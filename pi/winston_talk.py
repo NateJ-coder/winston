@@ -257,6 +257,8 @@ class Voice:
             if saved:
                 self._known = {**saved, "at": self.clock() - 86400 + 600}
                 return self._known
+            if getattr(error, "code", 0) in (400, 401):          # ElevenLabs says 400 to a key it no longer knows
+                raise VoiceProblem("ElevenLabs doesn't accept the voice key") from None
             raise VoiceProblem(f"the voice account can't be read ({getattr(error, 'code', type(error).__name__)})") from None
         if not catalog:
             raise VoiceProblem("the voice account has no English voices in it")

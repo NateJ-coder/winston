@@ -12,6 +12,7 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -169,6 +170,7 @@ class Pi(unittest.TestCase):
             return real(path, **more)
         with patch.object(Path, "is_file", refused):
             self.assertIn("phone page", updater._around(), "the look beforehand goes on without being let in")
+        time.sleep(1.1)                            # backups are named by the second
         updater.apply()
         self.assertEqual(folder.stat().st_mode & 0o777, 0o755)
 
