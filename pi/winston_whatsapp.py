@@ -511,6 +511,11 @@ class WhatsappGateway:
         return "; ".join(self._about(job) for job in jobs)
 
     def _status_reply(self, db, item, conversation):
+        if db.execute("SELECT 1 FROM lookups WHERE sender=? AND state IN ('queued','running')", (item["sender"],)).fetchone():
+            return "I’m looking something up on the web for you. " + self._work_reply(db, item, conversation).removeprefix("I’m here. ").removesuffix(" What would you like me to find?")
+        return self._work_reply(db, item, conversation)
+
+    def _work_reply(self, db, item, conversation):
         jobs = self._open(db, item["sender"])
         if len(jobs) > 1 and self._pc_away():
             return (f"Your PC looks off or asleep. I’ve saved {len(jobs)} requests and start on them when it’s back: {self._list(jobs)}. "
@@ -889,9 +894,9 @@ class WhatsappGateway:
 
     def look_up(self):
         """One question at a time, beside the message loop, so a slow search never holds up his next message."""
-        if self._looking and self._looking.is_alive():
-            return
         with self.store.connect() as db:
+            if self._looking and self._looking.is_alive() and db.execute("SELECT 1 FROM lookups WHERE state='running'").fetchone():
+                return                             # one he stopped is left to finish by itself, unheard
             row = db.execute("SELECT * FROM lookups WHERE state='queued' ORDER BY asked,rowid LIMIT 1").fetchone()
             if not row:
                 return
@@ -1226,7 +1231,9 @@ def main():
         state_dir=args.state_dir, private_dir=args.private_dir, contact_file=args.contacts,
         public_base_url=public_url, auth_token=auth, sender=sender,
         transport=transport, device=args.device, dialogue=dialogue,
-        local=winston_brain.Local(), local_first=os.environ.get("WINSTON_LOCAL_FIRST") == "1",
+        # With Claude out of reach there is nothing to wait for but the Pi itself, so it may take its time.
+        local=winston_brain.Local(seconds=12 if os.environ.get("WINSTON_LOCAL_FIRST") == "1" else 45),
+        local_first=os.environ.get("WINSTON_LOCAL_FIRST") == "1",
     )
     stop = threading.Event()
     threading.Thread(target=gateway.loop, args=(stop,), daemon=True).start()

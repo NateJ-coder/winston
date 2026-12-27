@@ -421,6 +421,19 @@ class Pilot(unittest.TestCase):
         job = job_status(str(self.jobs), job_id)
         self.assertTrue(job["state"] == "cancelled" or job.get("stop_requested"), job["state"])
 
+    def test_status_mentions_the_look_up_and_a_stopped_one_does_not_hold_up_the_next(self):
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        search = self.ask_the_web(lambda *a, **k: gate.wait(5) and self.FOUND)
+        self.message("whats the repo rate")
+        self.gateway.look_up()
+        self.assertIn("looking something up", self.message("status"))
+        self.message("cancel")
+        self.message("whats the repo rate")
+        self.gateway.look_up()
+        time.sleep(.3)
+        self.assertEqual(search.call_count, 2)
+
     def test_cancel_stops_a_look_up_and_nate_is_not_offered_it(self):
         search = self.ask_the_web(lambda *a, **k: self.FOUND)
         self.message("whats the repo rate")

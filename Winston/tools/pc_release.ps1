@@ -50,6 +50,29 @@ function Quit-Winston {
 function Point-To($exe) {
     $action = New-ScheduledTaskAction -Execute $exe -Argument '--watchdog --background' -WorkingDirectory (Split-Path $exe)
     Set-ScheduledTask -TaskName $Task -Action $action | Out-Null
+    # His shortcuts and the start-at-sign-in setting, when they open a version from our own folder.
+    $shell = New-Object -ComObject WScript.Shell
+    foreach ($link in Shortcuts) {
+        $s = $shell.CreateShortcut($link)
+        $s.TargetPath = $exe
+        $s.WorkingDirectory = Split-Path $exe
+        $s.IconLocation = "$exe,0"
+        $s.Save()
+    }
+    $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    if (Starts-Itself) { Set-ItemProperty $run -Name Winston -Value "`"$exe`" --watchdog --background" }
+}
+
+function Starts-Itself {
+    $value = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue).Winston
+    [bool]($value -and $value -like "*$Releases*")
+}
+
+function Shortcuts {
+    $shell = New-Object -ComObject WScript.Shell
+    $places = 'Desktop', 'Programs', 'Startup' | ForEach-Object { [Environment]::GetFolderPath($_) } | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
+    Get-ChildItem $places -Filter '*.lnk' -Recurse -ErrorAction SilentlyContinue | ForEach-Object FullName | Select-Object -Unique |
+        Where-Object { $shell.CreateShortcut($_).TargetPath -like "$Releases\*\Winston.exe" }
 }
 
 function Save-Data($to) {
@@ -72,10 +95,13 @@ function Restore-From($backup) {
     return $was.before
 }
 
+$global:LASTEXITCODE = 0
 switch ($Do) {
     'look' {
         $exe = Current-Exe
         "Runs now: $exe ($(@(Ours).Count) processes)"
+        "It answers: $(Answers $exe 5)"
+        "Shortcuts: $((@(Shortcuts) | ForEach-Object { Split-Path $_ -Leaf }) -join ', '). Starts by its own setting: $(Starts-Itself)"
         "Versions here: $((Get-ChildItem $Releases -Directory | ForEach-Object Name) -join ', ')"
         "Someone is signed in: $([bool](Get-CimInstance Win32_ComputerSystem).UserName). Free: $([math]::Round((Get-PSDrive C).Free / 1GB)) GB"
     }
@@ -124,6 +150,7 @@ switch ($Do) {
     'back' {
         $backup = Get-ChildItem $Backups -Directory -ErrorAction SilentlyContinue | Where-Object { Test-Path (Join-Path $_.FullName 'switch.json') } | Sort-Object Name | Select-Object -Last 1
         if (-not $backup) { throw 'There is nothing to go back to.' }
+        if ((Current-Exe) -ne (Get-Content (Join-Path $backup.FullName 'switch.json') -Raw | ConvertFrom-Json).after) { throw 'He is not on the version that backup belongs to.' }
         Quit-Winston
         $kept = Join-Path $Backups ("before-back-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
         Save-Data (Join-Path $kept 'Companion')

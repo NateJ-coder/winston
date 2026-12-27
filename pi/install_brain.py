@@ -19,6 +19,7 @@ import json
 import os
 import platform
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -60,6 +61,19 @@ class Problem(RuntimeError):
     pass
 
 
+def steady():
+    """A dropped connection must not stop the work halfway: carry on to the end, with or without someone reading along."""
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    signal.signal(signal.SIGPIPE, signal.SIG_IGN)
+
+
+def tell(text):
+    try:
+        print(text, flush=True)
+    except OSError:
+        pass
+
+
 def memory() -> tuple:
     """(all, free now) in megabytes."""
     found = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())
@@ -89,7 +103,7 @@ def fetch(url: str, digest: str, target: Path, say=print):
 
 
 class Installer:
-    def __init__(self, root="/", systemctl="systemctl", get=fetch, run=subprocess.run, say=print):
+    def __init__(self, root="/", systemctl="systemctl", get=fetch, run=subprocess.run, say=tell):
         self.root, self.systemctl, self.get, self.run, self.say = Path(root), systemctl, get, run, say
         self.brain, self.ears = self.root / "opt/winston/brain", self.root / "opt/winston/ears"
         self.unit, self.names = self.root / "etc/systemd/system" / UNIT, self.root / "etc/winston/ears-names.json"
@@ -115,6 +129,10 @@ class Installer:
 
     def apply(self, model="", ears="base.en"):
         model = self.check(model, ears)
+        inside = (self.brain / "current").resolve()
+        for left in self.brain.iterdir() if self.brain.is_dir() else ():       # what an interrupted try left behind
+            if left.is_dir() and not left.is_symlink() and left != inside:
+                shutil.rmtree(left, ignore_errors=True)
         place = self.brain / time.strftime("%Y%m%d-%H%M%S")
         place.mkdir(parents=True)           # outside the try: a folder that was already there is never cleaned away
         try:
@@ -135,8 +153,8 @@ class Installer:
             self._ctl("enable", UNIT)
             self._ctl("restart", UNIT)
             self._wait()
-        except (Problem, OSError, subprocess.SubprocessError) as exc:
-            self.say(f"The local model didn't start ({exc}). Putting things back.")
+        except BaseException as exc:
+            self.say(f"The local model didn't start ({exc or type(exc).__name__}). Putting things back.")
             self.run([self.systemctl, "disable", "--now", UNIT], check=False)
             if before and old_unit:
                 self._point(before)
@@ -242,8 +260,9 @@ def main(argv=None):
         if args.remove:
             installer.remove()
             return 0
+        steady()
         installer.apply(args.model, args.ears)
-        measure()
+        measure(tell)
     except (Problem, OSError, subprocess.SubprocessError) as exc:
         print(exc, file=sys.stderr)
         return 1

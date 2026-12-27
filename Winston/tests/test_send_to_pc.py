@@ -17,14 +17,16 @@ class Sending(unittest.TestCase):
         self.app, self.zip = Path(folder.name) / "Winston", Path(folder.name) / "out.zip"
         (self.app / "_internal" / "certifi").mkdir(parents=True)
         (self.app / "Winston.exe").write_bytes(b"exe")
+        (self.app / "_internal" / "_tcl_data" / "msgs").mkdir(parents=True)
+        (self.app / "_internal" / "_tcl_data" / "msgs" / "id_id.msg").write_bytes(b"Indonesian")       # looks like a key's name, isn't
         (self.app / "_internal" / "certifi" / "cacert.pem").write_bytes(b"public")
 
     def test_the_package_holds_the_app(self):
         self.assertRegex(send.package(self.app, self.zip), r"^[0-9a-f]{64}$")
-        self.assertEqual(sorted(zipfile.ZipFile(self.zip).namelist()), ["Winston/Winston.exe", "Winston/_internal/certifi/cacert.pem"])
+        self.assertEqual(sorted(zipfile.ZipFile(self.zip).namelist()), ["Winston/Winston.exe", "Winston/_internal/_tcl_data/msgs/id_id.msg", "Winston/_internal/certifi/cacert.pem"])
 
     def test_private_files_stop_it(self):
-        for name in ("browser-ai-key.dpapi", "state.db", "config.json", "winston_craig_ed25519", ".env"):
+        for name in ("browser-ai-key.dpapi", "state.db", "config.json", "winston_craig_ed25519", "id_ed25519", ".env"):
             path = self.app / name
             path.write_bytes(b"x")
             with self.assertRaises(SystemExit, msg=name):

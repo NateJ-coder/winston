@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -45,9 +46,22 @@ def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def steady():
+    """A dropped connection must not stop the work halfway: carry on to the end, with or without someone reading along."""
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    signal.signal(signal.SIGPIPE, signal.SIG_IGN)
+
+
+def tell(text):
+    try:
+        print(text, flush=True)
+    except OSError:
+        pass
+
+
 class Updater:
     def __init__(self, stage=HERE, root="/", systemctl="systemctl", health="http://127.0.0.1:8787/healthz",
-                 patience=20.0, say=print):
+                 patience=20.0, say=tell):
         self.stage, self.root, self.say = Path(stage), Path(root), say
         self.systemctl, self.health, self.patience = systemctl, health, patience
         self.tools = self.root / "usr/local/lib/winston"
@@ -375,6 +389,7 @@ def main(argv=None):
         import fcntl
         lock = open("/run/winston-update.lock", "w")
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        steady()
         updater.apply(args.search_root) if args.apply else updater.rollback()
     except BlockingIOError:
         print("Another update is already running.", file=sys.stderr)

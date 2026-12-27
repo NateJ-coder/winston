@@ -6,12 +6,12 @@ set "PY=Winston\.venv\Scripts\python.exe"
 echo STEP 1 of 2: the latest Winston
 echo.
 "%PY%" "Winston\tools\update_pi.py" --wait
-if errorlevel 1 goto stopped
+if not "%errorlevel%"=="0" goto stopped
 echo.
 echo STEP 2 of 2: the local models (the Pi downloads about 1.4 GB, so this takes a while)
 echo.
 "%PY%" "Winston\tools\setup_local_brain.py"
-if errorlevel 1 goto stopped
+if not "%errorlevel%"=="0" goto stopped
 echo.
 echo All done.
 goto end

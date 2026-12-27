@@ -22,7 +22,7 @@ from pathlib import Path
 ALIAS, TAILSCALE_NAME, LAN = "craig-admin", "craig-winston", "192.168.3.42"
 INBOX = "AppData/Local/Winston/Incoming"
 SCRIPT = Path(__file__).with_name("pc_release.ps1")
-NEVER = re.compile(r"(?i)\.(?:dpapi|key|pem|env|sqlite|db|db-wal|db-shm|log)$|(?:^|/)(?:id_|winston_craig_)|(?:^|/)(?:config|instance|token_cache)\.json$")
+NEVER = re.compile(r"(?i)\.(?:dpapi|key|pem|env|sqlite|db|db-wal|db-shm|log)$|(?:^|/)(?:id_(?:rsa|dsa|ecdsa|ed25519)|winston_craig_)|(?:^|/)(?:config|instance|token_cache)\.json$")
 
 
 def find_pc() -> str:
@@ -58,7 +58,10 @@ def remote(host, *arguments, seconds=60) -> int:
     if ssh(host, f"cmd /c if not exist {folder} mkdir {folder}") or scp(host, SCRIPT, SCRIPT.name, 60):
         print("I couldn't reach his PC properly. Nothing was changed.", file=sys.stderr)
         return 1
-    return ssh(host, f"powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {folder}\\{SCRIPT.name} " + " ".join(arguments), seconds)
+    # His virus scanner holds a new file for a moment, so wait until it can be read. The script itself runs once only.
+    script = f"{folder}\\{SCRIPT.name}"
+    wait = f"for ($i = 0; $i -lt 40; $i++) {{ try {{ [IO.File]::OpenRead((Resolve-Path {script})).Dispose(); break }} catch {{ Start-Sleep -Milliseconds 500 }} }}"
+    return ssh(host, f'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "{wait}; & .\\{script} {" ".join(arguments)}; exit $LASTEXITCODE"', seconds)
 
 
 def package(app: Path, target: Path) -> str:

@@ -93,19 +93,19 @@ def _post(url, payload, headers, seconds):
 class Local:
     """The model on this Pi. It refuses any other address, so his words can't be sent to another machine by a wrong setting."""
 
-    def __init__(self, url=LOCAL, post=_post):
+    def __init__(self, url=LOCAL, post=_post, seconds=LOCAL_SECONDS):
         if urllib.parse.urlsplit(url).hostname not in ("127.0.0.1", "localhost", "::1"):
             raise ValueError("The local model has to be on this machine")
-        self.url, self.post = url.rstrip("/"), post
+        self.url, self.post, self.seconds = url.rstrip("/"), post, seconds
 
-    def ask(self, system, text, schema=None, most=200, seconds=LOCAL_SECONDS) -> str:
+    def ask(self, system, text, schema=None, most=200, seconds=None) -> str:
         payload = {"messages": [{"role": "system", "content": system}, {"role": "user", "content": text}], "temperature": 0,
                    "max_tokens": most, "cache_prompt": True, "id_slot": 0 if schema else 1,     # the tool list stays read in one, so a summary doesn't push it out
                    "chat_template_kwargs": {"enable_thinking": False}}
         if schema:
             payload["response_format"] = {"type": "json_schema", "json_schema": {"name": "answer", "strict": True, "schema": schema}}
         try:
-            choice = self.post(self.url + "/v1/chat/completions", payload, {}, seconds)["choices"][0]
+            choice = self.post(self.url + "/v1/chat/completions", payload, {}, seconds or self.seconds)["choices"][0]
             if choice.get("finish_reason") != "stop":
                 raise ValueError("cut off")
             return choice["message"]["content"].strip()
