@@ -30,7 +30,7 @@ LAN = ("winston.local", "192.168.3.234")
 SEARCH_ROOT = "local-disk-c"      # the index his PC really has; see the 8 December WhatsApp checkpoint
 FILES = {name: f"pi/{name}" for name in (
     "update_winston.py", "winston_job_gate.py", "winston_jobs.py", "winston_touch.py", "winston_whatsapp.py",
-    "whatsapp_dialogue.py", "winston_maintenance.py", "winston_phone.py", "winston_voiceid.py")} | {
+    "whatsapp_dialogue.py", "winston_maintenance.py", "winston_phone.py", "winston_voiceid.py", "winston_brain.py")} | {
     "capabilityguide.py": "Winston/winston/capabilityguide.py", "coverage.json": "Winston/winston/ui/Practice/coverage.json",
     "mailwords.py": "Winston/winston/mailwords.py", "lookup_web.py": "Winston/winston/lookup_web.py", "passkey.py": "Winston/winston/passkey.py", "asks.py": "Winston/winston/asks.py"} | {
     name: f"pi/phone/{name}" for name in ("phone.html", "phone.css", "phone.js", "phone.webmanifest", "phone-192.png", "phone-512.png")}

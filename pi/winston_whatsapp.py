@@ -19,6 +19,7 @@ from winston_jobs import (JobToolError, RELEASE_TOOLS, device_last_seen, job_sta
                           submit_email, request_stop)
 import winston_maintenance as maintenance
 from whatsapp_dialogue import restore
+import winston_brain
 from winston_phone import APP, Phone
 
 try:
@@ -46,6 +47,16 @@ CANCELS = ("cancel", "stop that", "cancel all", "cancel everything")
 GONE_MID_JOB_SECONDS = 600   # a PC that is busy can be quiet for a while; after this it has gone off in the middle
 MOST_SAVED = 10              # requests kept for when his PC is back
 LOST = "I’ve lost track of your last request, so please ask me again."
+
+
+# What the small model on the Pi may choose for him. Both only look; anything that changes or sends something is Claude's to plan.
+LOCAL_TOOLS = [
+    {"name": "search_files", "description": "find a document, report, invoice, statement or minutes among his files", "ask": "Which building or document do you mean?",
+     "fields": {"query": "the document he wants, in his own words"},
+     "examples": [("I want the Rosewood fire certificate", {"query": "Rosewood fire certificate"}), ("have you got the painter's quote for block B", {"query": "painter's quote block B"})]},
+    {"name": "get_status", "description": "what Winston is busy with now, or whether a job is finished", "fields": {},
+     "examples": [("have you found it yet", {}), ("what's keeping you", {})]},
+]
 
 
 class ContactDenied(RuntimeError):
@@ -148,7 +159,7 @@ class TwilioTransport:
 class WhatsappGateway:
     def __init__(
         self, *, state_dir, private_dir, contact_file, public_base_url,
-        auth_token, sender, transport=None, device="win-bddc37674d8e", dialogue=None,
+        auth_token, sender, transport=None, device="win-bddc37674d8e", dialogue=None, local=None, local_first=False,
     ):
         self.state_dir = Path(state_dir)
         self.private_dir = Path(private_dir)
@@ -158,6 +169,7 @@ class WhatsappGateway:
         self.transport = transport
         self.device = device
         self.dialogue = dialogue
+        self.local, self.local_first = local, local_first
         self.store = WhatsappStore(self.private_dir / "whatsapp.sqlite")
         self.phone = Phone(self, self.public_base_url)
         self.contacts = json.loads(Path(contact_file).read_text(encoding="utf-8"))
@@ -409,16 +421,32 @@ class WhatsappGateway:
                 ) ORDER BY created DESC LIMIT 8""",
                 (item["sender"], item["role"], since, item["sender"], item["role"], since)).fetchall()
         self.dialogue.manner = self._preferences().get("manner_prompt", "")
+        before = next((r[1] for r in history if r[0] == "user"), "")
+        plan = self._local_plan(item, body, before) if self.local_first else None
         try:
-            plan = self.dialogue.plan(item["role"], [(r[0], r[1]) for r in reversed(history)], body)
+            plan = plan or self.dialogue.plan(item["role"], [(r[0], r[1]) for r in reversed(history)], body)
         except (OSError, ValueError, KeyError, TypeError, TimeoutError) as error:
             print("WhatsApp dialogue unavailable:", type(error).__name__, getattr(error, "code", ""), flush=True)
-            plan = ("offline", {})
+            plan = (None if self.local_first else self._local_plan(item, body, before)) or ("offline", {})
         # Preserve the exact request across a crash between job submission and the reply.
         with self.store.connect() as db:
             db.execute("INSERT OR IGNORE INTO dialogue_plans(sid,plan) VALUES(?,?)", (item["sid"], json.dumps(plan)))
             saved = db.execute("SELECT plan FROM dialogue_plans WHERE sid=?", (item["sid"],)).fetchone()
         return item["sid"], json.loads(saved[0]) if saved and saved[0] else None
+
+    def _local_plan(self, item, body, before):
+        """What the model on the Pi makes of a simple request, or None. It answers when Claude can't be reached, and first
+        when WINSTON_LOCAL_FIRST=1, once it has shown on this Pi that it is quick enough."""
+        if self.local is None or item["role"] != "operator":
+            return None
+        try:
+            chosen = winston_brain.Brain(LOCAL_TOOLS, self.local, summaries=False).plan(body, before)
+        except Exception as error:
+            print("WhatsApp local model failed:", type(error).__name__, flush=True)
+            return None
+        if chosen["do"] == "tool":
+            return chosen["tool"], chosen["inputs"]
+        return ("reply", {"text": chosen["question"]}) if chosen["do"] == "ask" else None
 
     # ---- the request being tracked, and whether his PC is there to do it
     def _job(self, conversation):
@@ -1196,6 +1224,7 @@ def main():
         state_dir=args.state_dir, private_dir=args.private_dir, contact_file=args.contacts,
         public_base_url=public_url, auth_token=auth, sender=sender,
         transport=transport, device=args.device, dialogue=dialogue,
+        local=winston_brain.Local(), local_first=os.environ.get("WINSTON_LOCAL_FIRST") == "1",
     )
     stop = threading.Event()
     threading.Thread(target=gateway.loop, args=(stop,), daemon=True).start()

@@ -339,6 +339,35 @@ class Pilot(unittest.TestCase):
         self.gateway.last_cycle = time.monotonic() - 301
         self.assertEqual(self.health(), 503)
 
+    # ---- Claude can't be reached: the small model on the Pi does the simple things
+    def test_the_local_model_steps_in_for_a_simple_request(self):
+        self.gateway.dialogue = Mock()
+        self.gateway.dialogue.plan.side_effect = TimeoutError
+        local = self.gateway.local = Mock()
+        local.ask.return_value = json.dumps({"tool": "search_files", "query": "Azores levy statement"})
+        self.assertIn("queued the search for “Azores levy statement”", self.message("I want the Azores levy statement"))
+        local.ask.return_value = json.dumps({"tool": "search_files", "query": "file"})
+        self.assertIn("Which building", self.message("find that file"))
+        local.ask.return_value = json.dumps({"tool": "search_files", "query": "Rosewood 2019"})        # words he never said
+        self.assertIn("temporarily unavailable", self.message("have we got the plumber's quote"))
+        asked = local.ask.call_count
+        self.assertIn("temporarily unavailable", self.message("send the statement to Antonio"))
+        self.assertEqual(local.ask.call_count, asked)                                                  # never even asked
+        self.message("find the Azores report please", "maintainer")
+        self.assertEqual(local.ask.call_count, asked)
+
+    def test_claude_comes_first_until_the_pi_has_shown_it_is_quick(self):
+        brain = self.gateway.dialogue = Mock()
+        brain.plan.return_value = ("reply", {"text": "Hello"})
+        local = self.gateway.local = Mock()
+        local.ask.return_value = json.dumps({"tool": "get_status"})
+        self.message("have you finished yet")
+        local.ask.assert_not_called()
+        self.gateway.local_first = True
+        brain.plan.reset_mock()
+        self.assertIn("I’m here", self.message("have you finished yet"))
+        brain.plan.assert_not_called()
+
     # ---- looking something up, on the Pi itself
     def ask_the_web(self, answer, question="What is the repo rate?"):
         import winston_whatsapp
