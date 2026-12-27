@@ -415,3 +415,14 @@ def as_text(result: dict, most: int = 1350) -> str:
     if not where:                           # never without a source, even when every link is long
         where = list(dict.fromkeys(result["sources"][key]["publisher"] for key in used[:3]))
     return " ".join(lines) + ("\n\nFrom:\n" + "\n".join(where) if where else "")
+
+
+def as_speech(result: dict, most: int = 420) -> str:
+    """For his ears: the first few sentences, and in words where they come from. The page or WhatsApp has the links."""
+    said, used = [], []
+    for sentence in result["chapters"][0]["sentences"]:
+        if said and len(" ".join(said)) + len(sentence["text"]) > most:
+            break
+        said.append(sentence["text"])
+        used.append(result["sources"][sentence["evidence"]["source"]]["publisher"])
+    return " ".join(said) + f" That's according to {used[0]}."

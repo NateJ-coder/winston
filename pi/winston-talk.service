@@ -1,0 +1,34 @@
+[Unit]
+Description=Talking with Winston at the desk
+After=winston-whatsapp.service user@@UID@.service sound.target
+Wants=user@@UID@.service
+
+[Service]
+Type=simple
+User=winstonadmin
+Group=winston-jobs
+SupplementaryGroups=audio @VOICEGROUP@
+WorkingDirectory=/opt/winston/talk/current
+Environment=XDG_RUNTIME_DIR=/run/user/@UID@
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=WINSTON_VOICE_DAILY=@DAILY@
+LoadCredentialEncrypted=ELEVENLABS_API_KEY:/etc/winston/credentials.encrypted/ELEVENLABS_API_KEY
+ExecStart=/usr/bin/python3 /opt/winston/talk/current/winston_talk.py
+Restart=on-failure
+RestartSec=5
+StateDirectory=winston/talk
+StateDirectoryMode=0700
+UMask=0007
+Nice=-5
+MemoryMax=1500M
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+InaccessiblePaths=-/home -/root
+ProtectKernelTunables=true
+ReadWritePaths=/var/lib/winston/jobs/talk /var/lib/winston/jobs/events /run/user/@UID@
+
+[Install]
+WantedBy=multi-user.target

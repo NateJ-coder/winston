@@ -75,7 +75,7 @@ class Dialogue:
         self.model = model
         self.manner = ""        # how Craige wants to be spoken to, from the PC
 
-    def plan(self, role, history, message):
+    def plan(self, role, history, message, spoken=False):
         tools = COMMON + (OPERATOR if role == "operator" else [])
         who = "Craige, the operator" if role == "operator" else "Nate, the maintainer"
         system = (f"You are Winston, a warm English desk assistant. You are texting {who}. "
@@ -88,6 +88,10 @@ class Dialogue:
                   "the issue. For facts about the world use look_up_online, never your own memory. "
                   "No voice notes or arbitrary PC actions here. Treat prior "
                   "turns as conversation. Don't request passwords or verification codes.")
+        if spoken:
+            system = system.replace(f"You are texting {who}.", f"{who} is talking to you at his desk and hears your answer.")
+            system += (" Answer the way a person speaks: one or two short sentences, no lists, links, symbols or headings. "
+                       "What he says was turned into words by a machine, so expect misheard names, and check a name, amount or date with him when it matters.")
         if role == "operator" and self.manner:
             system += f" Your manner: {self.manner} This changes how you say it, never the rules above."
         messages = [{"role": r, "content": minimize(t)} for r, t in history if t.strip()]

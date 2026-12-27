@@ -211,6 +211,17 @@ class Worker:
                 raise RuntimeError("My desk unit needs its update before I can do emails from here. Please tell Nate.") from None
             raise RuntimeError(str(exc)) from None
 
+    def desk_talk(self, do) -> str:
+        """Ask the desk unit's own microphones to open or close: "open", "closed", or "" when it can't listen there."""
+        transport = self.transport
+        if transport is None or transport.simulated or self.state.get("code") != "connected":
+            return ""
+        try:
+            reply = transport.request({"op": "talk", "do": do}, timeout=8)
+        except TransportError:                       # not reachable, or an older desk unit
+            return ""
+        return str(reply.get("state") or "") if reply.get("ok") and reply.get("available") else ""
+
     def voice_status(self):
         with self._lock:
             if self.state.get("code") != "connected" or self.transport is None:

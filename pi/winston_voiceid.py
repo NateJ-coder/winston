@@ -43,16 +43,38 @@ def microphone():
     return f"plughw:{found[1]}"
 
 
-def pieces():
+WANTED = Path(os.environ.get("WINSTON_MIC_WANTED", "/var/lib/winston/jobs/mic-wanted"))
+
+
+def _ask_for_them():
+    """Winston's own listening (winston_talk.py) lets go of the microphones while this file is fresh."""
+    try:
+        WANTED.touch()
+    except OSError:
+        pass
+
+
+def pieces(asking=True):
     """Both microphones, a tenth of a second at a time, for as long as someone listens."""
     import numpy as np
 
     size = PIECE * 2 * 4
+    if asking:
+        busy = WANTED.with_name("talk") / "state.json"
+        _ask_for_them()
+        try:
+            time.sleep(1.2 if time.time() - busy.stat().st_mtime < 90 else 0)
+        except OSError:
+            pass
     recorder = subprocess.Popen(["arecord", "-q", "-D", microphone(), "-c2", "-r", str(RATE), "-f", "S32_LE", "-t", "raw"],
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     try:
+        read = 0
         while True:
             raw = recorder.stdout.read(size)
+            read += 1
+            if asking and read % 20 == 0:
+                _ask_for_them()
             if len(raw) < size:
                 raise Unavailable("My microphones are busy or not answering.")
             yield np.frombuffer(raw, "<i4").reshape(-1, 2).astype("float32") / 2 ** 31
@@ -203,9 +225,10 @@ class Voices:
             return {"status": "unclear"}
         middle = lines.mean(axis=0)
         middle = middle / np.linalg.norm(middle)
-        self.private.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.private.mkdir(mode=0o750, parents=True, exist_ok=True)
+        os.chmod(self.private, 0o750)                 # the group may read it: that is how he is known when he talks at the desk
         part = self.file.with_name(".voice.new")
-        with open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as out:
+        with open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640), "w", encoding="utf-8") as out:
             json.dump({"voice": [round(float(v), 6) for v in middle], "lines": len(lines), "at": time.time()}, out)
         os.replace(part, self.file)
         return {"status": "learned", "score": round(min(apart), 2)}

@@ -7,10 +7,12 @@ import importlib.util
 import json
 import os
 import re
+import socketserver
 import sqlite3
 import threading
 import time
 import urllib.parse
+import uuid
 from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -38,6 +40,7 @@ except ModuleNotFoundError:
     spec.loader.exec_module(lookup_web)
 
 
+DESK = "desk"               # what he says to Winston at his desk (winston_talk.py), beside APP and his WhatsApp number
 PC_AWAY_SECONDS = 180        # the PC checks in every 20 seconds or so
 STUCK_SECONDS = 30 * 60      # after this an unfinished request no longer holds up a new one
 STALLED_SECONDS = 300        # the health check fails when the message loop has been silent this long
@@ -118,6 +121,7 @@ class WhatsappStore:
             # Questions for the web. The Pi answers these itself, so they work with his PC off.
             db.execute("""CREATE TABLE IF NOT EXISTS lookups (sid TEXT PRIMARY KEY, sender TEXT NOT NULL, role TEXT NOT NULL,
                        question TEXT NOT NULL, state TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, asked REAL NOT NULL)""")
+            db.execute("CREATE TABLE IF NOT EXISTS desk_lines (sid TEXT PRIMARY KEY, him INTEGER NOT NULL)")      # whether it was his voice
             db.execute("""CREATE TABLE IF NOT EXISTS saved_requests (job_id TEXT PRIMARY KEY, sender TEXT NOT NULL,
                           role TEXT NOT NULL, state TEXT NOT NULL, asked REAL NOT NULL, finished REAL)""")
 
@@ -283,16 +287,18 @@ class WhatsappGateway:
     @staticmethod
     def _contact(db, row):
         """Who sent it. On his phone he was let in by his fingerprint, so there is no number to look up or to switch off."""
-        if row["sender"] == APP and row["role"] == "operator":
-            return {"opted_out": 0, "e164": APP}
+        if row["sender"] in (APP, DESK) and row["role"] == "operator":
+            return {"opted_out": 0, "e164": row["sender"]}
         return db.execute("SELECT * FROM contacts WHERE role=? AND e164=?", (row["role"], row["sender"])).fetchone()
 
     def _queue_reply(self, db, recipient, role, body, event="command_reply", template_sid=None, force=False):
-        if recipient == APP:                 # his page picks it up; it never goes to Twilio
+        if recipient in (APP, DESK):         # his page, or his desk, picks it up; it never goes to Twilio
             body = re.sub(r"\bWhatsApp (job|search|request|reply)\b", r"\1", str(body or ""))
+            if recipient == DESK:
+                body = re.sub(r"\bText (?=cancel|status|me\b)", "Say ", body).replace(" or text cancel", " or say cancel")
             now = time.time()
             return int(db.execute("""INSERT INTO outbox(recipient,role,event,body,kind,state,created,updated)
-                                     VALUES(?,?,?,?,'app','sent',?,?)""", (APP, role, event, self._fit(body), now, now)).lastrowid)
+                                     VALUES(?,?,?,?,'app','sent',?,?)""", (recipient, role, event, self._fit(body), now, now)).lastrowid)
         contact = db.execute("SELECT * FROM contacts WHERE role=?", (role,)).fetchone()
         opted_out = bool(contact and contact["opted_out"])
         in_window = bool(contact and time.time() - contact["last_inbound"] < 24 * 60 * 60)
@@ -424,7 +430,7 @@ class WhatsappGateway:
         before = next((r[1] for r in history if r[0] == "user"), "")
         plan = self._local_plan(item, body, before) if self.local_first else None
         try:
-            plan = plan or self.dialogue.plan(item["role"], [(r[0], r[1]) for r in reversed(history)], body)
+            plan = plan or self.dialogue.plan(item["role"], [(r[0], r[1]) for r in reversed(history)], body, **({"spoken": True} if item["sender"] == DESK else {}))
         except (OSError, ValueError, KeyError, TypeError, TimeoutError) as error:
             print("WhatsApp dialogue unavailable:", type(error).__name__, getattr(error, "code", ""), flush=True)
             plan = (None if self.local_first else self._local_plan(item, body, before)) or ("offline", {})
@@ -714,8 +720,16 @@ class WhatsappGateway:
 
     def _email(self, db, item, words, reply, sends=False, **email):
         """Queue it with his own words. The sender was checked when the message came in; the PC reads the words again before sending."""
+        channel = "app" if item["sender"] == APP else "whatsapp"
+        if item["sender"] == DESK:
+            known = db.execute("SELECT him FROM desk_lines WHERE sid=?", (item["sid"],)).fetchone()
+            channel = "his voice" if known and known[0] else "unknown voice"           # the PC sends only for a channel it trusts
+            if channel != "his voice" and sends:
+                if email.get("from_job"):
+                    return "I’m not certain that was you, so I haven’t sent it. Type “send it” to me on your PC, or tell me on WhatsApp."
+                reply = "I’m not certain that was your voice, so I’ll only draft it. Say “send it” on your PC or on WhatsApp and it goes."
         try:
-            job = submit_email(str(self.state_dir), self.device, words, "app" if item["sender"] == APP else "whatsapp", item["created"], request_id="whatsapp-" + item["sid"], **email)
+            job = submit_email(str(self.state_dir), self.device, words, channel, item["created"], request_id="whatsapp-" + item["sid"], **email)
         except JobToolError as problem:
             return str(problem)
         self._track(db, item["sender"], item["role"], job["job_id"])
@@ -909,7 +923,7 @@ class WhatsappGateway:
             if row["tries"] >= 2:                          # it stopped the service twice; don't let it happen again
                 raise lookup_web.SearchFailed("I couldn’t finish looking that up. Please try asking it another way.")
             found = lookup_web.search(row["question"], self.dialogue.key, model=os.environ.get("WINSTON_LOOKUP_MODEL", lookup_web.MODEL))
-            reply = lookup_web.as_text(found) if found else "I searched the web and found nothing that clearly answers that, so I’d rather not guess."
+            reply = (lookup_web.as_speech(found) if row["sender"] == DESK else lookup_web.as_text(found)) if found else "I searched the web and found nothing that clearly answers that, so I’d rather not guess."
         except lookup_web.SearchFailed as problem:
             reply = str(problem)
         except Exception as error:
@@ -1116,6 +1130,65 @@ class WhatsappGateway:
         return self.last_cycle is None or time.monotonic() - self.last_cycle < STALLED_SECONDS
 
 
+# ---- his desk, on this Pi only
+class DeskLine(socketserver.StreamRequestHandler):
+    """What winston_talk.py asks over a socket that only this service's own user can open. It is not reachable from the internet."""
+
+    def handle(self):
+        self.connection.settimeout(10)
+        try:
+            line = self.rfile.readline(8193)
+            if not line.endswith(b"\n"):
+                raise ValueError("too long")
+            answer = desk_request(self.server.gateway, json.loads(line))
+        except (ValueError, TypeError, KeyError, AttributeError, OSError, sqlite3.Error) as error:
+            answer = {"ok": False, "error": type(error).__name__}
+        try:
+            self.wfile.write((json.dumps(answer) + "\n").encode())
+        except OSError:
+            pass
+
+
+def desk_request(gateway, asked):
+    if asked["op"] == "say":
+        text = str(asked["text"]).strip()
+        if not text or len(text) > 1600:
+            return {"ok": False, "error": "length"}
+        plain = text.casefold().rstrip(".!")
+        text = "cancel" if plain in ("stop", "opt out", "unsubscribe", "cancel that", "cancel it") else plain if plain in CANCELS else "status" if plain in ("start", "opt in", "subscribe") else text
+        sid = "desk-" + uuid.uuid4().hex
+        with gateway.store.connect() as db:
+            if db.execute("SELECT count(*) FROM inbound WHERE sender=? AND state='queued'", (DESK,)).fetchone()[0] >= 5:
+                return {"ok": False, "error": "busy"}
+            db.execute("INSERT INTO desk_lines(sid,him) VALUES(?,?)", (sid, int(asked.get("him") is True)))
+            db.execute("INSERT INTO inbound(sid,sender,body,role,state,created) VALUES(?,?,?,'operator','queued',?)", (sid, DESK, text, time.time()))
+        return {"ok": True, "sid": sid}
+    if asked["op"] == "news":
+        after = int(asked["after"])
+        with gateway.store.connect() as db:
+            last = db.execute("SELECT COALESCE(max(id),0) FROM outbox WHERE recipient=?", (DESK,)).fetchone()[0]
+            rows = [] if after < 0 else db.execute("SELECT body FROM outbox WHERE recipient=? AND id>? AND id<=? ORDER BY id", (DESK, after, last)).fetchall()
+            waiting = db.execute("SELECT 1 FROM inbound WHERE sender=? AND state='queued'", (DESK,)).fetchone()
+        return {"ok": True, "items": [r[0] for r in rows], "last": max(last, after), "thinking": bool(waiting)}
+    raise ValueError("unknown request")
+
+
+def open_desk(gateway, path):
+    """None where there are no such sockets (Nathan's PC)."""
+    if not hasattr(socketserver, "ThreadingUnixStreamServer"):
+        return None
+    path = Path(path)
+    path.unlink(missing_ok=True)
+    before = os.umask(0o177)
+    try:
+        server = socketserver.ThreadingUnixStreamServer(str(path), DeskLine)
+    finally:
+        os.umask(before)
+    server.gateway, server.daemon_threads = gateway, True
+    threading.Thread(target=server.serve_forever, name="winston-desk", daemon=True).start()
+    return server
+
+
 def create_server(gateway, host="127.0.0.1", port=8787):
     class Handler(BaseHTTPRequestHandler):
         timeout = 20               # a caller that stops halfway doesn't hold a thread for ever
@@ -1237,6 +1310,10 @@ def main():
     )
     stop = threading.Event()
     threading.Thread(target=gateway.loop, args=(stop,), daemon=True).start()
+    try:
+        open_desk(gateway, Path(args.private_dir) / "desk.sock")
+    except OSError as error:                       # WhatsApp goes on without the desk
+        print("The desk line didn't open:", type(error).__name__, flush=True)
     server = create_server(gateway, args.host, args.port)
     try:
         server.serve_forever()

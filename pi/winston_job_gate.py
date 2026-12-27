@@ -266,6 +266,21 @@ class Gate:
             folder.mkdir(mode=0o770, parents=True, exist_ok=True)
             self._write(folder / f"{self.device}.json", {**wanted, "at": time.time()})
             return {"ok": True}
+        if op == "talk":
+            # A tap, or a word typed on the PC, for the microphones on the desk.
+            do, folder = msg.get("do"), self.dir / "talk"
+            if do not in ("status", "toggle", "wake", "close"):
+                return {"ok": False, "error": "unknown request"}
+            try:
+                state = json.loads((folder / "state.json").read_text(encoding="utf-8"))
+                available = state["state"] != "off" and time.time() - state["at"] < 90
+            except (OSError, ValueError, KeyError, TypeError):
+                state, available = {}, False
+            now = state.get("state")
+            if available and do != "status":
+                self._write(folder / "ask.json", {"id": uuid.uuid4().hex, "do": do, "at": time.time()})
+                now = "closed" if do == "close" or do == "toggle" and now == "open" else "open"
+            return {"ok": True, "available": available, "state": now if available else "off", "voice": str(state.get("voice") or "")[:200]}
         if op == "maintenance_feedback":
             try:
                 key = uuid.UUID(str(msg.get("id")))

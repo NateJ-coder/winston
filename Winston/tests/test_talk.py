@@ -1,0 +1,430 @@
+"""Talking at the desk, with stand-in microphones, words, mind and voice. Nothing is recorded, sent or spoken here."""
+import datetime as dt
+import io
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "pi"))
+import winston_talk as t  # noqa: E402
+
+NOON = dt.datetime(2026, 12, 28, 12, 30).timestamp()
+
+
+class Clock:
+    now = NOON
+
+    def __call__(self):
+        return self.now
+
+
+class Desk(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.jobs = Path(tmp.name)
+        for name in ("events", "talk", "preferences"):
+            (self.jobs / name).mkdir()
+        self.clock, self.said, self.shown = Clock(), [], []
+        self.mic = Mock(problem="")
+        self.mic.closed, self.mic.deaf = threading.Event(), threading.Event()
+        self.mic.lent.return_value = False
+        self.mind = Mock()
+        self.mind.say.return_value = True
+        self.answers = []
+        self.mind.news.side_effect = lambda: {"items": [self.answers.pop(0)] if self.answers and self.mind.say.called else [], "last": 1}
+        self.voice = Mock()
+        self.voice.say.side_effect = lambda text, *a, **k: self.said.append(text) or True
+        self.him = Mock(return_value=True)
+        self.words = {"status": "heard", "text": ""}
+        self.talk = t.Talk(self.mic, lambda both: dict(self.words), self.mind, self.voice, self.him, self.jobs,
+                           packs=lambda manner: t.Pack(manner, places=(ROOT / "pi" / "packs",), pick=lambda ways: ways[0]), clock=self.clock,
+                           say_on_pc=lambda text, done=False, first=True: self.shown.append((text, done)))
+        quick = patch.object(t.time, "sleep", side_effect=lambda seconds: setattr(self.clock, "now", self.clock.now + seconds))
+        quick.start()
+        self.addCleanup(quick.stop)
+
+    def prefs(self, **chosen):
+        (self.jobs / "preferences" / "pc.json").write_text(json.dumps({"name": "Craige", "manner": "butler", "voice": "", "quiet": False, "at": 1, **chosen}))
+
+    def hear(self, text, status="heard"):
+        self.words = {"status": status, "text": text}
+        self.mic.next.return_value = (np.zeros((10, 2)), 2.0)
+        self.talk.step(0)
+
+    # ---- his name
+    def test_what_is_not_for_him_goes_nowhere(self):
+        self.hear("Zerilda, did the plumber phone back?")
+        self.mind.say.assert_not_called()
+        self.him.assert_not_called()
+        self.assertEqual(self.said, [])
+
+    def test_his_name_and_a_request_in_one_line(self):
+        self.answers = ["I’ve queued the search on your PC."]
+        self.hear("Winston, find the Azores levy statement.")
+        self.mind.say.assert_called_once_with("find the Azores levy statement", True)
+        self.assertEqual(self.said, ["I’ve queued the search on your PC."])
+
+    def test_after_an_answer_he_can_go_on_without_the_name_for_a_while(self):
+        self.answers = ["One.", "Two."]
+        self.hear("Winston, what's on today?")
+        self.hear("And tomorrow?")
+        self.assertEqual(self.mind.say.call_count, 2)
+        self.clock.now += t.OPEN_SECONDS + 1
+        self.hear("Pass me the salt")
+        self.assertEqual(self.mind.say.call_count, 2)
+
+    def test_only_his_name_gets_a_greeting_once_and_then_a_short_yes(self):
+        self.prefs()
+        self.hear("Winston?")
+        self.hear("Winston")
+        self.assertEqual(self.said, ["Good afternoon, Craige. How may I help?", "Yes, Craige?"])
+        self.mind.say.assert_not_called()
+
+    def test_enough_and_hush_end_it_and_mic_off_closes_the_microphones(self):
+        self.answers = ["One."]
+        self.hear("Winston, what's on today?")
+        self.hear("Thank you.")
+        self.assertEqual(self.said[-1], "Very good.")
+        self.hear("Is the kettle on?")
+        self.assertEqual(self.mind.say.call_count, 1)
+        self.hear("Winston, mic off")
+        self.mic.next.return_value = None
+        self.talk.step(0)
+        self.assertTrue(self.mic.closed.is_set())
+
+    def test_an_unclear_line_is_asked_again_once(self):
+        self.answers = ["One."]
+        self.hear("Winston, what's on today?")
+        self.hear("mumble mumble", "unsure")
+        self.hear("mumble mumble", "unsure")
+        self.assertEqual(sum("quite catch" in s for s in self.said), 1)
+        self.assertEqual(self.mind.say.call_count, 1)
+
+    # ---- quiet, taps and other people's microphones
+    def test_quiet_on_the_pc_closes_the_microphones_and_the_mouth(self):
+        self.prefs(quiet=True)
+        self.answers = ["Your search is done."]
+        self.mind.say("x", True)
+        self.mic.next.return_value = None
+        self.talk.step(0)
+        self.assertTrue(self.mic.closed.is_set())
+        self.assertEqual(self.said, [])
+        self.assertIn(("Your search is done.", False), self.shown)            # on the screen instead
+
+    def tap(self, do):
+        t.write(self.jobs / "talk" / "ask.json", {"id": str(time.monotonic_ns()), "do": do, "at": self.clock()})
+        self.mic.next.return_value = None
+        self.talk.step(0)
+
+    def test_one_tap_opens_and_the_next_one_closes(self):
+        self.answers = ["One."]
+        self.tap("toggle")
+        self.assertEqual(json.loads((self.jobs / "talk" / "state.json").read_text())["state"], "open")
+        self.hear("what's on today")                                    # no name needed after a tap
+        self.mind.say.assert_called_once()
+        self.tap("toggle")
+        self.assertTrue(self.mic.closed.is_set())
+        self.assertEqual(json.loads((self.jobs / "talk" / "state.json").read_text())["state"], "closed")
+        self.tap("toggle")
+        self.assertFalse(self.mic.closed.is_set())
+
+    def test_touching_him_while_he_speaks_stops_him(self):
+        with patch.object(t.threading.Event, "wait", side_effect=[False, False, True]):
+            before = {"touch-1.json"}
+            with patch.object(self.talk, "_interrupts", side_effect=[before, before, before | {"touch-2.json"}]):
+                (self.jobs / "events" / "touch-2.json").write_text(json.dumps({"kind": "touch_interrupt"}))
+                self.talk._watch_for_a_tap(threading.Event())
+        self.voice.stop.assert_called_once()
+
+    # ---- when things go wrong
+    def test_without_the_voice_his_words_still_show_on_the_pc(self):
+        self.voice.say.side_effect = t.VoiceProblem("today's speaking limit is used up")
+        self.answers = ["Your meeting is at ten."]
+        self.hear("Winston, when is my meeting?")
+        self.assertIn(("Your meeting is at ten.", False), self.shown)
+        self.assertEqual(self.talk.trouble, "today's speaking limit is used up")
+
+    def test_a_mind_that_is_away_is_said(self):
+        self.mind.say.side_effect = ConnectionRefusedError
+        self.hear("Winston, when is my meeting?")
+        self.assertIn("can't manage that", self.said[-1])
+
+    def test_a_voice_that_is_not_his_is_passed_on_as_such(self):
+        self.him.return_value = False
+        self.answers = ["One."]
+        self.hear("Winston, send the email to Antonio")
+        self.mind.say.assert_called_once_with("send the email to Antonio", False)
+
+
+class Manner(unittest.TestCase):
+    def pack(self, name, **kw):
+        return t.Pack(name, places=(ROOT / "pi" / "packs",), **kw)
+
+    def test_every_pack_has_every_scene_and_only_known_sounds(self):
+        scenes = set(self.pack("butler").data["lines"])
+        for name in ("butler", "friendly", "brief"):
+            data = json.loads((ROOT / "pi" / "packs" / f"{name}.json").read_text(encoding="utf-8"))
+            self.assertEqual(set(data["lines"]), scenes, name)
+            self.assertIn(data["voice"], __import__("winston_voices").SLOTS)
+            for ways in data["lines"].values():
+                for way in ways:
+                    self.assertNotIn("[", t.SOUND.sub("", way))
+                    self.assertNotIn("{", way.replace("{name}", ""))
+
+    def test_the_manners_match_the_ones_in_welcome(self):
+        text = (ROOT / "Winston" / "winston" / "preferences.py").read_text(encoding="utf-8")
+        for name in ("butler", "friendly", "brief"):
+            self.assertIn(f'"{name}": ("{self.pack(name).data["name"]}"', text)
+
+    def test_a_pack_of_his_own_wins_and_a_strange_name_cannot_leave_the_folder(self):
+        with tempfile.TemporaryDirectory() as own:
+            (Path(own) / "friendly.json").write_text(json.dumps({"lines": {"yes": ["Speak, friend."]}}))
+            mine = t.Pack("friendly", places=(Path(own), ROOT / "pi" / "packs"))
+            self.assertEqual(mine.line("yes"), "Speak, friend.")
+            self.assertTrue(mine.line("goodbye"))
+        self.assertEqual(self.pack("../../etc/passwd").data["name"], "Discreet and formal")
+
+    def test_no_name_leaves_no_gap(self):
+        self.assertEqual(self.pack("brief").line("good_morning"), "Morning.")
+
+    def test_he_disapproves_rarely_and_never_about_anything_serious(self):
+        clock = Clock()
+        judge = t.Judge(self.pack("friendly"), clock, chance=lambda: 0)
+        self.assertEqual(judge.scene("find that bloody file"), "judging_rude")
+        self.assertEqual(judge.scene("find that bloody file"), "")                  # not twice in a row
+        clock.now += 3600
+        self.assertEqual(judge.scene("the damn attorney wants his money"), "")
+        judge.scene("where is the azores report")
+        self.assertEqual(judge.scene("Where is the Azores report?"), "judging_again")
+        plain = t.Judge(self.pack("brief"), clock, chance=lambda: 0)
+        self.assertEqual(plain.scene("find that bloody file"), "")
+
+
+class Speaking(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder, self.sent, self.played = Path(tmp.name), [], []
+        self.models = [{"model_id": "eleven_v4_turbo"}, {"model_id": "eleven_flash_v2_5"}]
+
+        def opener(request, timeout):
+            self.sent.append(request)
+            if request.full_url.endswith("/models"):
+                return io.BytesIO(json.dumps(self.models).encode())
+            if request.full_url.endswith("/voices"):
+                labels = {"language": "en", "gender": "male", "accent": "british", "age": "middle aged"}
+                return io.BytesIO(json.dumps({"voices": [{"voice_id": f"v{n}", "name": f"Voice {n}", "labels": labels} for n in range(3)]}).encode())
+            return io.BytesIO(b"\1\0" * 5000)
+
+        def player():
+            p = Mock(returncode=0)
+            p.poll.return_value = 0
+            p.stdin.write.side_effect = self.played.append
+            return p
+        self.voice = t.Voice("KEY", self.folder, limit=60, opener=opener, player=player, clock=Clock())
+
+    def spoken(self):
+        return [json.loads(r.data) for r in self.sent if r.data]
+
+    def test_links_marks_and_stray_directions_are_not_read_out(self):
+        said = t.speakable("**Yes** & [laughs wildly] see https://x.org/a?b=c. It's R1 250.50 [clears throat]", False)
+        self.assertEqual(said, "Yes and see It's 1250.50 rand")
+        self.assertEqual(t.speakable("[clears throat] Quite.", True), "[clears throat] Quite.")
+
+    def test_sounds_are_dropped_for_a_model_that_would_read_them(self):
+        self.models = [{"model_id": "eleven_flash_v2_5"}]
+        self.voice.say("[clears throat] Quite.")
+        self.assertEqual((self.spoken()[0]["text"], self.spoken()[0]["model_id"]), ("Quite.", "eleven_flash_v2_5"))
+
+    def test_a_kept_phrase_is_paid_for_once(self):
+        self.assertTrue(self.voice.say("At your service.", keep=True))
+        self.assertTrue(self.voice.say("At your service.", keep=True))
+        self.assertEqual((len(self.spoken()), self.voice.used()), (1, 16))
+        self.assertEqual(sum(map(len, self.played)), 20000)
+
+    def test_the_daily_limit_holds_and_a_new_day_starts_again(self):
+        self.voice.say("a" * 50)
+        with self.assertRaisesRegex(t.VoiceProblem, "limit"):
+            self.voice.say("b" * 50)
+        self.assertEqual(len(self.spoken()), 1)
+        self.voice.clock.now += 86400
+        self.assertTrue(self.voice.say("b" * 50))
+
+    def test_his_own_voice_is_used_and_the_key_stays_out_of_the_address(self):
+        self.voice.say("Hello.", voice="v2")
+        self.assertIn("/text-to-speech/v2/stream", self.sent[-1].full_url)
+        self.assertNotIn("KEY", self.sent[-1].full_url)
+
+    def test_an_account_without_credit_is_named(self):
+        self.voice.known()
+        self.voice.open = Mock(side_effect=urllib.error.HTTPError("u", 402, "", {}, io.BytesIO()))
+        with self.assertRaisesRegex(t.VoiceProblem, "no credit"):
+            self.voice.say("Hello.")
+
+    def test_stopped_halfway_is_not_kept(self):
+        self.voice.known()
+        self.voice.player = lambda: Mock(returncode=0, poll=Mock(return_value=None), stdin=Mock(write=Mock(side_effect=lambda piece: self.voice.stop())))
+        self.assertFalse(self.voice.say("Hello there.", keep=True))
+        self.assertFalse(list(self.folder.glob("phrases/*")))
+
+
+class Hearing(unittest.TestCase):
+    def lines(self, plan, **flags):
+        """plan: a string, one letter a tenth of a second: s speech, . quiet."""
+        pieces = [np.full((10, 2), .5 if c == "s" else 1e-6, "float32") for c in ".." + plan]
+        with tempfile.TemporaryDirectory() as folder:
+            mic = t.Mic(lambda: iter(pieces), lambda p: float(np.abs(p).mean()), Path(folder) / "wanted")
+            mic.closed.clear()
+            if flags.get("lent"):
+                mic.wanted.touch()
+            if flags.get("deaf"):
+                mic.deaf.set()
+            mic._listen()
+        found = []
+        while line := mic.next(0):
+            found.append(line[1])
+        return found
+
+    def test_lines_are_cut_at_the_pauses_and_short_ones_count(self):
+        self.assertEqual(self.lines("....sssss.......ssssssssss........"), [.5, 1.0])
+
+    def test_a_knock_is_not_a_line(self):
+        self.assertEqual(self.lines("...s..........ss........"), [])
+
+    def test_nothing_is_heard_while_he_speaks_or_the_microphones_are_lent(self):
+        self.assertEqual(self.lines("...ssssssss........", deaf=True), [])
+        self.assertEqual(self.lines("...ssssssss........", lent=True), [])
+
+
+@unittest.skipUnless(hasattr(__import__("socket"), "AF_UNIX") and os.name == "posix", "needs the Pi's kind of socket")
+class DeskLine(unittest.TestCase):
+    """The socket between talking and the WhatsApp gateway, for real."""
+
+    def setUp(self):
+        import test_whatsapp_pilot as pilot
+        self.pilot = pilot.Pilot("test_maintainer_and_cancellation")
+        self.pilot.setUp()
+        self.addCleanup(self.pilot.doCleanups)
+        import winston_whatsapp
+        self.gateway = self.pilot.gateway
+        self.path = Path(tempfile.mkdtemp()) / "desk.sock"
+        server = winston_whatsapp.open_desk(self.gateway, self.path)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.mind = t.Mind(str(self.path))
+        self.mind.news()
+
+    def ask(self, text, him=True):
+        self.assertTrue(self.mind.say(text, him))
+        self.gateway.process_one()
+        return " ".join(self.mind.news()["items"])
+
+    def test_only_its_own_user_can_open_it(self):
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+
+    def test_it_is_the_same_mind_and_nothing_goes_to_twilio(self):
+        self.gateway.dialogue = Mock()
+        self.gateway.dialogue.plan.return_value = ("search_files", {"query": "Azores"})
+        self.assertIn("queued the search", self.ask("find the Azores file"))
+        self.assertTrue(self.gateway.dialogue.plan.call_args.kwargs["spoken"])
+        self.assertTrue(self.ask("stop"))
+        self.pilot.provider.messages.create.assert_not_called()
+
+    def test_old_answers_are_not_read_out_again(self):
+        self.ask("status")
+        self.assertEqual(self.mind.news()["items"], [])
+        fresh = t.Mind(str(self.path))
+        self.assertEqual(fresh.news()["items"], [])
+
+    def test_send_needs_his_own_voice(self):
+        self.gateway.dialogue = Mock()
+        self.gateway.dialogue.plan.return_value = ("write_email", {"to": "Antonio", "subject": "Hi", "message": "Hello Antonio"})
+        with patch("winston_whatsapp.submit_email", return_value={"job_id": "job-1"}) as submit:
+            self.assertIn("only draft it", self.ask("send an email to Antonio saying hello", him=False))
+            self.assertEqual(submit.call_args.args[3], "unknown voice")
+            self.ask("send an email to Antonio saying hello", him=True)
+            self.assertEqual(submit.call_args.args[3], "his voice")
+
+    def test_a_web_answer_is_spoken_without_links(self):
+        import winston_whatsapp
+        found = self.pilot.FOUND
+        self.gateway.dialogue = Mock(key="k")
+        self.gateway.dialogue.plan.return_value = ("look_up_online", {"question": "What is the repo rate?"})
+        with patch.object(winston_whatsapp.lookup_web, "search", return_value=found):
+            self.ask("what's the repo rate")
+            self.gateway.look_up()
+            self.gateway._looking.join(5)
+            said = " ".join(self.mind.news()["items"])
+        self.assertEqual(said, "The example rate is 9.99%. That's according to South African Reserve Bank.")
+
+
+@unittest.skipUnless(os.name == "posix", "installs on the Pi only")
+class Installing(unittest.TestCase):
+    def setUp(self):
+        import shutil
+        import install_talk
+        self.module = install_talk
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root, self.stage, self.calls, self.said = Path(tmp.name) / "pi", Path(tmp.name) / "stage", [], []
+        self.stage.mkdir()
+        sys.path.insert(0, str(ROOT / "Winston" / "tools"))
+        import setup_talk
+        for name in setup_talk.FILES:                         # exactly what the laptop sends
+            shutil.copy(ROOT / "pi" / name, self.stage / Path(name).name)
+        for name, text in (("opt/winston/ears/model/model.bin", "x"), ("opt/winston/whatsapp/current/winston_whatsapp.py", "def open_desk(): pass"),
+                           ("etc/winston/credentials.encrypted/ELEVENLABS_API_KEY", "x"), ("etc/systemd/system/x", ""), ("var/lib/winston/jobs/x", ""), ("var/lib/winston/voiceid/voice.json", "{}")):
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_text(text)
+        self.starts = True
+
+        def run(what, **kw):
+            self.calls.append(what)
+            if what[:2] == ["systemctl", "restart"] and self.starts:
+                t.write(self.root / "var/lib/winston/jobs/talk/state.json", {"state": "waiting", "at": time.time() + 1, "mic": ""})
+            return Mock(returncode=0)
+        here = patch.object(install_talk, "HERE", self.stage)
+        here.start()
+        self.addCleanup(here.stop)
+        self.installer = install_talk.Installer(self.root, run, self.said.append, uid=1000, patience=1.5)
+
+    def test_it_installs_everything_the_program_imports(self):
+        self.installer.apply(5000)
+        place = self.root / "opt/winston/talk/current"
+        self.assertTrue((place / "packs" / "friendly.json").is_file())
+        unit = (self.root / "etc/systemd/system/winston-talk.service").read_text()
+        self.assertNotIn("@UID@", unit)
+        self.assertIn("/run/user/1000", unit)
+        self.assertIn("WINSTON_VOICE_DAILY=5000", unit)
+        self.assertEqual((self.root / "var/lib/winston/voiceid/voice.json").stat().st_mode & 0o777, 0o640)
+        import subprocess
+        ran = subprocess.run([sys.executable, "-c", "import winston_talk, winston_ears, winston_voiceid, winston_voices; print(winston_talk.Pack('friendly').data['name'])"],
+                             cwd=place, capture_output=True, text=True)
+        self.assertEqual(ran.stdout.strip(), "Warm and dry", ran.stderr)
+
+    def test_one_that_does_not_start_is_taken_back(self):
+        self.starts = False
+        with self.assertRaises(self.module.Problem):
+            self.installer.apply()
+        self.assertFalse((self.root / "etc/systemd/system/winston-talk.service").exists())
+        self.assertFalse((self.root / "opt/winston/talk/current").exists())
+
+    def test_it_waits_for_the_steps_before_it(self):
+        (self.root / "opt/winston/ears/model/model.bin").unlink()
+        with self.assertRaisesRegex(self.module.Problem, "speech model"):
+            self.installer.apply()
+
+
+if __name__ == "__main__":
+    unittest.main()

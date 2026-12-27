@@ -162,6 +162,13 @@ class DesktopHelper:
             self.worker.event("First contact requested speech interruption; it does not toggle listening")
             return
         if kind in ("touch_listen_toggle", "touch_listen_wake", "touch_listen_off"):
+            if not self.voice.active() and not self.app.cfg.get("meeting_recording", False) and not self.app.cfg.get("meeting_prompt_pending", False):
+                now = self.worker.desk_talk({"touch_listen_toggle": "toggle", "touch_listen_wake": "wake", "touch_listen_off": "close"}[kind])
+                if now:                              # the microphones on his desk, with the whole of Winston behind them
+                    from . import screenoverlay
+                    if not payload.get("quietly"):
+                        screenoverlay.mic("Mic on" if now == "open" else "Mic off")
+                    return
             with self.app.microphone_lock:
                 # A tap that cuts him off also closes the microphone; it never opens it. The first-contact
                 # notice and the finished tap can arrive in either order, so both are looked at.

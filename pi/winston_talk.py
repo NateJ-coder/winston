@@ -1,0 +1,649 @@
+"""Talking with Winston at the desk: the Pi's microphones, words, the same mind as WhatsApp, and his voice.
+
+    waiting    he hears "Winston", and nothing else goes any further
+    open       after his name, or a tap: he can go on talking without the name until it has been quiet for a while
+    closed     the microphones are off: he was told to be quiet, a tap closed them, or his voice is being learned
+
+What is said is turned into words here (winston_ears.py). Sound is never kept or sent. Without his name in it, a line is dropped
+before anything else sees it. The words go to the WhatsApp gateway over a socket on this Pi, so every channel has one mind, one
+memory and one set of rules. Answers are spoken by ElevenLabs: only the text of the answer goes there. Every line he says also
+appears on the PC, so with the voice unavailable he is still understood.
+
+How he puts things is in packs/, one file for each manner chosen in Welcome.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import os
+import queue
+import random
+import re
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+import uuid
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+JOBS = Path(os.environ.get("WINSTON_JOBS", "/var/lib/winston/jobs"))
+OWN = Path(os.environ.get("WINSTON_TALK_DIR", "/var/lib/winston/talk"))
+DESK = os.environ.get("WINSTON_DESK_SOCKET", "/var/lib/winston/whatsapp/desk.sock")
+MIC_WANTED = Path(os.environ.get("WINSTON_MIC_WANTED", str(JOBS / "mic-wanted")))
+OPEN_SECONDS = 25           # after an answer he can go on without saying the name again
+ANSWER_SECONDS = 75         # the gateway tries Claude, then the model on the Pi
+FILLER_SECONDS = 3.0        # silence longer than this gets a "one moment"
+NAME = re.compile(r"\b(?:hey |hello |hi |okay |ok |excuse me,? )?(?:winston|winstan|winsten|winstone)\b[\s,.!?:]*", re.I)
+ENOUGH = re.compile(r"\W*(?:that'?s? (?:is )?(?:all|enough)|that will be all|that'?ll be all|nothing(?: else)?|never ?mind|no,? thank(?:s| you)|thank(?:s| you)(?: very much)?|good ?(?:bye|night)|bye)\W*(?:winston)?\W*", re.I)
+HUSH = re.compile(r"\W*(?:stop(?: talking| it)?|quiet|be quiet|hush|shush|shh+|shut up)\W*(?:winston)?\W*", re.I)
+MIC_OFF = re.compile(r"\W*(?:(?:turn |switch )?(?:the |your )?(?:mic|microphone) off|(?:turn|switch) off (?:the |your )?(?:mic|microphone)|stop listening)\W*(?:winston)?\W*", re.I)
+
+
+# ------------------------------------------------------------------ small things
+def read(path):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def write(path, data):
+    path = Path(path)
+    part = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.new")
+    part.write_text(json.dumps(data), encoding="utf-8")
+    os.chmod(part, 0o660)
+    os.replace(part, path)
+
+
+def log(*what):
+    """What happened, never what was said."""
+    print(*what, flush=True)
+
+
+# ------------------------------------------------------------------ packs
+class Pack:
+    """How one manner puts things. A pack may be changed or added without touching the program: /etc/winston/packs wins."""
+
+    def __init__(self, manner="butler", places=(Path("/etc/winston/packs"), HERE / "packs"), pick=random.choice, clock=time.time):
+        data = {}
+        for place in reversed([*places]):
+            for name in ("butler", manner if re.fullmatch(r"[\w-]{1,40}", manner or "") else "butler"):
+                found = read(place / f"{name}.json")
+                if isinstance(found, dict):
+                    data = {**data, **found, "lines": {**data.get("lines", {}), **found.get("lines", {})}}
+        self.data, self.pick, self.clock, self._last = data, pick, clock, {}
+
+    def line(self, scene, **facts) -> str:
+        """One of the ways to say it, not the same one twice running. "" when this manner says nothing here."""
+        ways = [w for w in self.data.get("lines", {}).get(scene, []) if isinstance(w, str)]
+        fresh = [w for w in ways if w != self._last.get(scene)] or ways
+        if not fresh:
+            return ""
+        chosen = self._last[scene] = self.pick(fresh)
+        name = str(facts.pop("name", "") or "")
+        said = chosen.replace(", {name}", f", {name}" if name else "").replace("{name}", name)
+        for key, value in facts.items():
+            said = said.replace("{" + key + "}", str(value))
+        return re.sub(r"\s+", " ", said).strip()
+
+
+class Judge:
+    """When a dry little throat clear is in order. Rare on purpose, and never near anything serious."""
+
+    SERIOUS = re.compile(r"\b(?:died?|death|funeral|sick|hospital|doctor|cancer|accident|police|lawyer|attorney|court|legal|sue|debt|money|pay|paid|bank|rand|levy|levies|arrears|sorry|sad|worried|help me|urgent|emergency)\b", re.I)
+    RUDE = re.compile(r"\b(?:bloody|damn(?:ed)?|bugger|crap|idiots?|useless|stupid|hell|shit|fuck\w*|bastards?)\b", re.I)
+
+    def __init__(self, pack: Pack, clock=time.time, chance=random.random):
+        self.pack, self.clock, self.chance = pack, clock, chance
+        self.asked, self.last = [], float("-inf")
+
+    def scene(self, said) -> str:
+        """The reason to disapprove, or "". Every line is remembered for a while, to notice him asking again."""
+        now, words = self.clock(), " ".join(re.findall(r"\w+", said.casefold()))
+        self.asked = [(at, was) for at, was in self.asked if now - at < 600]
+        again = sum(was == words for _, was in self.asked) >= 1 and len(words) > 8
+        self.asked.append((now, words))
+        rules = self.pack.data.get("judging") or {}
+        hour = dt.datetime.fromtimestamp(now).hour
+        why = "rude" if self.RUDE.search(said) else "again" if again else "late" if hour >= 22 or hour < 5 else ""
+        if (not why or self.SERIOUS.search(said) or now - self.last < 60 * rules.get("every_minutes", 60) or self.chance() >= rules.get("chance", 0)):
+            return ""
+        self.last = now
+        return "judging_" + why
+
+
+# ------------------------------------------------------------------ hearing
+class Mic:
+    """Cuts what the microphones hear into spoken lines. A thread keeps reading, so nothing said is missed while he thinks.
+    While he speaks himself, or the microphones are wanted elsewhere, what they hear is thrown away."""
+
+    PAUSE, LEAST, LONGEST, BEFORE = 7, 3, 150, 4            # tenths of a second
+
+    def __init__(self, source=None, loud=None, wanted=MIC_WANTED):
+        if source is None:
+            import winston_voiceid
+            source, loud = lambda: winston_voiceid.pieces(asking=False), winston_voiceid._loud
+        self.source, self.loud, self.wanted = source, loud, wanted
+        self.lines, self.deaf, self.closed, self.busy = queue.Queue(8), threading.Event(), threading.Event(), False
+        self.closed.set()
+        self.problem = ""
+        self._stop = threading.Event()
+
+    def start(self):
+        threading.Thread(target=self._run, name="winston-mic", daemon=True).start()
+
+    def lent(self) -> bool:
+        try:
+            return time.time() - self.wanted.stat().st_mtime < 6
+        except OSError:
+            return False
+
+    def _run(self):
+        while not self._stop.is_set():
+            if self.closed.is_set() or self.lent():
+                self._stop.wait(.2)
+                continue
+            try:
+                self._listen()
+                self.problem = ""
+            except Exception as error:
+                if self.problem != type(error).__name__:
+                    log("Microphones:", type(error).__name__)
+                self.problem = type(error).__name__
+                self._stop.wait(3)
+
+    def _listen(self):
+        import numpy as np
+
+        source, floor, kept, spoken, silent = self.source(), None, [], 0, 0
+        try:
+            for at, piece in enumerate(source):
+                if self._stop.is_set() or self.closed.is_set() or self.lent():
+                    return
+                if at < 2:
+                    continue
+                if self.deaf.is_set():
+                    kept, spoken, silent = [], 0, 0
+                    continue
+                loud = self.loud(piece)
+                floor = loud if floor is None else min(loud, floor * 1.01 + 1e-9)
+                talking = loud > max(floor * 2.5, 3e-8)
+                kept.append(piece)
+                if talking:
+                    spoken, silent = spoken + 1, 0
+                else:
+                    silent += 1
+                if not spoken:
+                    kept = kept[-self.BEFORE:]
+                elif silent >= self.PAUSE or len(kept) >= self.LONGEST:
+                    if spoken >= self.LEAST:
+                        try:
+                            self.lines.put_nowait((np.concatenate(kept[:len(kept) - max(silent - 2, 0)]), spoken / 10))
+                        except queue.Full:
+                            pass
+                    kept, spoken, silent = [], 0, 0
+        finally:
+            source.close() if hasattr(source, "close") else None
+
+    def next(self, seconds):
+        try:
+            return self.lines.get(timeout=seconds)
+        except queue.Empty:
+            return None
+
+    def forget(self):
+        while not self.lines.empty():
+            try:
+                self.lines.get_nowait()
+            except queue.Empty:
+                break
+
+
+# ------------------------------------------------------------------ speaking
+class VoiceProblem(RuntimeError):
+    pass
+
+
+SOUND = re.compile(r"\[(?:clears throat|sighs|chuckles|coughs)\]\s*", re.I)
+EXPRESSIVE = ("eleven_v4_turbo", "eleven_v4", "eleven_v3")          # these act out a sound written in brackets; the others would read it aloud
+MODELS = ("eleven_v4_turbo", "eleven_flash_v2_5", "eleven_turbo_v2_5")
+API = "https://api.elevenlabs.io/v1"
+RATE = 22050
+
+
+def speakable(text: str, sounds: bool) -> str:
+    """The answer as he would say it: no links, no marks from writing, and no stage directions from outside a pack."""
+    text = re.sub(r"https?://\S+", "", text)
+    text = re.sub(r"[*_`#>|]+", "", text).replace("&", " and ")
+    text = re.sub(r"(?m)^\s*[-•]\s+", "", text)
+    cues = SOUND.findall(text) if sounds else []
+    text = re.sub(r"\[[^\]]{0,60}\]", "", text)
+    text = re.sub(r"\bR\s?(\d[\d ,]*(?:\.\d+)?)", lambda m: m[1].replace(" ", "").replace(",", "") + " rand", text)
+    return (cues[0].strip().lower() + " " if cues else "") + re.sub(r"\s+", " ", text).strip()
+
+
+class Voice:
+    """ElevenLabs. Set phrases are made once and kept, so they cost nothing after the first time."""
+
+    def __init__(self, key, folder=OWN, limit=5000, opener=urllib.request.urlopen, player=None, clock=time.time):
+        self.key, self.folder, self.limit, self.open, self.clock = key, Path(folder), limit, opener, clock
+        self.player = player or self._player
+        self.playing, self._lock, self._known = None, threading.Lock(), None
+        self.cut = threading.Event()
+
+    # ---- the account
+    def _json(self, path):
+        with self.open(urllib.request.Request(f"{API}/{path}", headers={"xi-api-key": self.key, "Accept": "application/json"}), timeout=15) as reply:
+            return json.load(reply)
+
+    def known(self) -> dict:
+        """The model to use and the British voices this account can speak with. Looked up once a day; asking is free."""
+        if self._known and self.clock() - self._known["at"] < 86400:
+            return self._known
+        try:
+            listed = {m.get("model_id") for m in self._json("models") if isinstance(m, dict)}
+            import winston_voices
+            catalog = winston_voices.assign(self._json("voices"))["voices"]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            saved = read(self.folder / "voices.json")
+            if saved:
+                self._known = {**saved, "at": self.clock() - 86400 + 600}
+                return self._known
+            raise VoiceProblem(f"the voice account can't be read ({getattr(error, 'code', type(error).__name__)})") from None
+        if not catalog:
+            raise VoiceProblem("the voice account has no English voices in it")
+        self._known = {"at": self.clock(), "model": next((m for m in MODELS if m in listed), MODELS[1]),
+                       "voices": {v["slot"]: v["id"] for v in catalog}}
+        write(self.folder / "voices.json", self._known)
+        return self._known
+
+    def choose(self, wanted, usual) -> str:
+        """His own choice, by name or ID; else the one that suits the manner; else the first."""
+        voices = self.known()["voices"]
+        return (wanted if wanted in voices.values() else voices.get(wanted) or voices.get(usual) or next(iter(voices.values())))
+
+    # ---- the limit
+    def used(self) -> int:
+        spent = read(self.folder / "spent.json") or {}
+        return int(spent.get("characters", 0)) if spent.get("day") == dt.date.fromtimestamp(self.clock()).isoformat() else 0
+
+    def _spend(self, count):
+        with self._lock:
+            used = self.used()
+            if used + count > self.limit:
+                raise VoiceProblem("today's speaking limit is used up")
+            write(self.folder / "spent.json", {"day": dt.date.fromtimestamp(self.clock()).isoformat(), "characters": used + count})
+
+    # ---- saying it
+    def _player(self):
+        return subprocess.Popen(["pw-play", "--raw", "--format", "s16", "--rate", str(RATE), "--channels", "1", "-"],
+                                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def say(self, text, voice="", usual="", settings=None, keep=False) -> bool:
+        """Speaks until it is done or cut short. True when he said all of it. Raises VoiceProblem before a sound is made."""
+        self.cut.clear()
+        known = self.known()
+        text = speakable(text, known["model"] in EXPRESSIVE)[:900]
+        if not text:
+            return True
+        chosen = self.choose(voice, usual)
+        mark = hashlib.sha256(json.dumps([chosen, known["model"], text, settings], sort_keys=True).encode()).hexdigest()[:32]
+        kept = self.folder / "phrases" / f"{mark}.pcm"
+        if kept.is_file():
+            with open(kept, "rb") as sound:
+                return self._play(iter(lambda: sound.read(8192), b""))
+        self._spend(len(text))
+        body = {"text": text, "model_id": known["model"], "language_code": "en", **({"voice_settings": settings} if settings else {})}
+        request = urllib.request.Request(f"{API}/text-to-speech/{chosen}/stream?output_format=pcm_{RATE}", data=json.dumps(body).encode(),
+                                         headers={"xi-api-key": self.key, "Content-Type": "application/json"})
+        try:
+            reply = self.open(request, timeout=20)
+        except urllib.error.HTTPError as error:
+            raise VoiceProblem({401: "the voice key isn't accepted", 402: "the voice account has no credit left", 429: "the voice account is busy or out of credit"}
+                               .get(error.code, f"the voice service refused ({error.code})")) from None
+        except (OSError, ValueError) as error:
+            raise VoiceProblem(f"the voice service can't be reached ({type(error).__name__})") from None
+        heard = []
+
+        def pieces():
+            with reply:
+                while piece := reply.read(4096):
+                    heard.append(piece)
+                    yield piece
+        done = self._play(pieces())
+        if done and keep:
+            kept.parent.mkdir(exist_ok=True)
+            part = kept.with_suffix(".part")
+            part.write_bytes(b"".join(heard))
+            part.replace(kept)
+        return done
+
+    def _play(self, pieces) -> bool:
+        if self.cut.is_set():
+            return False
+        try:
+            player = self.playing = self.player()
+        except OSError:
+            raise VoiceProblem("the speaker can't be used") from None
+        try:
+            for piece in pieces:
+                if self.cut.is_set():
+                    return False
+                player.stdin.write(piece)
+            player.stdin.close()
+            while player.poll() is None:
+                if self.cut.is_set():
+                    return False
+                time.sleep(.03)
+            if player.returncode:
+                raise VoiceProblem("the speaker isn't answering")
+            return True
+        except OSError:
+            if self.cut.is_set():
+                return False
+            raise VoiceProblem("the sound was cut off") from None
+        finally:
+            if player.poll() is None:
+                player.kill()
+            player.wait()
+            self.playing = None
+
+    def stop(self):
+        self.cut.set()
+        player = self.playing
+        if player is not None and player.poll() is None:
+            player.kill()
+
+
+# ------------------------------------------------------------------ the mind, shared with WhatsApp
+class Mind:
+    def __init__(self, path=DESK):
+        self.path, self.after = path, None
+
+    def _ask(self, request):
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as line:
+            line.settimeout(5)
+            line.connect(self.path)
+            line.sendall((json.dumps(request) + "\n").encode())
+            with line.makefile("rb") as reply:
+                return json.loads(reply.readline(200_000))
+
+    def say(self, text, him) -> bool:
+        return self._ask({"op": "say", "text": text, "him": him}).get("ok") is True
+
+    def news(self) -> dict:
+        """What he has to say since last time: {"items": [...], "thinking"}. What was there before this program started is old."""
+        found = self._ask({"op": "news", "after": -1 if self.after is None else self.after})
+        self.after = found["last"]
+        return found
+
+
+# ------------------------------------------------------------------ the conversation
+class Talk:
+    def __init__(self, mic, ears, mind, voice, verify=None, jobs=JOBS, packs=Pack, clock=time.time, say_on_pc=None):
+        self.mic, self.ears, self.mind, self.voice, self.verify, self.jobs, self.clock = mic, ears, mind, voice, verify, Path(jobs), clock
+        self.packs, self.pack, self.judge = packs, None, None
+        self.open_until, self.asked_at, self.manner, self.unsure = 0.0, 0.0, None, 0
+        self.wanted, self.seen_ask = True, (read(self.jobs / "talk" / "ask.json") or {}).get("id")
+        self.on_pc = say_on_pc or self._on_pc
+        self.trouble = ""
+        self._cuts = set()
+
+    # ---- what he chose on the PC
+    def prefs(self) -> dict:
+        found = [p for path in (self.jobs / "preferences").glob("*.json") if isinstance(p := read(path), dict)]
+        chosen = max(found, key=lambda p: p.get("at", 0), default={})
+        if self.pack is None or chosen.get("manner") != self.manner:
+            self.manner = chosen.get("manner")
+            self.pack = self.packs(self.manner or "butler")
+            self.judge = Judge(self.pack, self.clock)
+        return chosen
+
+    def _on_pc(self, text, done=False, first=True):
+        """The same words on his screen. The PC decides whether to show them as speech or, when he is to be quiet, as a note."""
+        event = f"said-{uuid.uuid4().hex}"
+        try:
+            write(self.jobs / "events" / f"{event}.json", {"id": event, "kind": "winston_said", "at": self.clock(), "device": None, "state": "pending",
+                                                           "acked_by": [], "payload": {"text": text, "done": done, "first": first}})
+        except OSError as error:
+            log("His PC can't be told:", type(error).__name__)
+
+    def state(self, name):
+        """For the PC: whether the microphones are on, and why the voice is silent if it is."""
+        try:
+            write(self.jobs / "talk" / "state.json", {"state": name, "at": self.clock(), "voice": self.trouble, "mic": self.mic.problem})
+        except OSError:
+            pass
+
+    # ---- speaking
+    def speak(self, text, keep=False) -> bool:
+        prefs = self.prefs()
+        shown = SOUND.sub("", text).strip()
+        if not shown and not SOUND.search(text):
+            return True
+        if shown:
+            self.on_pc(shown)
+        if prefs.get("quiet"):
+            return True
+        self.mic.deaf.set()
+        watch = threading.Event()
+        threading.Thread(target=self._watch_for_a_tap, args=(watch,), daemon=True).start()
+        try:
+            said = self.voice.say(text, prefs.get("voice", ""), self.pack.data.get("voice", ""), self.pack.data.get("settings"), keep)
+            self.trouble = ""
+            return said
+        except VoiceProblem as problem:
+            if str(problem) != self.trouble:
+                log("No voice:", problem)
+            self.trouble = str(problem)
+            return True                          # his words are on the screen
+        finally:
+            watch.set()
+            time.sleep(.25)                      # the end of his own echo
+            self.mic.forget()
+            self.mic.deaf.clear()
+            if shown:
+                self.on_pc(shown, done=True, first=False)
+
+    def _interrupts(self):
+        return {p.name for p in (self.jobs / "events").glob("touch-*.json")}
+
+    def _watch_for_a_tap(self, over):
+        """Touching Winston while he speaks stops him."""
+        before = self._interrupts()
+        while not over.wait(.12):
+            if new := self._interrupts() - before:
+                before |= new
+                if any((read(self.jobs / "events" / name) or {}).get("kind") in ("touch_interrupt", "touch_pressed") for name in new):
+                    self.voice.stop()
+                    return
+
+    def phrase(self, scene, **facts):
+        name = self.prefs().get("name", "")
+        if line := self.pack.line(scene, name=name, **facts):
+            self.speak(line, keep=not facts)
+            return True
+        return False
+
+    # ---- one spoken line
+    def heard(self, both, seconds):
+        words = self.ears(both)
+        said, awake = words.get("text", "").strip(), self.clock() < self.open_until
+        if words.get("status") == "nothing" or not said:
+            return
+        called = NAME.search(said)
+        if not awake and not called:
+            return                               # not for him: gone, unread by anything else
+        if words.get("status") == "unsure" and not (called and len(said) < 25):
+            self.unsure += 1
+            if self.unsure == 1:
+                self.phrase("say_again")
+            self.stay()
+            return
+        self.unsure = 0
+        rest = NAME.sub(" ", said).strip(" ,.!?") if called else said
+        if not rest:
+            self.stay()
+            self.phrase(self._greeting())
+            return
+        if HUSH.fullmatch(rest):
+            self.open_until = 0
+            self.phrase("hush")
+            return
+        if MIC_OFF.fullmatch(rest):
+            self.open_until, self.wanted = 0, False
+            self.phrase("hush")
+            return
+        if awake and ENOUGH.fullmatch(rest):
+            self.open_until = 0
+            self.phrase("goodbye")
+            return
+        self.stay()
+        him = bool(self.verify and self.verify(both, seconds))
+        if scene := self.judge.scene(rest):
+            self.phrase(scene)
+        self.ask(rest, him)
+        self.stay()
+
+    def stay(self):
+        self.open_until = self.clock() + OPEN_SECONDS
+
+    def _greeting(self):
+        """"Good morning" once in each part of the day, otherwise a short "yes?"."""
+        now = dt.datetime.fromtimestamp(self.clock())
+        part = "morning" if 4 <= now.hour < 12 else "afternoon" if now.hour < 18 else "evening"
+        mark = f"{now.date()} {part}"
+        if getattr(self, "_greeted", "") == mark:
+            return "yes"
+        self._greeted = mark
+        return "good_" + part
+
+    def ask(self, text, him):
+        try:
+            self.mind.news()                     # anything older is said first, or was said already
+            if not self.mind.say(text, him):
+                self.phrase("trouble")
+                return
+        except (OSError, ValueError, KeyError):
+            self.phrase("trouble")
+            return
+        began, filled = self.clock(), False
+        while self.clock() - began < ANSWER_SECONDS:
+            time.sleep(.2)
+            try:
+                found = self.mind.news()
+            except (OSError, ValueError, KeyError):
+                continue
+            if found["items"]:
+                for item in found["items"]:
+                    if not self.speak(item):
+                        self.open_until = 0      # he cut Winston off
+                        return
+                return
+            if not filled and self.clock() - began > FILLER_SECONDS:
+                filled = True
+                self.phrase("one_moment")
+        self.phrase("trouble")
+
+    # ---- the PC's taps, and what he told the PC
+    def _asked_by_tap(self):
+        ask = read(self.jobs / "talk" / "ask.json") or {}
+        if ask.get("id") in (None, self.seen_ask):
+            return
+        self.seen_ask = ask["id"]
+        if self.clock() - ask.get("at", 0) > 15:
+            return
+        if ask.get("do") == "close" or (ask.get("do") == "toggle" and self.wanted and self.clock() < self.open_until):
+            self.open_until, self.wanted = 0, False          # off is off: he hears nothing until the next tap
+        else:
+            self.wanted = True
+            self.mic.closed.clear()
+            self.stay()
+            self.phrase(self._greeting())
+            self.stay()
+
+    def step(self, wait=.5):
+        """One turn of the loop."""
+        prefs = self.prefs()
+        self._asked_by_tap()
+        shut = bool(prefs.get("quiet")) or not self.wanted
+        if shut != self.mic.closed.is_set():
+            self.mic.closed.set() if shut else self.mic.closed.clear()
+            self.mic.forget()
+        name = "closed" if shut else "lent" if self.mic.lent() else "open" if self.clock() < self.open_until else "waiting"
+        if (name, self.trouble, self.mic.problem) != getattr(self, "_told", None) or self.clock() - getattr(self, "_told_at", 0) > 30:
+            self._told, self._told_at = (name, self.trouble, self.mic.problem), self.clock()
+            self.state(name)
+        line = self.mic.next(wait)
+        if line and not shut:
+            self.heard(*line)
+            return
+        try:
+            for item in self.mind.news()["items"]:               # a job that finished meanwhile
+                self.speak(item)
+        except (OSError, ValueError, KeyError):
+            pass
+
+
+# ------------------------------------------------------------------ starting
+def credential(name) -> str:
+    path = Path(os.environ.get("CREDENTIALS_DIRECTORY", "/nonexistent")) / name
+    return path.read_text(encoding="utf-8").strip() if path.is_file() else ""
+
+
+def listener():
+    """Both microphones to words, from the louder of the two."""
+    import winston_ears
+    import winston_voiceid
+    ears = winston_ears.Ears()
+    ears._start()                                # the slow part, before he needs it
+
+    def words(both):
+        import numpy as np
+        louder = int(np.argmax(np.sqrt(np.mean(np.square(both - both.mean(axis=0)), axis=0))))
+        return ears.words(winston_voiceid.tidy(both[:, louder]))
+    return words
+
+
+def recogniser(private=Path(os.environ.get("WINSTON_VOICE_PROFILE", "/var/lib/winston/voiceid"))):
+    """Whether this was his voice. Without a learned voice nobody is him, and what needs him stays a draft."""
+    import winston_voiceid
+    voices = winston_voiceid.Voices(private)
+
+    def him(both, seconds):
+        try:
+            return voices.is_him(both, seconds).get("match") is True
+        except Exception as error:
+            log("Voice check:", type(error).__name__)
+            return False
+    return him
+
+
+def main():
+    sys.path.append(str(Path(os.environ.get("WINSTON_EARS_ROOT", "/opt/winston/ears")) / "packages"))
+    for folder in (OWN, JOBS / "talk"):
+        folder.mkdir(parents=True, exist_ok=True)
+    words = listener()
+    mic = Mic()
+    mic.start()
+    talk = Talk(mic, words, Mind(), Voice(credential("ELEVENLABS_API_KEY"), limit=int(os.environ.get("WINSTON_VOICE_DAILY", "5000"))), recogniser())
+    over = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: (over.set(), talk.voice.stop()))
+    log("Winston is listening for his name")
+    while not over.is_set():
+        try:
+            talk.step()
+        except Exception as error:
+            log("Talk stumbled:", type(error).__name__)
+            over.wait(1)
+    talk.state("off")
+
+
+if __name__ == "__main__":
+    main()

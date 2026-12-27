@@ -58,7 +58,7 @@ class MicTests(unittest.TestCase):
             self.phase = "stopped"
 
         worker = SimpleNamespace(store=self.store, event=lambda *a: self.events.append(a),
-                                 stop_speaking=stop_speaking)
+                                 stop_speaking=stop_speaking, desk_talk=lambda do: "")
         tray = SimpleNamespace(icon=SimpleNamespace(visible=True), notify=lambda *a: self.toasts.append(a))
         self.helper = DesktopHelper(SimpleNamespace(
             cfg=self.cfg, worker=worker, tray=tray, microphone_lock=threading.RLock(),

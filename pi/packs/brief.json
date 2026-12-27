@@ -1,0 +1,18 @@
+{
+ "name": "Concise and direct",
+ "voice": "Crisp Morning",
+ "settings": {"stability": 0.7, "similarity_boost": 0.75},
+ "judging": {"every_minutes": 60, "chance": 0},
+ "lines": {
+  "good_morning": ["Morning, {name}."],
+  "good_afternoon": ["Afternoon, {name}."],
+  "good_evening": ["Evening, {name}."],
+  "yes": ["Yes?"],
+  "one_moment": ["One moment."],
+  "say_again": ["Say again?"],
+  "hush": ["Okay."],
+  "goodbye": ["Okay."],
+  "trouble": ["That didn't work. Try again shortly."],
+  "judging_rude": [], "judging_again": [], "judging_late": []
+ }
+}
