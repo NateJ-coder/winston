@@ -117,6 +117,11 @@ const WelcomeFixture = (() => {
     async "voice-say"(body) { await wait(Math.max(1200, 55 * String(body.text || "").length)); return { ok: true, simulated: true }; },
     async "voice-stop"() { return { ok: true }; },
     async "voice-preview"() { await wait(1600); return { ok: true, simulated: true }; },
+    async "signature-save"(body) {
+      if (!String(body.picture || "").startsWith("data:image/png;base64,")) return { error: "That isn't a signature I can keep" };
+      db.signature = true; keep();
+      return { saved: true, at: Date.now() / 1000 };
+    },
     async "voice-describe"(body) {
       await wait(1200);
       if (!String(body.words || "").trim()) return { error: "Tell me a little about how I should sound" };

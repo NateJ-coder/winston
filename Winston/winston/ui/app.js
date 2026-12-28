@@ -28,6 +28,7 @@
     } catch (error) { toast(error.message); }
   };
   $("quitBtn").onclick = () => { if (confirm("Turn Winston off?\n\nHe won't do anything on this PC until you open him again.")) api("quit").catch(() => {}); };
+  $("deleteSignature").onclick = () => confirm("Delete your signature from this PC?") && act("signature-delete", {}, "Deleted. I don't have your signature any more.");
   $("saveAbout").onclick = async () => { await act("welcome-settings", { settings: { about: $("aboutWords").value } }, "Saved. I'll go by that."); delete $("aboutWords").dataset.edited; };
   $("aboutWords").oninput = () => { $("aboutWords").dataset.edited = "1"; };
   $("tapSettings").onclick = () => { location.href = "/Welcome%20UI/taps.html#t=" + encodeURIComponent(token); };
@@ -273,6 +274,11 @@
       pending_disable: "Off on this PC, and nothing here will use it. I'm waiting for my desk unit to let go of the camera.",
       pending_delete: "I've asked for your face to be deleted. It isn't gone until my desk unit confirms.",
     }[status] || "The camera is " + String(status).replaceAll("_", " ") + ".";
+
+    const signed = s.signature?.saved === true;
+    now("signatureNow", signed ? "Saved" : "Not saved", signed ? "ok" : "");
+    $("signatureAbout").textContent = signed ? "I have your signature." : "You haven't signed yet. Restart Welcome to sign on the pen pad.";
+    $("deleteSignature").hidden = !signed;
 
     const words = String(s.welcome?.settings?.about || "");
     now("aboutNow", words ? "Saved" : "Nothing yet", words ? "ok" : "");

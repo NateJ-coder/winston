@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-from . import APP_VERSION, audio, browserai, day, fileindex, hello, itshim, lookup_desk, navindex, notebook, ocr, paths, practice, preferences, quiet, screenoverlay, sshtools, touch, winutil
+from . import APP_VERSION, audio, browserai, day, fileindex, hello, itshim, lookup_desk, navindex, notebook, ocr, paths, practice, preferences, quiet, screenoverlay, signature, sshtools, touch, winutil
 from .fixtures import create_sample_folder
 from .jobs import azores
 from .outlook import Outlook, ConnectionProblem, MAILBOX
@@ -41,6 +41,7 @@ class App:
         self.outlook = Outlook(paths.data_dir() / "outlook")
         self.appointments = day.Appointments(self.outlook)
         self.hello = hello.Hello()
+        self.signature = signature.Signature()
         self.lookup = lookup_desk.Desk()
 
     # ---------------------------------------------------------------- window
@@ -110,6 +111,7 @@ class App:
                 "revision": int(cfg.get("camera_choice_revision", 0)),
                 "voiceprint": "learned" if w.voiceid_status()["learned"] else "ready" if w.voiceid_status()["available"] else "not_installed",
             },
+            "signature": self.signature.status(),
             "microphone": self.audio.status(),
             "touch": {
                 "mapping": touch.normalize_shortcuts(cfg.get("touch_shortcuts")),
@@ -349,6 +351,17 @@ class App:
             except ValueError as exc:
                 return {"error": str(exc)}
             w.event("YouTube key saved" if body.get("key") else "YouTube key removed")
+        elif name == "signature-save":
+            try:
+                saved = self.signature.save(body.get("picture"))
+            except signature.SignatureProblem as problem:
+                return {"error": str(problem)}
+            w.event("Signature saved on this PC, locked to this Windows account")           # never the picture, or anything about it
+            return saved
+        elif name == "signature-delete":
+            saved = self.signature.delete()
+            w.event("Signature deleted from this PC")
+            return saved
         elif name == "mute":
             muted = bool(body.get("muted"))
             cfg.set("winston_muted", muted)
@@ -598,7 +611,7 @@ class App:
         return settings
 
     # First-run Welcome. Progress is saved as Craige goes; only welcome-finish marks it complete.
-    WELCOME_STAGES = ("hello", "style", "intro", "face", "voiceid", "microsoft365", "email", "day", "about", "feedback", "finish")
+    WELCOME_STAGES = ("hello", "style", "intro", "face", "voiceid", "microsoft365", "email", "day", "about", "signature", "feedback", "finish")
     WELCOME_PROGRESS_KEYS = ("name", "voice", "personality", "choices", "about")
 
     def welcome_state(self):

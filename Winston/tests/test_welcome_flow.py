@@ -110,8 +110,53 @@ def main():
         check("he can change his words in Settings, and nothing else moves",
               Config().get("welcome_settings")["about"] == "Call me CJ." and Config().get("welcome_complete") is True
               and Config().get("welcome_settings")["personality"]["id"] == "brief" and Config().get("touch_shortcuts")["two"] == "open_today")
+        # His signature: kept locked on this PC, still there after a restart, and gone when he deletes it.
+        import base64
+        from winston import signature
+        png = "data:image/png;base64," + base64.b64encode(signature.PNG + b"\0" * 600).decode()
+        locker = dict(lock=lambda data: bytes(b ^ 0x5A for b in data), unlock=lambda data: bytes(b ^ 0x5A for b in data))
+        later.signature = signature.Signature(**locker)
+        check("a signature that isn't a picture is refused", "error" in later.action("signature-save", {"picture": "data:text/html;base64,AAAA"})
+              and "error" in later.action("signature-save", {}) and not later.signature.saved())
+        check("his signature is saved locked, and never as the picture itself",
+              later.action("signature-save", {"picture": png})["saved"] is True and signature.PNG not in later.signature.file.read_bytes()
+              and later.signature.file.parent == Path(os.environ["WINSTON_HOME"]) / "signature")
+        fresh = App(Config(), Worker())
+        fresh.signature = signature.Signature(**locker)
+        check("after closing and starting again the signature is still saved", fresh.signature.status()["saved"] is True)
+
+        class Finger:
+            def __init__(self, there, answer):
+                self.there, self.answer, self.asked = there, answer, []
+
+            def ready(self):
+                return self.there
+
+            def confirm(self, message, always=False):
+                self.asked.append((message, always))
+                return self.answer
+        yes, no, none = Finger(True, ""), Finger(True, "I didn't get your fingerprint"), Finger(False, "")
+        check("it comes out only straight after his fingerprint", fresh.signature.release(yes, "the Azores minutes").startswith(signature.PNG)
+              and yes.asked == [("Winston wants to use your signature: the Azores minutes", True)])
+        refused = []
+        for finger in (no, none):
+            try:
+                fresh.signature.release(finger, "x")
+            except signature.SignatureProblem as problem:
+                refused.append(str(problem))
+        check("a refused fingerprint, or a PC without Windows Hello, keeps it locked", len(refused) == 2 and "Windows Hello isn't set up" in refused[1])
+        check("nothing about the picture is written to the record", not any("iVBOR" in e or "base64" in e for e in later.worker.events) if hasattr(later, "worker") else True)
+        if os.name == "nt":                                   # the real lock: Windows, for this account
+            real = signature.Signature(folder=Path(os.environ["WINSTON_HOME"]) / "real-signature")
+            real.save(png)
+            locked = real.file.read_bytes()
+            check("Windows really locks it, and unlocks it again for this account",
+                  signature.PNG not in locked and len(locked) > 600 and real.unlock(locked) == base64.b64decode(png.split(",", 1)[1]))
+            real.delete()
+        check("he can delete it in Settings", fresh.action("signature-delete", {})["saved"] is False and not fresh.signature.file.exists())
         ui = (ROOT / "winston" / "ui" / "app.js").read_text(encoding="utf-8") + (ROOT / "winston" / "ui" / "index.html").read_text(encoding="utf-8")
         check("Settings has the box for his words", 'id="aboutWords"' in ui and '"welcome-settings", { settings: { about:' in ui)
+        check("Settings shows the signature and can delete it", 'id="deleteSignature"' in ui and '"signature-delete"' in ui)
         app = later
         after = again
 

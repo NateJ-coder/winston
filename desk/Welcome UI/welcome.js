@@ -447,21 +447,91 @@
     /** What Winston already knows about working for him, and a box for anything he wants to add in his own words. */
     about() {
       const known = make("ul", { className: "jotted known" }, ...F.KNOWN.map(text => make("li", {}, curly(text))));
-      const box = make("textarea", { className: "about", maxLength: F.ABOUT_MOST, rows: 4,
-        placeholder: "For example: I start at seven. Call me Craige. Tell me about arrears first. Never phone a trustee after six." });
+      const box = make("textarea", { className: "about", maxLength: F.ABOUT_MOST, rows: 3,
+        placeholder: "For example: I start at seven. Tell me about arrears first." });
       box.setAttribute("aria-label", "Anything you want Winston to know about you, or how you want him to behave");
       box.value = state.about;
-      const leave = () => { state.about = F.cleanAbout(box.value); go("feedback"); };
+      const leave = () => { state.about = F.cleanAbout(box.value); go("signature"); };
       box.oninput = () => { state.about = F.cleanAbout(box.value); answersNode.replaceChildren(state.about ? primary("Continue", leave) : action("Skip for now", leave)); };
       draw({
         eyebrow: "about you",
         title: "Anything I should know?",
         small: true,
         body: [support("This is how I work to begin with:"), known,
-          support("Add anything about yourself, or how you’d like me to be. Your words come first where they differ. You can change this in Settings."), box],
+          note("Add anything about yourself, or how you’d like me to be. Your words come first. You can change them in Settings."), box],
         answers: [state.about ? primary("Continue", leave) : action("Skip for now", leave)],
       });
       narrator.say("Here is how I work to begin with. If there’s anything you’d like me to know, or do differently, type it in the box.");
+    },
+
+    /** He signs on the pen pad, up to three tries, and keeps the one he likes. It stays on this PC, locked by Windows. */
+    signature() {
+      const pad = make("canvas", { className: "signpad", width: 900, height: 225 });
+      pad.setAttribute("aria-label", "Sign here with the pen");
+      const ink = pad.getContext("2d");
+      ink.lineCap = ink.lineJoin = "round";
+      ink.strokeStyle = "#12203a";
+      let down = false, last = null, marks = 0;
+      const tries = [], shelf = make("div", { className: "signtries" });
+      const told = make("p", { className: "note" });
+      const at = event => { const box = pad.getBoundingClientRect(); return [(event.clientX - box.left) * pad.width / box.width, (event.clientY - box.top) * pad.height / box.height]; };
+      const wipe = () => { ink.clearRect(0, 0, pad.width, pad.height); marks = 0; };
+      pad.onpointerdown = event => { down = true; last = at(event); pad.setPointerCapture(event.pointerId); event.preventDefault(); };
+      pad.onpointermove = event => {
+        if (!down) return;
+        for (const one of (event.getCoalescedEvents ? event.getCoalescedEvents() : [event])) {
+          const here = at(one);
+          ink.lineWidth = one.pointerType === "pen" ? 1.6 + (one.pressure || 0.3) * 5 : 3;      // the harder he presses, the thicker the line
+          ink.beginPath(); ink.moveTo(...last); ink.lineTo(...here); ink.stroke();
+          last = here; marks += 1;
+        }
+      };
+      pad.onpointerup = pad.onpointercancel = () => { down = false; buttons(); };
+      const pick = n => { state.signaturePick = n; [...shelf.children].forEach((child, i) => child.classList.toggle("on", i === n)); buttons(); };
+      const keepTry = () => {
+        if (marks < 12 || tries.length >= F.SIGNATURE_TRIES) return;
+        tries.push(pad.toDataURL("image/png"));
+        const thumb = make("button", { type: "button", className: "signtry" }, make("img", { src: tries.at(-1), alt: `Try ${tries.length}` }));
+        const n = tries.length - 1;
+        thumb.onclick = () => pick(n);
+        shelf.append(thumb);
+        wipe();
+        pick(n);
+        told.textContent = tries.length >= F.SIGNATURE_TRIES ? "That’s three. Choose the one you like best." : "Kept. Sign again if you’d like another to choose from.";
+      };
+      const save = async () => {
+        const chosen = tries[state.signaturePick] || (marks >= 12 ? pad.toDataURL("image/png") : null);
+        if (!chosen) return;
+        told.textContent = "Saving…";
+        try {
+          const kept = await R.saveSignature(chosen);
+          if (kept.error) throw new Error(kept.error);
+          state.choices.signature = "saved";
+          tries.length = 0;                                   // the tries he didn't take are gone with the page
+          go("feedback");
+        } catch (error) { told.textContent = curly(error.message || "I couldn’t save it just now. Please try once more."); }
+      };
+      const skip = () => { state.choices.signature = state.choices.signature === "saved" ? "saved" : "skipped"; go("feedback"); };
+      function buttons() {
+        const some = marks >= 12, picked = tries[state.signaturePick] !== undefined;
+        answersNode.replaceChildren(...[
+          some && tries.length < F.SIGNATURE_TRIES && action("Keep and try again", keepTry),
+          some && action("Clear", () => { wipe(); buttons(); }),
+          (picked || some) && primary(picked ? "Use the chosen one" : "Use this one", save),
+          action(state.choices.signature === "saved" ? "Leave it as it is" : "Skip", skip),
+        ].filter(Boolean));
+      }
+      state.signaturePick = -1;
+      draw({
+        eyebrow: "your signature",
+        title: "Sign here, once",
+        small: true,
+        body: [support("Sign in the box with the pen. It stays on this PC, locked to you, and needs your fingerprint each time it’s used."),
+          pad, shelf, told],
+        answers: [],
+      });
+      buttons();
+      narrator.say("Sign in the box with the pen. You can try up to three times and keep the one you like.");
     },
 
     feedback() {
@@ -865,6 +935,7 @@
         (R.caps.voices.find(v => v.id === state.voice?.id)?.name ? ", " + R.caps.voices.find(v => v.id === state.voice.id).name : "") +
         (R.caps.narration && !state.voiceTrouble ? "" : ", with captions")],
       ["Recognising you", camera],
+      state.choices.signature === "saved" && ["Your signature", "Saved on this PC, locked to you."],
       state.about && ["In your words", state.about.length > 90 ? state.about.slice(0, 88).trimEnd() + "…" : state.about],
       state.choices.voiceId === "enrolled" && ["Your voice", voiceId],
       ["Email and calendar", microsoft],

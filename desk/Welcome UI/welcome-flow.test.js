@@ -62,7 +62,10 @@ test("reopening resumes where Craige was, and a finished Welcome opens on Finish
   assert.equal(F.next("microsoft365"), "email");
   assert.equal(F.next("email"), "day");
   assert.equal(F.next("day"), "about");
-  assert.equal(F.next("about"), "feedback");
+  assert.equal(F.next("about"), "signature");
+  assert.equal(F.next("signature"), "feedback");
+  assert.equal(F.resumeAt({stage: "signature"}), "signature");
+  assert.equal(F.SIGNATURE_TRIES, 3);
   assert.equal(F.resumeAt({stage: "about"}), "about");
   assert.equal(F.cleanAbout("  Call me   Craige.\r\n\n\n\nStart at seven. "), "Call me Craige.\n\nStart at seven.");
   assert.equal(F.cleanAbout("x".repeat(5000)).length, F.ABOUT_MOST);

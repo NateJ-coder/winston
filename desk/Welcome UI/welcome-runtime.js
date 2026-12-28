@@ -131,6 +131,8 @@ const WelcomeRuntime = (() => {
 
   /** Puts something on his list. It is on Today when Welcome is finished. */
   const addTask = text => api("day-add", { text });
+  /** His signature as a PNG data URL: kept only on this PC, locked by Windows to his account. */
+  const saveSignature = picture => api("signature-save", { picture }, { timeout: 15000 });
 
   const m365 = {
     status() { return api("microsoft365-status"); },
@@ -138,5 +140,5 @@ const WelcomeRuntime = (() => {
   };
 
   return { connected, refresh, get caps() { return caps; }, get status() { return status; }, load, progress, finish, local,
-    voice, camera, speaker, m365, addTask };
+    voice, camera, speaker, m365, addTask, saveSignature };
 })();
