@@ -714,6 +714,9 @@ class WhatsappGateway:
         elif name == "read_email":
             kind, label = "outlook_read", "look in your inbox"
             params = {key: args[key][:120] for key in ("sender", "subject", "when", "unread", "want")}
+            if str(args.get("mailbox") or "main").strip().casefold() not in ("", "main"):
+                params["mailbox"] = str(args["mailbox"])[:80]
+                label = "look in that mailbox"
         elif name in ("read_calendar", "open_meeting_link"):
             kind, label = "calendar", "look at your calendar"
             params = {"want": "join", "which": args["which"][:120]} if name == "open_meeting_link" else {"when": args["when"][:40], "want": args["want"][:40]}

@@ -227,7 +227,7 @@ How it should feel:
 | `draft_revise` | draft_id, changes | `winston_core.mail:Drafts.revise` |
 | `draft_approve` | draft_id, version, sha256, words | `winston_core.mail:Drafts.approve` |
 | `draft_discard` | draft_id | `winston_core.mail:Drafts.discard` |
-| `outlook_read` | sender (optional), subject (optional), when (optional), unread (optional), want (optional) | `winston.jobs.reading:run_mail` |
+| `outlook_read` | sender (optional), subject (optional), when (optional), unread (optional), want (optional), mailbox (optional) | `winston.jobs.reading:run_mail` |
 | `outlook_draft` | reply_to, body | `docs/tool-proposals/outlook.py` |
 | `away_mode` | until | `docs/tool-proposals/away.py` |
 | `phone_calls` | nothing | none yet |

@@ -47,6 +47,63 @@
   $("helperOn").onchange = (e) => act("helper", { enabled: e.target.checked }, e.target.checked ? "Claude will step in when I'm stuck." : "I'll stop when I'm stuck, and tell you.");
   $("learnDay").onchange = async (e) => { await act("notebook-learn", { enabled: e.target.checked }, e.target.checked ? "I'll start today. Give me a few days." : "I've stopped. What I already know is still here."); notebook(); };
   $("forgetAll").onclick = async () => { if (confirm("Forget everything in my notebook?\n\nThat's what you asked for, what you told me and what I know about your day. I can't bring it back.")) { await act("notebook-forget", { all: true }, "Forgotten."); notebook(); } };
+  // ---- his other mailboxes
+  let mailInfo = null, mailCert = "", mailDrawn = "";
+  function mailKind() {
+    if (!mailInfo) return;
+    const kind = $("mailboxKind").value, preset = mailInfo.presets[kind], proton = kind === "proton";
+    $("mailboxAddress").value = preset.address;
+    $("mailboxImapHost").value = preset.imap_host; $("mailboxImapPort").value = preset.imap_port;
+    $("mailboxSmtpHost").value = preset.smtp_host; $("mailboxSmtpPort").value = preset.smtp_port;
+    $("mailboxImapHost").readOnly = $("mailboxSmtpHost").readOnly = proton;
+    $("mailboxCertRow").hidden = !proton;
+    $("mailboxMayRead").checked = !proton;
+    $("mailboxPasswordLabel").textContent = proton ? "The Bridge’s own password for this mailbox (in the Bridge, under Mailbox details), not your Proton password" : "Password";
+    $("mailboxAbout").textContent = proton
+      ? "Proton Mail Bridge must be running on this PC, as it is for Outlook. I only accept the certificate the Bridge exported: in the Bridge, open Settings, Advanced settings, Export TLS certificates, then choose cert.pem here."
+      : "The server names are the usual ones for fuzio.co.za. Change them only if Nate says so.";
+    mailAbout();
+  }
+  function mailAbout() {
+    const shared = $("mailboxAddress").value.trim().toLowerCase() === "admin@fuzio.co.za";
+    $("mailboxReadAbout").textContent = (shared ? mailInfo.shared + " " : "") + mailInfo.anthropic;
+  }
+  function drawMail(info) {
+    const first = !mailInfo; mailInfo = info;
+    if (first) mailKind();
+    const drawn = JSON.stringify(info.added);
+    if (drawn === mailDrawn) return;
+    mailDrawn = drawn;
+    $("mailboxRows").replaceChildren(...info.added.map(box => {
+      const row = document.createElement("div"); row.className = "row";
+      const name = document.createElement("strong"); name.textContent = box.address;
+      const tick = document.createElement("label"); tick.className = "switch";
+      const input = document.createElement("input"); input.type = "checkbox"; input.checked = box.may_read;
+      input.onchange = async () => { try { await api("mailbox-read", { id: box.id, may_read: input.checked }); } catch (error) { $("mailboxSaid").textContent = error.message; } };
+      tick.append(input, document.createElement("span"), "Winston may read this");
+      const gone = document.createElement("button"); gone.type = "button"; gone.className = "text-button danger"; gone.textContent = "Remove";
+      gone.onclick = async () => { try { $("mailboxSaid").textContent = (await api("mailbox-remove", { id: box.id })).message; } catch (error) { $("mailboxSaid").textContent = error.message; } };
+      const about = document.createElement("p"); about.className = "muted"; about.textContent = (box.shared ? info.shared + " " : "") + info.anthropic;
+      const wrap = document.createElement("div"); row.append(name, tick, gone); wrap.append(row, about);
+      return wrap;
+    }));
+  }
+  $("mailboxKind").onchange = mailKind;
+  $("mailboxAddress").oninput = () => mailInfo && mailAbout();
+  $("mailboxCert").onclick = async () => {
+    try { const d = await api("mailbox-certificate", {}); if (d.path) { mailCert = d.path; $("mailboxCertName").textContent = d.path.split(/[\\/]/).pop(); } }
+    catch (error) { $("mailboxSaid").textContent = error.message; }
+  };
+  $("mailboxForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const password = $("mailboxPassword").value; $("mailboxPassword").value = "";
+    $("mailboxSaid").textContent = "Trying it…";
+    try {
+      const d = await api("mailbox-add", { kind: $("mailboxKind").value, address: $("mailboxAddress").value, password, imap_host: $("mailboxImapHost").value, imap_port: $("mailboxImapPort").value,
+        smtp_host: $("mailboxSmtpHost").value, smtp_port: $("mailboxSmtpPort").value, certificate: mailCert, may_read: $("mailboxMayRead").checked });
+      $("mailboxSaid").textContent = d.message; $("mailboxAdd").open = false;
+    } catch (error) { $("mailboxSaid").textContent = error.message; }
+  };
   $("nateNumberForm").onsubmit = async (e) => {
     e.preventDefault();
     try { const d = await api("nate-number", { number: $("nateNumber").value }); $("nateNumberSaid").textContent = d.error || d.message || ""; if (!d.error) $("nateNumber").value = ""; }
@@ -302,6 +359,7 @@
     $("draftsInfo").innerHTML = `<span class="k">Drafts go to</span><span class="v">${esc(s.drafts_dir)}</span>`;
 
     $("startAtSignIn").checked = s.start_at_sign_in;
+    if (s.mailboxes) drawMail(s.mailboxes);
     $("nateNumberNow").textContent = s.nate_alert_number
       ? "WhatsApp alerts about limits and faults go to " + s.nate_alert_number + ", set here."
       : "WhatsApp alerts about limits and faults go to the number Nate gave when my desk unit was first set up. Type another here to change it.";

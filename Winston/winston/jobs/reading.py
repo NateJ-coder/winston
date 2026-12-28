@@ -10,6 +10,7 @@ import webbrowser
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
+from .. import mailbox as other
 from .. import mailtext
 from ..outlook import ConnectionProblem, SignInRequired
 from .azores import JobError
@@ -68,10 +69,13 @@ def _mailbox(ctx, *capabilities):
 def run_mail(job_id, params, ctx):
     sender, subject, when = _text(params, "sender"), _text(params, "subject"), _text(params, "when", 40)
     unread, want = str(params.get("unread", "")).casefold() in ("yes", "true", "unread"), str(params.get("want", "latest")).casefold()
+    since, until = window(when, datetime.now(LOCAL))
+    wanted = _text(params, "mailbox", 80) if "mailbox" in params else ""
+    if other.named(wanted) or (wanted and other.here(ctx.w.cfg).find(wanted)):
+        return _other(job_id, ctx, wanted, since, until, unread, sender, subject, want, when)
     connector, mailbox, problem = _mailbox(ctx, "outlook_read")
     if problem or not mailbox:
         return _said(job_id, MAIL_KIND, problem or TICK_MAIL)
-    since, until = window(when, datetime.now(LOCAL))
     thread = "thread" in want or "conversation" in want
     ctx.step("Looking in your inbox")
     try:
@@ -81,6 +85,26 @@ def run_mail(job_id, params, ctx):
         return _said(job_id, MAIL_KIND, TICK_MAIL)
     except ConnectionProblem as exc:
         raise JobError(str(exc)) from None
+    return _read(job_id, found, "your inbox", unread, sender, subject, when, thread)
+
+
+def _other(job_id, ctx, wanted, since, until, unread, sender, subject, want, when):
+    """One of his other mailboxes (fuzio.co.za, or Proton through the Bridge), read the same way and under the same rule:
+    what other people wrote is read to him once and kept nowhere."""
+    boxes = other.here(ctx.w.cfg)
+    box = boxes.find(wanted)
+    if box is None:
+        return _said(job_id, MAIL_KIND, "That mailbox isn’t added yet. On your PC, open Winston’s Settings, then “Email and calendar”, and choose “Add a mailbox”.")
+    ctx.step("Looking in " + box["address"])
+    try:
+        found = boxes.read(box, since=since, until=until, unread=unread, sender=sender, subject=subject,
+                           most=1 if want.startswith("latest") or want == "one" else mailtext.MOST)
+    except other.Problem as exc:
+        return _said(job_id, MAIL_KIND, str(exc))
+    return _read(job_id, found, box["address"], unread, sender, subject, when, False)
+
+
+def _read(job_id, found, where, unread, sender, subject, when, thread):
     emails = mailtext.shorten(found)
     for item in emails:                    # a time he can read, in his own time zone
         try:
@@ -90,9 +114,9 @@ def run_mail(job_id, params, ctx):
     listed = [{key: item[key] for key in ("from", "at", "subject")} for item in emails]       # all that is kept
     if not emails:
         asked = " ".join(filter(None, ["unread" if unread else "", f"from {sender}" if sender else "", f"about {subject}" if subject else "", when]))
-        return _said(job_id, MAIL_KIND, f"I found no emails {asked}".rstrip() + " in your inbox.", "completed", count=0, emails=[])
+        return _said(job_id, MAIL_KIND, f"I found no emails {asked}".rstrip() + f" in {where}.", "completed", count=0, emails=[])
     count = len(emails)
-    answer = _said(job_id, MAIL_KIND, f"Read {count} email{'' if count == 1 else 's'} from your inbox.", "completed", count=count, emails=listed,
+    answer = _said(job_id, MAIL_KIND, f"Read {count} email{'' if count == 1 else 's'} from {where}.", "completed", count=count, emails=listed,
                    thread=thread)
     answer["_carry"] = {"emails": emails}          # their words: sent to the desk unit once, never stored (worker._execute)
     return answer

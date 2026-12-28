@@ -188,5 +188,20 @@ def choose_folder(title="Choose a folder", initial=None):
         return str(Path(p)) if p else None
 
 
+def choose_file(title="Choose a file", kinds=(("All files", "*.*"),)):
+    """Native file picker. Returns a path string or None if cancelled."""
+    with _picker_lock:
+        import tkinter
+        from tkinter import filedialog
+        root = tkinter.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        try:
+            p = filedialog.askopenfilename(parent=root, title=title, initialdir=str(Path.home()), filetypes=list(kinds))
+        finally:
+            root.destroy()
+        return str(Path(p)) if p else None
+
+
 def reveal_in_explorer(path: Path):
     subprocess.Popen(["explorer", "/select,", str(path)])

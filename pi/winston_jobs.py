@@ -147,7 +147,8 @@ RELEASE_TOOLS["preference_change"] = {
 # Reading only. What other people wrote comes back once, to be read to him, and forget_text() then takes it out of the record.
 RELEASE_TOOLS["outlook_read"] = {
     "kind": "outlook_read", "access": "read", "approval": "none",
-    "inputs": {"sender": ("text", False), "subject": ("text", False), "when": ("text", False), "unread": ("text", False), "want": ("text", False)},
+    "inputs": {"sender": ("text", False), "subject": ("text", False), "when": ("text", False), "unread": ("text", False), "want": ("text", False),
+               "mailbox": ("text", False)},
 }
 RELEASE_TOOLS["calendar"] = {
     "kind": "calendar", "access": "read", "approval": "none",

@@ -50,7 +50,8 @@ OPERATOR = [
          "or a summary of a thread. Only reads; it never sends, forwards, deletes or marks anything.",
          sender="Who it is from, as he said it, or 'anyone'", subject="Words from the subject he named, or 'any'",
          when="'today', 'this morning', 'this afternoon', 'yesterday', 'this week' or 'any'", unread="'yes' for unread email only, otherwise 'no'",
-         want="'latest' for the one newest email, 'list' for several, 'thread' for a summary of the whole conversation"),
+         want="'latest' for the one newest email, 'list' for several, 'thread' for a summary of the whole conversation",
+         mailbox="'main' for his usual Microsoft mailbox. 'fuzio' only when he names the fuzio.co.za or admin mailbox, 'proton' only when he names Proton or stsec"),
     tool("read_calendar", "Look at his own calendar: what is on today, tomorrow or this week, or when his next meeting is. Only reads.",
          when="'today', 'tomorrow', 'this week', 'next week' or 'any'", want="'list' for the appointments in that time, 'next' for his next meeting"),
     tool("look_at_screen", "Look once at what is showing on his PC screen, when he asks what is on his screen or wants something on it read, checked or explained. "

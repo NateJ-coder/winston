@@ -50,6 +50,34 @@
         </div>
         <p class="muted" data-m365-status role="status"></p>
       </div>
+      <section id="otherMail">
+        <h3>Other mailboxes</h3>
+        <p class="muted">For a mailbox that isn’t with Microsoft. You type its password yourself. Windows locks it to your account on this PC, and it goes nowhere else.</p>
+        <div id="mailboxRows"></div>
+        <details id="mailboxAdd">
+          <summary>Add a mailbox</summary>
+          <form id="mailboxForm" autocomplete="off">
+            <label>Which kind?<select id="mailboxKind"><option value="fuzio">fuzio.co.za</option><option value="proton">Proton Mail, through the Bridge on this PC</option></select></label>
+            <label>Email address<input type="email" id="mailboxAddress" autocomplete="off"></label>
+            <label><span id="mailboxPasswordLabel">Password</span><input type="password" id="mailboxPassword" autocomplete="new-password"></label>
+            <p class="muted" id="mailboxAbout"></p>
+            <div id="mailboxServers">
+              <label>Server for reading<input type="text" id="mailboxImapHost" autocomplete="off"></label>
+              <label>Its port<input type="text" id="mailboxImapPort" inputmode="numeric" autocomplete="off"></label>
+              <label>Server for sending<input type="text" id="mailboxSmtpHost" autocomplete="off"></label>
+              <label>Its port<input type="text" id="mailboxSmtpPort" inputmode="numeric" autocomplete="off"></label>
+            </div>
+            <div id="mailboxCertRow" hidden>
+              <button class="button secondary" type="button" id="mailboxCert">Choose the Bridge’s certificate…</button>
+              <span class="muted" id="mailboxCertName">None chosen</span>
+            </div>
+            <label class="switch"><input type="checkbox" id="mailboxMayRead"><span></span>Winston may read this</label>
+            <p class="muted" id="mailboxReadAbout"></p>
+            <button class="button primary" type="submit">Add this mailbox</button>
+          </form>
+        </details>
+        <p class="muted" id="mailboxSaid" role="status"></p>
+      </section>
     </details>
 
     <details class="card" id="files">

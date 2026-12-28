@@ -185,6 +185,7 @@ class App:
             "keys_taken": list(getattr(getattr(self, "keys", None), "taken", [])),
             "start_at_sign_in": winutil.start_at_sign_in_healthy(),
             "nate_alert_number": str(cfg.get("nate_alert_number", "") or ""),
+            "mailboxes": self._mailbox_list(),
             "roots": roots,
             "drafts_dir": cfg["drafts_dir"],
             "sender": cfg["sender"],
@@ -247,6 +248,43 @@ class App:
                 "message": f"Company navigation index could not be read: {type(exc).__name__}",
             }
 
+    def _mailbox_list(self):
+        from . import mailbox
+        return {"added": mailbox.here(self.cfg).listed(), "shared": mailbox.SHARED, "anthropic": mailbox.ANTHROPIC,
+                "presets": {kind: {key: preset[key] for key in ("label", "address", "imap_host", "imap_port", "smtp_host", "smtp_port")}
+                            for kind, preset in mailbox.PRESETS.items()}}
+
+    def _mailboxes(self, name, body):
+        """His other mailboxes, from Settings. A password comes in here once, is locked by Windows and is never sent back, logged
+        or put in an event; only the address is named in the log."""
+        from . import mailbox
+        boxes, w = mailbox.here(self.cfg), self.worker
+        try:
+            if name == "mailbox-certificate":
+                chosen = winutil.choose_file("Choose the certificate the Bridge exported (cert.pem)", (("Certificates", "*.pem *.crt *.cer"), ("All files", "*.*")))
+                return {"path": chosen} if chosen else {"cancelled": True}
+            if name == "mailbox-add":
+                port = lambda key: body.get(key) if str(body.get(key) or "").strip() else None
+                box = boxes.add(str(body.get("kind") or ""), body.get("address"), body.get("password"), imap_host=body.get("imap_host") or "",
+                                imap_port=port("imap_port"), smtp_host=body.get("smtp_host") or "", smtp_port=port("smtp_port"),
+                                certificate=str(body.get("certificate") or ""), may_read=body.get("may_read") is True)
+                w.event(f"Mailbox added: {box['address']}")
+                try:
+                    boxes.check(box)
+                except mailbox.Problem as exc:
+                    return {"message": f"Added, but I couldn’t log in yet: {exc}", "mailboxes": boxes.listed()}
+                return {"message": f"Added. I can log in to {box['address']}.", "mailboxes": boxes.listed()}
+            if name == "mailbox-remove":
+                boxes.remove(str(body.get("id") or ""))
+                w.event("A mailbox and its password were removed")
+                return {"message": "Removed, and its password is deleted.", "mailboxes": boxes.listed()}
+            if name == "mailbox-read":
+                boxes.allow(str(body.get("id") or ""), body.get("may_read") is True)
+                return {"mailboxes": boxes.listed()}
+        except mailbox.Problem as exc:
+            return {"error": str(exc)}
+        raise ValueError("Unsupported request")
+
     def action(self, name, body):
         w, cfg = self.worker, self.cfg
         if name == "day" or name.startswith("day-"):
@@ -269,6 +307,8 @@ class App:
             if found:
                 return {"handled": True, "said": commands.run(self, *found)}
             return commands.email(self, text) or {"handled": False}
+        if name.startswith("mailbox-"):
+            return self._mailboxes(name, body)
         if name == "ask-desk":
             # What he typed in Ask Winston and this PC has no short command for: the same conversation as a spoken question.
             text = body.get("text")
