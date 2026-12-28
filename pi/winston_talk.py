@@ -659,7 +659,14 @@ class Talk:
         made = self.voice.made() if hasattr(self.voice, "made") else {}
         if not isinstance(made, dict):
             made = {}
-        write(self.jobs / "talk" / "voices-list.json", {"at": self.clock(), "voices": [{"id": voice, "name": name} for name, voice in made.items()]})
+        path = self.jobs / "talk" / "voices-list.json"
+        if not made:
+            # The account couldn't be read just now, or has none yet. Look again in a minute, and until then
+            # keep the list he already has: one bad moment must not empty the choice of voices on his PC.
+            self._voices_told = self.clock() - 240
+            if (read(path) or {}).get("voices"):
+                return
+        write(path, {"at": self.clock(), "voices": [{"id": voice, "name": name} for name, voice in made.items()]})
 
     def _voices_do(self, mark, ask):
         import winston_voicemaker
@@ -688,8 +695,8 @@ class Talk:
                     self.mic.deaf.clear()
             elif do != "list":
                 raise winston_voicemaker.Problem("unknown request")
-            if do in ("six", "choose"):
-                self.voice.forget()
+            if do in ("six", "choose", "list"):
+                self.voice.forget()                  # look at the account again, so the list is today's
             self._tell_voices()
             write(answer, {"id": mark, "ok": True, **out, "voices": read(self.jobs / "talk" / "voices-list.json").get("voices", []), "left": maker.left()})
         except (winston_voicemaker.Problem, VoiceProblem) as problem:

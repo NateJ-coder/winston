@@ -262,10 +262,25 @@ class Worker:
                 self._voice_status = {**self._voice_status, "catalog": [{**v, "playable": True} for v in reply["voices"] if isinstance(v, dict)]}
         return reply
 
+    def refresh_voices(self):
+        """He pressed "Try again" where the voices are chosen: ask the desk unit for them now. Never raises; the page shows what came back."""
+        transport = self.transport
+        if transport is not None and self.state.get("code") == "connected" and not transport.simulated:
+            try:
+                self._ask_voices(transport)
+            except Exception as exc:                 # the line dropped while asking: he is told the voices can't be reached
+                with self._lock:
+                    self._voice_status = {"say": False, "preview": False, "catalog": [], "reason": str(exc)[:200] or "The Pi voice service is unavailable"}
+        return self.voice_status()
+
     def _sync_voice(self, transport):
         if transport.simulated or time.monotonic() < self._voice_retry_after:
             return
         self._voice_retry_after = time.monotonic() + 30
+        self._ask_voices(transport)
+        self.refresh_voiceid(transport)
+
+    def _ask_voices(self, transport):
         try:
             reply = transport.request({"op": "voice_status"}, timeout=15)
         except TransientError:
@@ -281,7 +296,6 @@ class Worker:
                       "reason": reply.get("error") or "The Pi voice service is unavailable"}
         with self._lock:
             self._voice_status = status
-        self.refresh_voiceid(transport)
 
     def refresh_voiceid(self, transport=None):
         """Whether the desk unit can learn his voice, and whether it knows it already."""

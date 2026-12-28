@@ -243,7 +243,23 @@
         delete describe.dataset.busy;
         describe.querySelector("button").disabled = false;
       };
-      const voiceControls = make("div", {}, picker, describe, told,
+      // The voices live on the desk unit. When it doesn't answer with them, say so and let him ask again; never just leave the choice out.
+      const unreached = make("div", { className: "voice-unreached", id: "voiceUnreached" });
+      const sayUnreached = text => { unreached.firstChild.textContent = curly(text); };
+      const again = action("Try again", async () => {
+        again.disabled = true;
+        sayUnreached("Asking my desk unit for its voices…");
+        try { await R.voice.again(); } catch (error) { console.error("voice-refresh", error); }
+        await R.refresh();
+        if (state.stage !== "style") return;
+        if (R.caps.voices.length) return steps.style();
+        sayUnreached(F.VOICES_UNREACHED);
+        again.disabled = false;
+      });
+      again.id = "voiceAgain";
+      unreached.append(make("p", { className: "note" }, curly(F.VOICES_UNREACHED)), again);
+      unreached.hidden = !R.connected || R.caps.voices.length > 0;
+      const voiceControls = make("div", {}, picker, unreached, describe, told,
         !R.caps.voices.length && savedUnavailable ? note("Your saved voice is unavailable now; I’ll keep it. Captions are available.") : "");
       async function example(play) {
         const ticket = ++state.voicePreviewTicket;

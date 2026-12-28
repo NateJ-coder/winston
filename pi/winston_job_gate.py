@@ -240,7 +240,7 @@ class Gate:
 
     VOICE_WAITS = {"list": 20, "describe": 110, "choose": 60, "play": 60, "stop": 5, "six": 3, "progress": 0}
 
-    def _voices_ask(self, msg):
+    def _voices_ask(self, msg, wait=None):
         do, folder = msg.get("do"), self.dir / "talk"
         fields = {"describe": {"description": 1000}, "choose": {"voice": 160, "name": 40}, "play": {"voice": 160}}.get(do, {})
         if do not in self.VOICE_WAITS or set(msg) - {"op", "rid", "do", *fields}:
@@ -267,7 +267,7 @@ class Gate:
             return {"ok": False, "error": "My voice isn't running"}
         mark = uuid.uuid4().hex
         self._write(folder / "voices-ask.json", {"id": mark, "do": do, "at": time.time(), **ask})
-        until = time.time() + self.VOICE_WAITS[do]
+        until = time.time() + (self.VOICE_WAITS[do] if wait is None else wait)
         while time.time() < until:
             found = read_answer()
             if found.get("id") == mark and "ok" in found:
@@ -295,6 +295,9 @@ class Gate:
                 return {"ok": False, "error": "Unexpected voice request fields"}
             if op == "voice_status":
                 found, ready = self._voices_made(), self._talking()
+                if ready and not found:          # the list isn't here yet: ask the talking program to read the account now
+                    self._voices_ask({"op": "voices", "do": "list"}, wait=8)
+                    found = self._voices_made()
                 return {"ok": True, "catalog": [{**voice, "playable": True} for voice in found], "preview": ready, "say": False,
                         "reason": None if ready and found else "No voices have been made for me yet" if ready else "My voice isn't running", "pending": []}
             if op == "voice_prepare":

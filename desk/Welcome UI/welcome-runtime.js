@@ -106,6 +106,8 @@ const WelcomeRuntime = (() => {
     describe(words) { return api("voice-describe", { words }, { timeout: 130000 }); },
     /** Keeps the sample he picked as his voice. Resolves with { voice: { id, name } }. */
     keep(voice) { return api("voice-keep", { voice }, { timeout: 80000 }); },
+    /** Asks the desk unit for its voices again. Resolves with { voices, reached }; `refresh()` afterwards shows them. */
+    again() { return api("voice-refresh", {}, { timeout: 30000 }); },
   };
 
   // ------------------------------------------------------------ the Pi camera. Preview, enroll and verify are separate.

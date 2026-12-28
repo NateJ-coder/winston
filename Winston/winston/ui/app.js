@@ -87,7 +87,9 @@
     const id = "like-" + row.key, about = row.about ? `<small>${esc(row.about)}</small>` : "", words = `<span>${esc(row.name)}${about}</span>`;
     if (row.choices.length === 2 && row.choices[0].value === "off")
       return `<label class="switch like"><input type="checkbox" id="${id}" data-like="${row.key}" ${row.value === "on" ? "checked" : ""}><span></span>${words}</label>`;
-    if (row.kind === "voice" && !row.choices.length) return `<div class="like">${words}<em>Not connected yet</em></div>`;
+    // The voices made for him live on the desk unit. When it hasn't answered with them, say so and let him ask again.
+    if (row.kind === "voice" && !row.choices.length)
+      return `<div class="like">${words}<em id="voiceNone">I can’t reach my voices on the desk just now. <button type="button" class="text-button" data-voice-again>Try again</button></em></div>`;
     const field = row.kind === "text" ? `<input type="text" maxlength="40" id="${id}" data-like="${row.key}" value="${esc(row.value)}">`
       : row.kind === "time" ? `<input type="time" id="${id}" data-like="${row.key}" value="${esc(row.value)}">`
         : `<select id="${id}" data-like="${row.key}">${row.value === "" ? `<option value="">Choose one</option>` : ""}${row.choices.map((c) => `<option value="${esc(c.value)}" ${c.value === row.value ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select>`;
@@ -116,6 +118,14 @@
     for (const pick of result.choices || []) add(pick.label, async () => { const d = await act("preference-set", { key: pick.key, value: pick.value }); if (d) said({ said: "Done. " + d.said, undo: d.changed }); likes(); });
     if (result.undo) add("Undo", async () => { const d = await act("preference-undo"); if (d) said(d); likes(); });
   }
+  document.addEventListener("click", async (e) => {
+    const again = e.target.closest?.("[data-voice-again]");
+    if (!again) return;
+    again.disabled = true;
+    again.textContent = "Asking…";
+    try { const d = await api("voice-refresh", {}); toast(d.reached ? "Here are my voices." : d.said); } catch (err) { toast(err.message); }
+    likes.drawn = ""; likes();
+  });
   document.addEventListener("change", async (e) => {
     const key = e.target.dataset?.like;
     if (!key) return;

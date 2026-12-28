@@ -210,6 +210,10 @@ class App:
             return commands.email(self, text) or {"handled": False}
         if name in ("voice-prepare", "voice-preview", "voice-stop"):
             return w.voice_request(name.removeprefix("voice-"), body.get("voice"))
+        if name == "voice-refresh":
+            found = w.refresh_voices()
+            voices = [{"id": v["id"], "name": v["name"]} for v in found.get("catalog") or [] if isinstance(v, dict) and v.get("id") and v.get("name")]
+            return {"voices": voices, "reached": bool(voices), "said": "" if voices else "I can’t reach my voices on the desk just now."}
         if name == "voice-describe":
             from . import helper
             found = w.voices("describe", description=helper.voice_description(cfg, body.get("words")))
