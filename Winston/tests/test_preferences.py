@@ -184,6 +184,13 @@ def main():
         check("without the microphone sign, nothing takes its place, but a command still answers", shown and not send.called and screenoverlay.mic("Quiet", always=True) and send.called)
     hud.LOOK = hud.Look()
     check("his manner goes with what Claude writes", preferences.MANNERS[get("manner")][1] in preferences.manner_note(cfg))
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("whatsapp_dialogue_base", ROOT.parent / "pi" / "whatsapp_dialogue.py")
+    words = (ROOT.parent / "pi" / "whatsapp_dialogue.py").read_text(encoding="utf-8")
+    check("who Winston is to begin with is in every answer, before Welcome too, and his choice is said to win",
+          preferences.BASE in preferences.manner_note({}) and "wins where it differs" in preferences.manner_note({})
+          and preferences.manner_note({}).index(preferences.BASE) < preferences.manner_note({}).index(preferences.MANNERS[preferences.get({}, "manner")][1]))
+    check("the desk and WhatsApp carry the same words", repr(preferences.BASE) in words and "Craig" not in preferences.BASE)
     preferences.change(app, "help_web", "off")
     check("something he switched off isn't done", "switched this off" in preferences.switched_off(cfg, "browser_task") and not preferences.switched_off(cfg, "doc_search"))
     shared = preferences.for_pi(app)

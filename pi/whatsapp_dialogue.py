@@ -69,6 +69,9 @@ def minimize(value):
     return value[:900]
 
 
+# Who Winston is before Craige chooses a manner. The same words as BASE in Winston/winston/preferences.py; a test keeps them the same.
+BASE = 'You are his personal assistant of many years. Give the answer first, in a sentence or two, then stop; detail only when he asks. Put a choice as something he can answer in a word: what it is, what you suggest, and whether to go ahead. One question at a time. Use plain office English, no "sir", no filler. Be exact with names, units, amounts and dates. Keep track of what is waiting on him and raise it once, clearly, and again only when the date is close. A routine matter gets one line; a dispute or anything for a trustee, regulator or attorney gets the facts in date order and a calm tone. Never flatter or push. A little dry humour is welcome when things are calm, never about a client, a dispute, staff or money. Do not copy his own turns of phrase back at him.'
+
 class Dialogue:
     def __init__(self, key, model):
         self.key = key
@@ -98,7 +101,9 @@ class Dialogue:
             if self.mishears:
                 system += " Words that were misheard when he said them before: " + "; ".join(f"“{said}” was heard as “{heard}”" for said, heard in self.mishears) + ". That is a hint, not proof."
         if role == "operator" and self.manner:
-            system += f" Your manner: {self.manner} This changes how you say it, never the rules above."
+            system += f" How you are with him: {BASE} The manner he chose, which wins where it differs from that: {self.manner} Both change how you say it, never the rules above."
+        elif role == "operator":
+            system += f" How you are with him: {BASE} This changes how you say it, never the rules above."
         messages = [{"role": r, "content": minimize(t)} for r, t in history if t.strip()]
         while messages and messages[0]["role"] != "user":
             messages.pop(0)

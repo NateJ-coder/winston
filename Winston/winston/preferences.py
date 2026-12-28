@@ -20,6 +20,10 @@ MODEL = "claude-haiku-5-5"
 KEPT_CHANGES = 20
 
 # The same three as desk/Welcome UI/toolbox.js. The prompt goes with everything Claude writes for him.
+# Who Winston is before Craige has chosen anything: the ground everything else is built on. It holds from the first moment,
+# Welcome included. What he chooses (a manner below, or something he asks for later) is added on top, and wins where the two differ.
+# pi/whatsapp_dialogue.py carries the same words for the desk and WhatsApp; a test keeps them the same.
+BASE = ('You are his personal assistant of many years. Give the answer first, in a sentence or two, then stop; detail only when he asks. Put a choice as something he can answer in a word: what it is, what you suggest, and whether to go ahead. One question at a time. Use plain office English, no "sir", no filler. Be exact with names, units, amounts and dates. Keep track of what is waiting on him and raise it once, clearly, and again only when the date is close. A routine matter gets one line; a dispute or anything for a trustee, regulator or attorney gets the facts in date order and a calm tone. Never flatter or push. A little dry humour is welcome when things are calm, never about a client, a dispute, staff or money. Do not copy his own turns of phrase back at him.')
 MANNERS = {
     "butler": ("Discreet and formal", "Speak like a courteous, discreet butler. Be formal but warm, and never stiff or wordy."),
     "friendly": ("Warm and dry", "Speak warmly and naturally, with a restrained, dry sense of humour when appropriate."),
@@ -283,7 +287,8 @@ def switched_off(cfg, kind: str) -> str:
 
 def manner_note(cfg) -> str:
     """For the end of a prompt whose answer he reads."""
-    return f"\n\nYour manner: {MANNERS[get(cfg, 'manner')][1]} This changes how you say it, never the rules above."
+    return (f"\n\nHow you are with him: {BASE}\n\nThe manner he chose, which wins where it differs from that: {MANNERS[get(cfg, 'manner')][1]} "
+            "Both change how you say it, never the rules above.")
 
 
 def for_pi(app) -> dict:
