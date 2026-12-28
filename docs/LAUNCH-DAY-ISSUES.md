@@ -90,3 +90,9 @@ same way as his Microsoft mailbox: unread stays unread, and other people's words
 Not in two-c: sending from these mailboxes (the code that sends is written and tested against a made-up server, but nothing
 calls it yet, so Winston cannot send from them), adding a mailbox in Welcome, and reading a whole thread there. None of it has
 met the real servers. Scheduled requests, creating a meeting and signing a PDF are for another day.
+
+Build two-c also has "Check his PC.cmd" (send_to_pc.py --check). The Winston running on his dad's PC checks himself and the
+laptop shows the answer: the build, whether the desk unit is connected, by which route and whether it answered just now, the
+desk microphones, the voice and Piper, and for each thing he can be asked for "ready" or "NOT READY" with the reason and the
+setting. It changes nothing, does nothing, reads no email, calendar or screen, and prints no address, number or name. It
+cannot see the desk unit's version or the WhatsApp route; "2 Test the Pi" covers those. It needs build two-c on his PC.

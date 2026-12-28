@@ -497,7 +497,8 @@ class Gate:
             return {"ok": True, "available": available, "state": now if available else "off", "voice": str(state.get("voice") or "")[:200],
                     "telling": state.get("telling") if available else None, "resting": state.get("state") == "resting",
                     # for the listening test: when a voice was last heard and whether it was clear. Never the words.
-                    "heard": {k: state["heard"].get(k) for k in ("at", "clear")} if isinstance(state.get("heard"), dict) else None, "now": time.time()}
+                    "heard": {k: state["heard"].get(k) for k in ("at", "clear")} if isinstance(state.get("heard"), dict) else None, "now": time.time(),
+                    "piper": Path(os.environ.get("WINSTON_PIPER", "/var/lib/winston/piper")).joinpath("voice.onnx").is_file()}
         if op == "maintainer_number":
             # Typed by a person in Settings on his paired PC, under "For Nate". The WhatsApp service reads it, checks it again and
             # only then uses it; nothing a message, an email or the desk voice says can reach this.

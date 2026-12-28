@@ -4,6 +4,7 @@
     python Winston/tools/send_to_pc.py --stage App_folder --version <commit>     copies and unpacks it there; changes nothing he uses
     python Winston/tools/send_to_pc.py --switch --version <commit>               quits the old one and starts the new one
     python Winston/tools/send_to_pc.py --back                                    the version and settings from before
+    python Winston/tools/send_to_pc.py --check                                   Winston on his PC checks himself; nothing is changed
 
 It uses the login Nathan already set up for that PC (`craig-admin` in the SSH settings), so it only talks to the PC whose
 key is known. pc_release.ps1 does the work there. No key, password or setting of Nathan's goes along.
@@ -101,6 +102,35 @@ def fetch_report(host, kept=None, copy=subprocess.run) -> int:
     return 0
 
 
+THERE = "AppData\\Local\\Winston\\Companion\\Report"
+
+
+def check(host, run=subprocess.run, pause=None, tries=15) -> int:
+    """Ask the Winston that is running on his PC to check himself, and print what he says. It leaves one empty file in his
+    report folder for a moment; Winston answers with a text file beside it. Nothing he uses is changed and nothing is done."""
+    import time
+    pause = pause or time.sleep
+
+    def there(command, seconds=30):
+        try:
+            return run(["ssh", *options(host), ALIAS, command], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=seconds)
+        except subprocess.TimeoutExpired:
+            return None
+    asked = there(f'cmd /c "if exist {THERE} (del /q {THERE}\\check.txt 2>nul & type nul > {THERE}\\check.ask & echo asked) else (echo nofolder)"')
+    if asked is None or asked.returncode or "asked" not in asked.stdout:
+        print("I couldn't ask. Either I can't log in to his PC, or Winston has never run there (he has no report folder yet).", file=sys.stderr)
+        return 1
+    for _ in range(tries):
+        pause(2)
+        got = there(f'cmd /c "if exist {THERE}\\check.ask (echo waiting) else (type {THERE}\\check.txt)"')
+        if got is not None and not got.returncode and got.stdout.strip() and got.stdout.strip() != "waiting":
+            print(got.stdout.strip(), flush=True)
+            return 0
+    there(f'cmd /c "del /q {THERE}\\check.ask 2>nul"')
+    print("Winston did not answer. He is not running on his PC, or the version there is from before this check (build two-c).", file=sys.stderr)
+    return 1
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -109,6 +139,7 @@ def main(argv=None) -> int:
     mode.add_argument("--switch", action="store_true")
     mode.add_argument("--back", action="store_true")
     mode.add_argument("--report", action="store_true", help="copy Winston's fault record from his PC to this laptop; nothing there is changed")
+    mode.add_argument("--check", action="store_true", help="ask the Winston running on his PC to check himself: the desk unit, and whether each thing is ready")
     parser.add_argument("--version", default="")
     args = parser.parse_args(argv)
     version = args.version[:12]
@@ -123,6 +154,8 @@ def main(argv=None) -> int:
         return remote(host, "-Do", "look")
     if args.report:
         return fetch_report(host)
+    if args.check:
+        return check(host)
     if args.back:
         return remote(host, "-Do", "back", seconds=300)
     if args.switch:
