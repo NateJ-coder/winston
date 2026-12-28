@@ -103,11 +103,20 @@ def tester(choice, env, python=sys.executable, run=subprocess.run):
     return _run([python, str(HERE / "test_pi.py")], env | {"WINSTON_KEY_OPEN": "1"}, fed=f"{choice}\nq\n", seconds=1500, run=run)
 
 
+def _system_context():
+    """The same check the app makes for the company's mail host: Windows' own (see winston/mailbox.py)."""
+    try:
+        import truststore
+        return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    except ImportError:
+        return ssl.create_default_context()
+
+
 def hello(host, port, wanted, connect=socket.create_connection, wrap=None, seconds=12) -> tuple[bool, str]:
     """Whether a mail server answers its greeting. It stops before any name or password: nothing is signed in to."""
     try:
         with connect((host, port), timeout=seconds) as plain:
-            line = (wrap or ssl.create_default_context().wrap_socket)(plain, server_hostname=host)
+            line = (wrap or _system_context().wrap_socket)(plain, server_hostname=host)
             try:
                 first = line.recv(200)
             finally:

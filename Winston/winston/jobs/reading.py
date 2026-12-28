@@ -94,7 +94,12 @@ def _other(job_id, ctx, wanted, since, until, unread, sender, subject, want, whe
     boxes = other.here(ctx.w.cfg)
     box = boxes.find(wanted)
     if box is None:
-        return _said(job_id, MAIL_KIND, "That mailbox isn’t added yet. On your PC, open Winston’s Settings, then “Email and calendar”, and choose “Add a mailbox”.")
+        from .. import settingshelp
+        try:                                   # so that "open that setting" opens the card where a mailbox is added
+            ctx.w.store.enqueue_desktop_request("mailbox-card:" + job_id, "blocked_setting", {"card": settingshelp.SETTINGS["mailbox"][2]})
+        except AttributeError:
+            pass
+        return _said(job_id, MAIL_KIND, settingshelp.mailbox_guide(other.named(wanted) if hasattr(other, "named") else ""))
     ctx.step("Looking in " + box["address"])
     try:
         found = boxes.read(box, since=since, until=until, unread=unread, sender=sender, subject=subject,

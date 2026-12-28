@@ -26,6 +26,16 @@ from pathlib import Path
 
 from . import mailtext
 
+def system_context() -> ssl.SSLContext:
+    """The checks Windows itself makes, as his browser and Outlook do. The company's mail host (cp65.domains.co.za) sends its
+    own certificate without the one that vouches for it; Windows fetches the missing one, Python alone refuses the server."""
+    try:
+        import truststore
+        return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    except ImportError:
+        return ssl.create_default_context()
+
+
 PRESETS = {
     "fuzio": {"label": "fuzio.co.za", "imap_host": "cp65.domains.co.za", "imap_port": 993, "imap_tls": "ssl",
               "smtp_host": "cp65.domains.co.za", "smtp_port": 465, "smtp_tls": "ssl", "may_read": True, "address": "admin@fuzio.co.za"},
@@ -165,7 +175,7 @@ class Mailboxes:
     def _context(self, box) -> ssl.SSLContext:
         if box["kind"] == "proton":
             return self._pinned(box["certificate"])
-        return ssl.create_default_context(cafile=self.trusted) if self.trusted else ssl.create_default_context()
+        return ssl.create_default_context(cafile=self.trusted) if self.trusted else system_context()
 
     def _password(self, box) -> str:
         try:

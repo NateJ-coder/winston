@@ -176,6 +176,11 @@ class DesktopHelper:
             from . import commands
             commands.run(self.app, {"touch_quiet": "quiet_toggle", "touch_stop": "stop", "touch_bar": "bar"}[kind])
             return
+        if kind == "blocked_setting":             # a job was stopped by a setting: remember its card for "open that setting"
+            card = str(payload.get("card") or "")
+            if card in ("likes", "microsoft", "camera"):
+                self.app.blocked_setting = card
+            return
         if kind == "open_setting":                # asked aloud or on WhatsApp: the card of the setting that last stopped him
             from . import settingshelp
             settingshelp.open_last(self.app)
