@@ -22,6 +22,7 @@
     </div>
     <button type="button" class="back" id="back" hidden></button>
     <h1 id="question" tabindex="-1"></h1>
+    <button type="button" class="button explain" id="explain" hidden>Explain it to me</button>
   </header>
 
   <main id="answer"></main>
@@ -31,6 +32,12 @@
 
   <form class="ask" id="ask" autocomplete="off">
     <div>
+      <!-- While Winston explains, his words take the place of the question line. -->
+      <div class="telling" id="telling" hidden>
+        <p id="caption"></p>
+        <button type="button" class="button" id="next" hidden>Next</button>
+        <button type="button" class="button main" id="stop">Stop</button>
+      </div>
       <p id="reply" role="status"></p>
       <label for="followup">Ask a follow-up</label>
       <input type="text" id="followup" maxlength="300">
