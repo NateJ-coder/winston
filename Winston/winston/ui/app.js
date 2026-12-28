@@ -93,7 +93,9 @@
     const field = row.kind === "text" ? `<input type="text" maxlength="40" id="${id}" data-like="${row.key}" value="${esc(row.value)}">`
       : row.kind === "time" ? `<input type="time" id="${id}" data-like="${row.key}" value="${esc(row.value)}">`
         : `<select id="${id}" data-like="${row.key}">${row.value === "" ? `<option value="">Choose one</option>` : ""}${row.choices.map((c) => `<option value="${esc(c.value)}" ${c.value === row.value ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select>`;
-    return `<label class="like" for="${id}">${words}${field}</label>`;
+    // A voice can be heard before it is chosen: one short line through the speaker on his desk.
+    const listen = row.kind === "voice" ? `<div class="like listen"><span></span><span><button type="button" class="text-button" id="voiceListen" data-voice-listen="${id}">Listen</button> <em id="voiceHeard" role="status"></em></span></div>` : "";
+    return `<label class="like" for="${id}">${words}${field}</label>${listen}`;
   }
   async function likes() {
     let p;
@@ -118,6 +120,25 @@
     for (const pick of result.choices || []) add(pick.label, async () => { const d = await act("preference-set", { key: pick.key, value: pick.value }); if (d) said({ said: "Done. " + d.said, undo: d.changed }); likes(); });
     if (result.undo) add("Undo", async () => { const d = await act("preference-undo"); if (d) said(d); likes(); });
   }
+  let listening = 0;
+  document.addEventListener("click", async (e) => {
+    const listen = e.target.closest?.("[data-voice-listen]");
+    if (!listen) return;
+    const voice = $(listen.dataset.voiceListen)?.value, note = $("voiceHeard"), turn = ++listening;
+    if (!voice) { note.textContent = "Choose a voice first."; return; }
+    listen.textContent = "Playing…";
+    note.textContent = "";
+    try { await api("voice-stop", {}); } catch { /* nothing was playing, or the desk unit is away: the next call says so */ }
+    try {
+      await api("voice-preview", { voice });
+      if (turn === listening && listen.isConnected) listen.textContent = "Listen again";
+    } catch {
+      if (turn !== listening) return;                 // he pressed again meanwhile; that press speaks for itself
+      const button = $("voiceListen") || listen;
+      button.textContent = "Try again";
+      ($("voiceHeard") || note).textContent = "I can’t reach my speaker just now.";
+    }
+  });
   document.addEventListener("click", async (e) => {
     const again = e.target.closest?.("[data-voice-again]");
     if (!again) return;

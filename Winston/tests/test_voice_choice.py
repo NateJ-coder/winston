@@ -99,6 +99,26 @@ class Camera(unittest.TestCase):
         self.assertEqual((answer["ok"], answer["preview"], answer["enroll"]), (True, False, False))
         self.assertTrue(answer["why"])                    # always a reason when it can't
 
+    def test_settings_lets_him_hear_a_voice_before_choosing_it(self):
+        settings = (ROOT / "Winston" / "winston" / "ui" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('data-voice-listen="${id}">Listen</button>', settings)
+        self.assertIn('await api("voice-stop", {})', settings, "a sample that is playing stops when another is pressed")
+        self.assertIn('await api("voice-preview", { voice })', settings)
+        self.assertIn("I can’t reach my speaker just now.", settings)
+        self.assertIn('button.textContent = "Try again"', settings)
+        asked = []
+
+        def request(message, timeout=None):
+            asked.append(message)
+            return {"ok": True}
+        w = SimpleNamespace(transport=SimpleNamespace(simulated=False, request=request), state={"code": "connected"})
+        Worker.voice_request(w, "stop")
+        Worker.voice_request(w, "preview", "voice-123")
+        self.assertEqual(asked, [{"op": "voice_stop"}, {"op": "voice_preview", "voice": "voice-123"}], "one fixed short line, said by the desk unit")
+        w.state["code"] = "reconnecting"
+        with self.assertRaises(RuntimeError):
+            Worker.voice_request(w, "preview", "voice-123")
+
     def test_welcome_says_why_the_face_step_is_missing_and_settings_can_reopen_it(self):
         page = (ROOT / "desk" / "Welcome UI" / "welcome.js").read_text(encoding="utf-8")
         self.assertIn("!can && cameraNote(() => steps.intro())", page)
