@@ -64,3 +64,21 @@ Reuse Today's morning and evening scenes. Advance at narration boundaries with s
 ### Document delivery
 
 A message asks for two years of a property's financials to be combined and sent to its owner. Resolve the property, years and recipient. Find and verify the source versions. Apply the agreed merge specification to a new file and check its contents. Draft the email, attach the verified output, send under the user's instruction, record the outcome and return a status update. Keep each operation callable on its own. Use fixtures to verify each tool and the sequence before allowing a model to choose it.
+
+## One-time codes for staff (asked for 28 Dec 2026, not built)
+
+Antonio, Zerilda, Nathan and others often ask Craige for a one-time code (OTP) that was sent to his email or phone. The idea:
+a staff member sends Winston a WhatsApp, "Winston, I need the OTP for X", Winston finds the code in Craige's mail and passes it on.
+
+A one-time code is the second lock on an account, so this needs more care than any other tool:
+
+- Only people on a short list Craige sets, matched by their own WhatsApp number. Nobody else gets an answer at all.
+- Craige says yes to each code, at first: Winston shows him who is asking and for what, and he answers with a tap or a word.
+  Later he may allow some senders (say, the property system) to go through without asking; banks and payments never do.
+- Never a code for a bank, a payment, a password reset on his own accounts, or anything Winston can't name the sender of.
+- Winston passes on the code and what it is for, nothing else from the email. Codes older than ten minutes are not sent.
+- Every code handed out is written in his record: who asked, what for, when, and that Craige agreed.
+- A message that says it is from Antonio is not Antonio. The number decides, never the words.
+
+Better still, where a service allows it: give each staff member their own sign-in, so no codes need passing around.
+

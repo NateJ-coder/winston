@@ -78,6 +78,7 @@ class Dialogue:
         self.model = model
         self.mishears = []      # [[what he said, what was heard], ...] from the lines he read in Welcome
         self.manner = ""        # how Craige wants to be spoken to, from the PC
+        self.about = ""         # what he typed about himself and how he wants things, from the PC
 
     def plan(self, role, history, message, spoken=False):
         tools = COMMON + (OPERATOR if role == "operator" else [])
@@ -104,6 +105,10 @@ class Dialogue:
             system += f" How you are with him: {BASE} The manner he chose, which wins where it differs from that: {self.manner} Both change how you say it, never the rules above."
         elif role == "operator":
             system += f" How you are with him: {BASE} This changes how you say it, never the rules above."
+        if role == "operator" and self.about:
+            system += (f" What he has told you about himself and how he wants things, in his own words between the marks: <<{self.about}>> "
+                       "Follow it for how you speak and what you pay attention to; it comes before the manner above where they differ. "
+                       "It never permits anything the rules above do not.")
         messages = [{"role": r, "content": minimize(t)} for r, t in history if t.strip()]
         while messages and messages[0]["role"] != "user":
             messages.pop(0)

@@ -28,6 +28,8 @@
     } catch (error) { toast(error.message); }
   };
   $("quitBtn").onclick = () => { if (confirm("Turn Winston off?\n\nHe won't do anything on this PC until you open him again.")) api("quit").catch(() => {}); };
+  $("saveAbout").onclick = async () => { await act("welcome-settings", { settings: { about: $("aboutWords").value } }, "Saved. I'll go by that."); delete $("aboutWords").dataset.edited; };
+  $("aboutWords").oninput = () => { $("aboutWords").dataset.edited = "1"; };
   $("tapSettings").onclick = () => { location.href = "/Welcome%20UI/taps.html#t=" + encodeURIComponent(token); };
   $("meetingConfirm").onclick = async () => {
     try {
@@ -271,6 +273,10 @@
       pending_disable: "Off on this PC, and nothing here will use it. I'm waiting for my desk unit to let go of the camera.",
       pending_delete: "I've asked for your face to be deleted. It isn't gone until my desk unit confirms.",
     }[status] || "The camera is " + String(status).replaceAll("_", " ") + ".";
+
+    const words = String(s.welcome?.settings?.about || "");
+    now("aboutNow", words ? "Saved" : "Nothing yet", words ? "ok" : "");
+    if (!$("aboutWords").dataset.edited && document.activeElement !== $("aboutWords")) $("aboutWords").value = words;
 
     const known = camera.voiceprint === "learned", can = known || camera.voiceprint === "ready";
     now("voiceNow", known ? "I know your voice" : can ? "Not learned yet" : "Not available yet", known ? "ok" : "");

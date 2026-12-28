@@ -2,9 +2,9 @@
 // welcome.js draws it; welcome-runtime.js talks to Winston.
 const WelcomeFlow = (() => {
   /** Saved stages, in order. "preparing" sits between style and intro but is never saved. */
-  const STAGES = ["hello", "style", "intro", "face", "voiceid", "microsoft365", "email", "day", "feedback", "finish"];
+  const STAGES = ["hello", "style", "intro", "face", "voiceid", "microsoft365", "email", "day", "about", "feedback", "finish"];
   /** What he sees as steps. Recognising his face and voice is one step, and is skipped when it isn't possible yet. */
-  const STEP = { style: 1, intro: 2, face: 2, voiceid: 2, microsoft365: 3, email: 3, day: 4, feedback: 5 }, STEPS = 5;   // the two email words belong to the email step, so skipping Microsoft leaves no gap
+  const STEP = { style: 1, intro: 2, face: 2, voiceid: 2, microsoft365: 3, email: 3, day: 4, about: 5, feedback: 5 }, STEPS = 5;   // the two email words belong to the email step, so skipping Microsoft leaves no gap
 
   /** The same three manners as toolbox.js; voice is selected separately. */
   const STYLES = [
@@ -21,6 +21,16 @@ const WelcomeFlow = (() => {
     if (choice && typeof choice.id === "string" && choice.id) return { ...choice };
     return voices.length ? { id: voices[0].id, library: "" } : null;
   };
+  /** What Winston starts out knowing, said to him in a few lines before he adds his own. */
+  const KNOWN = [
+    "I keep it short: the answer first, then I stop.",
+    "I put a choice so you can answer in a word, and I ask one thing at a time.",
+    "I keep track of what is waiting on you and bring it back before it is late.",
+    "Emails I write for you end without a sign-off. Your signature is added when they are sent.",
+  ];
+  const ABOUT_MOST = 1200;
+  /** His own words about himself and how he wants things, tidied: no stray spacing, never longer than fits. */
+  const cleanAbout = text => String(text || "").replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, ABOUT_MOST);
   const cleanName = name => String(name || "").trim().slice(0, 40);
 
   /**
@@ -168,7 +178,7 @@ const WelcomeFlow = (() => {
   /** A caption needs this long on screen when there is no voice to time it. */
   const readingTime = line => Math.max(1800, Math.min(9000, 62 * String(line).length));
 
-  return { VOICE_LINES, VOICE_CHECK, voiceTrouble, STAGES, STEP, STEPS, STYLES, EXAMPLE, RECOGNISE, FACE_LINE, HOLLYWOOD, POSES, STRAIGHT, style, voiceChoice, greeting, text, faceOutcome, previewHint,
+  return { KNOWN, ABOUT_MOST, cleanAbout, VOICE_LINES, VOICE_CHECK, voiceTrouble, STAGES, STEP, STEPS, STYLES, EXAMPLE, RECOGNISE, FACE_LINE, HOLLYWOOD, POSES, STRAIGHT, style, voiceChoice, greeting, text, faceOutcome, previewHint,
     topics, m365Intro, m365Result, resumeAt, next, previous, readingTime };
 })();
 if (typeof module === "object") module.exports = WelcomeFlow;

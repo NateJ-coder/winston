@@ -150,6 +150,8 @@ h1, p, dl, dd, figure { margin: 0; }
 .surface .jot button { padding: 0 calc(30 * var(--u)); border: 1px solid rgb(245 236 220 / .8); border-radius: calc(10 * var(--u)); }
 .surface .jot button:hover { background: rgb(245 236 220 / .12); text-decoration: none; }
 .jotted { max-height: calc(190 * var(--u)); margin: calc(18 * var(--u)) 0 0; padding: 0; overflow: auto; list-style: none; font-size: max(18px, 28 * var(--u)); line-height: 1.5; }
+.jotted.known { max-height: none; margin-top: calc(10 * var(--u)); font-size: max(16px, 24 * var(--u)); line-height: 1.35; }
+textarea.about { display: block; width: 100%; margin-top: calc(18 * var(--u)); padding: calc(16 * var(--u)) calc(24 * var(--u)); border: 0; border-radius: calc(10 * var(--u)); color: var(--ink); background: var(--paper); font: 400 max(18px, 26 * var(--u)) var(--sans); line-height: 1.35; resize: none; }
 .jotted li::before { content: "✓  "; color: rgb(var(--amber)); }
 
 /* Microsoft 365: one sentence, and the full list of choices one click away. */

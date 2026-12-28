@@ -432,6 +432,7 @@ class WhatsappGateway:
         if self.mishears and item["sender"] == DESK:
             self.dialogue.mishears = self.mishears
         self.dialogue.manner = self._preferences().get("manner_prompt", "")
+        self.dialogue.about = str(self._preferences().get("about") or "")[:1200]
         before = next((r[1] for r in history if r[0] == "user"), "")
         plan = self._local_plan(item, body, before) if self.local_first else None
         try:

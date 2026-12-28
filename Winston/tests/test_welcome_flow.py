@@ -78,6 +78,43 @@ def main():
         check("Finish keeps camera checks off when the face step was skipped",
               not after.get("camera_checks_enabled"))
 
+        # Everything he chose must still be there after Welcome closes and the app starts again: read back from the file, not from memory.
+        from winston import preferences
+        words = "  I start at seven.\r\n\r\n\r\n\r\nTell me about arrears first.   Never phone a trustee after six.  "
+        app.action("welcome-progress", {"stage": "about", "settings": {"about": words, "name": "Craige"}})
+        halfway = App(Config(), Worker()).action("welcome-progress", {})
+        check("his own words are kept the moment he leaves that step, tidied",
+              halfway["stage"] == "about" and halfway["settings"]["about"] == "I start at seven.\n\nTell me about arrears first. Never phone a trustee after six.")
+        chosen = {"name": "Craige", "about": words, "personality": {"id": "brief"}, "voice": {"id": "dry", "library": ""},
+                  "choices": {"camera": "enrolled", "voiceId": "enrolled", "microsoft365": "connected"}}
+        app.action("welcome-finish", {"settings": chosen})
+        del app
+        again = Config()                                   # a new start: nothing but what is on disk
+        later = App(again, Worker())
+        state = later.action("welcome-progress", {})
+        kept = state["settings"]
+        check("after closing and starting again Welcome is finished and stays closed",
+              state["complete"] and again.get("welcome_complete") is True)
+        check("after closing and starting again every choice is as he left it",
+              kept["name"] == "Craige" and kept["personality"]["id"] == "brief" and kept["voice"]["id"] == "dry"
+              and kept["choices"] == chosen["choices"] and kept["about"] == halfway["settings"]["about"]
+              and again.get("touch_shortcuts")["two"] == "open_today" and again.get("idle_minutes") == 20)
+        check("and Winston uses them: his name, manner and voice, and his own words in what Claude is told",
+              preferences.get(again, "name") == "Craige" and preferences.get(again, "manner") == "brief" and preferences.get(again, "voice") == "dry"
+              and "<<I start at seven." in preferences.manner_note(again) and preferences.BASE in preferences.manner_note(again)
+              and preferences.for_pi(later)["about"] == kept["about"])
+        check("words that are not text, or far too long, never get in",
+              preferences.clean_about({"x": 1}) == "" and len(preferences.clean_about("a" * 5000)) == preferences.ABOUT_MOST
+              and "about_note" and preferences.about_note("") == "")
+        later.action("welcome-settings", {"settings": {"about": "  Call me CJ.  "}})
+        check("he can change his words in Settings, and nothing else moves",
+              Config().get("welcome_settings")["about"] == "Call me CJ." and Config().get("welcome_complete") is True
+              and Config().get("welcome_settings")["personality"]["id"] == "brief" and Config().get("touch_shortcuts")["two"] == "open_today")
+        ui = (ROOT / "winston" / "ui" / "app.js").read_text(encoding="utf-8") + (ROOT / "winston" / "ui" / "index.html").read_text(encoding="utf-8")
+        check("Settings has the box for his words", 'id="aboutWords"' in ui and '"welcome-settings", { settings: { about:' in ui)
+        app = later
+        after = again
+
         after.set("camera_checks_enabled", True)
         after.set("camera_pi_status", "enabled")
         after.set_root("private-root", "Documents", "C:\\Documents")

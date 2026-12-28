@@ -61,7 +61,12 @@ test("reopening resumes where Craige was, and a finished Welcome opens on Finish
   assert.equal(F.next("voiceid"), "microsoft365");
   assert.equal(F.next("microsoft365"), "email");
   assert.equal(F.next("email"), "day");
-  assert.equal(F.next("day"), "feedback");
+  assert.equal(F.next("day"), "about");
+  assert.equal(F.next("about"), "feedback");
+  assert.equal(F.resumeAt({stage: "about"}), "about");
+  assert.equal(F.cleanAbout("  Call me   Craige.\r\n\n\n\nStart at seven. "), "Call me Craige.\n\nStart at seven.");
+  assert.equal(F.cleanAbout("x".repeat(5000)).length, F.ABOUT_MOST);
+  assert.ok(F.KNOWN.length >= 3 && F.KNOWN.every(line => line.length < 110));
   assert.equal(F.resumeAt({stage: "day"}), "day");
   assert.equal(F.resumeAt({stage: "feedback"}), "feedback");
   assert.equal(F.previous("finish"), "feedback");

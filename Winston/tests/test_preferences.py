@@ -195,7 +195,7 @@ def main():
     check("something he switched off isn't done", "switched this off" in preferences.switched_off(cfg, "browser_task") and not preferences.switched_off(cfg, "doc_search"))
     shared = preferences.for_pi(app)
     check("the desk unit is told his name, manner, voice, quiet and resting time",
-          set(shared) == {"name", "manner", "manner_prompt", "voice", "quiet", "idle_minutes"} and shared["name"] == "Boss" and shared["voice"] == "v1")
+          set(shared) == {"name", "manner", "manner_prompt", "voice", "about", "quiet", "idle_minutes"} and shared["about"] == "" and shared["name"] == "Boss" and shared["voice"] == "v1")
 
     sent = []
     link = SimpleNamespace(simulated=False, request=lambda message, timeout=0: sent.append(message) or {"ok": True})

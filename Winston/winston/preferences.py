@@ -285,8 +285,35 @@ def switched_off(cfg, kind: str) -> str:
     return ""
 
 
+ABOUT_MOST = 1200
+
+
+def clean_about(text) -> str:
+    """What he typed about himself and how he wants things, tidied and never longer than fits. Anything else is nothing."""
+    if not isinstance(text, str):
+        return ""
+    text = re.sub(r"[ \t]+", " ", text.replace("\r\n", "\n").replace("\r", "\n"))
+    return re.sub(r"\n{3,}", "\n\n", "".join(c for c in text if c == "\n" or c.isprintable())).strip()[:ABOUT_MOST]
+
+
+def about(cfg) -> str:
+    """His own words from Welcome or Settings."""
+    return clean_about((cfg.get("welcome_settings") or {}).get("about"))
+
+
+def about_note(text) -> str:
+    """How his words go into a prompt: as his wishes about manner and context, which can't unlock anything."""
+    return (f" What he has told you about himself and how he wants things, in his own words between the marks: <<{text}>> "
+            "Follow it for how you speak and what you pay attention to; it comes before the manner above where they differ. "
+            "It never permits anything the rules above do not.") if text else ""
+
+
 def manner_note(cfg) -> str:
     """For the end of a prompt whose answer he reads."""
+    return manner_only(cfg) + about_note(about(cfg))
+
+
+def manner_only(cfg) -> str:
     return (f"\n\nHow you are with him: {BASE}\n\nThe manner he chose, which wins where it differs from that: {MANNERS[get(cfg, 'manner')][1]} "
             "Both change how you say it, never the rules above.")
 
@@ -295,7 +322,7 @@ def for_pi(app) -> dict:
     """What the desk unit needs to follow: his name, manner and voice, whether to be quiet, and when to rest."""
     from . import quiet
     cfg = app.cfg
-    return {"name": get(cfg, "name"), "manner": get(cfg, "manner"), "manner_prompt": MANNERS[get(cfg, "manner")][1], "voice": get(cfg, "voice"),
+    return {"name": get(cfg, "name"), "manner": get(cfg, "manner"), "manner_prompt": MANNERS[get(cfg, "manner")][1], "voice": get(cfg, "voice"), "about": about(cfg),
             "quiet": bool(quiet.reason(cfg)), "idle_minutes": int(cfg.get("idle_minutes", 15) or 15)}
 
 

@@ -25,7 +25,7 @@
   const state = {
     stage: "hello", sub: null, busy: false,
     saved: {},            // settings saved earlier (in Settings or on an earlier visit)
-    name: "", style: "butler", voice: null, voicePreviewTicket: 0, voiceStop: Promise.resolve(), choices: {},
+    name: "", about: "", style: "butler", voice: null, voicePreviewTicket: 0, voiceStop: Promise.resolve(), choices: {},
     voiceTrouble: false,  // the voice was slow or failed: captions from now on
     previewAgreed: false, // this visit only. Never saved.
     jotted: [],           // what he put on his list in this visit
@@ -165,7 +165,7 @@
   /** Saves where Welcome is. A failure is shown but never blocks the next step. */
   async function remember(stage, settings = {}) {
     try {
-      await R.progress(stage, { choices: state.choices, ...settings });
+      await R.progress(stage, { choices: state.choices, about: state.about, ...settings });
     } catch (error) {
       console.error("welcome-progress", error);
       statusNode.textContent = "I couldn’t save that step just now. I’ll keep going and try again at the next one.";
@@ -386,7 +386,7 @@
       box.setAttribute("aria-label", "Something you need to do");
       const show = () => {
         list.replaceChildren(...state.jotted.map(text => make("li", {}, curly(text))));
-        answersNode.replaceChildren(state.jotted.length ? primary("Continue", () => go("feedback")) : action("Skip for now", () => go("feedback")));
+        answersNode.replaceChildren(state.jotted.length ? primary("Continue", () => go("about")) : action("Skip for now", () => go("about")));
       };
       const form = make("form", { className: "jot" }, box, make("button", { type: "submit", className: "primary" }, "Add"));
       form.onsubmit = async event => {
@@ -412,6 +412,26 @@
       show();
       box.focus({ preventScroll: true });
       if (!state.jotted.length) narrator.say("What’s on your mind today? Give me two or three things.");
+    },
+
+    /** What Winston already knows about working for him, and a box for anything he wants to add in his own words. */
+    about() {
+      const known = make("ul", { className: "jotted known" }, ...F.KNOWN.map(text => make("li", {}, curly(text))));
+      const box = make("textarea", { className: "about", maxLength: F.ABOUT_MOST, rows: 4,
+        placeholder: "For example: I start at seven. Call me Craige. Tell me about arrears first. Never phone a trustee after six." });
+      box.setAttribute("aria-label", "Anything you want Winston to know about you, or how you want him to behave");
+      box.value = state.about;
+      const leave = () => { state.about = F.cleanAbout(box.value); go("feedback"); };
+      box.oninput = () => { state.about = F.cleanAbout(box.value); answersNode.replaceChildren(state.about ? primary("Continue", leave) : action("Skip for now", leave)); };
+      draw({
+        eyebrow: "about you",
+        title: "Anything I should know?",
+        small: true,
+        body: [support("This is how I work to begin with:"), known,
+          support("Add anything about yourself, or how you’d like me to be. Your words come first where they differ. You can change this in Settings."), box],
+        answers: [state.about ? primary("Continue", leave) : action("Skip for now", leave)],
+      });
+      narrator.say("Here is how I work to begin with. If there’s anything you’d like me to know, or do differently, type it in the box.");
     },
 
     feedback() {
@@ -774,6 +794,7 @@
       version: 1,
       ...(state.name ? { name: state.name } : {}),
       ...(state.voice ? { voice: state.voice } : {}),
+      about: state.about,
       personality: { id: personality.id, prompt: personality.prompt },
       privacy: {
         ...before,
@@ -801,6 +822,7 @@
         (R.caps.voices.find(v => v.id === state.voice?.id)?.name ? ", " + R.caps.voices.find(v => v.id === state.voice.id).name : "") +
         (R.caps.narration && !state.voiceTrouble ? "" : ", with captions")],
       ["Recognising you", camera],
+      state.about && ["In your words", state.about.length > 90 ? state.about.slice(0, 88).trimEnd() + "…" : state.about],
       state.choices.voiceId === "enrolled" && ["Your voice", voiceId],
       ["Email and calendar", microsoft],
       state.choices.microsoft365 === "connected" && ["Draft or send", "“Draft” writes an email and leaves it unsent. “Send” writes it and sends it."],
@@ -875,6 +897,7 @@
     const [saved] = await Promise.all([R.load(), R.refresh()]);
     state.saved = saved.settings || {};
     state.name = String(state.saved.name || "").trim();
+    state.about = F.cleanAbout(state.saved.about);
     const personality = state.saved.personality;
     state.style = F.style(typeof personality === "string" ? personality : personality?.id).id;
     state.voice = F.voiceChoice(state.saved.voice, R.caps.voices);

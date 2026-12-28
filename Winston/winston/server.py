@@ -348,7 +348,10 @@ class App:
                 settings = body.get("settings")
                 if not isinstance(settings, dict):
                     return {"error": "Welcome settings must be an object"}
+                if "about" in settings:
+                    settings = {**settings, "about": preferences.clean_about(settings["about"])}
                 cfg.save_welcome(settings, complete=bool(body.get("complete")))
+                preferences.follow(self)
                 w.event("Welcome settings and touch shortcuts saved")
             return self.welcome_settings()
         elif name == "welcome-progress":
@@ -584,8 +587,8 @@ class App:
         return settings
 
     # First-run Welcome. Progress is saved as Craige goes; only welcome-finish marks it complete.
-    WELCOME_STAGES = ("hello", "style", "intro", "face", "voiceid", "microsoft365", "email", "day", "feedback", "finish")
-    WELCOME_PROGRESS_KEYS = ("name", "voice", "personality", "choices")
+    WELCOME_STAGES = ("hello", "style", "intro", "face", "voiceid", "microsoft365", "email", "day", "about", "feedback", "finish")
+    WELCOME_PROGRESS_KEYS = ("name", "voice", "personality", "choices", "about")
 
     def welcome_state(self):
         cfg = self.cfg.snapshot()
@@ -607,6 +610,8 @@ class App:
         if not isinstance(patch, dict):
             return {"error": "Welcome settings must be an object"}
         current = self.cfg.get("welcome_settings") or {}
+        if "about" in patch:
+            patch = {**patch, "about": preferences.clean_about(patch["about"])}
         current.update({key: value for key, value in patch.items() if key in self.WELCOME_PROGRESS_KEYS})
         self.cfg.set("welcome_settings", current)
         self.cfg.set("welcome_progress", {"stage": stage, "at": time.time()})
@@ -618,6 +623,8 @@ class App:
         if not isinstance(patch, dict):
             return {"error": "Welcome settings must be an object"}
         settings = {**self.welcome_settings(), **patch}
+        if "about" in settings:
+            settings["about"] = preferences.clean_about(settings["about"])
         privacy = dict(settings.get("privacy") or {})
         privacy.setdefault("cameraChecks", bool(self.cfg.get("camera_checks_enabled", False)))
         settings["privacy"] = privacy
