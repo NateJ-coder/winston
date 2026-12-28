@@ -80,3 +80,13 @@ the box drawn round something he is shown, and the "Winston is asleep" page in h
 places only: a Windows notification instead of a card while a full-screen program or a presentation is in front, or while
 Winston is looking at the screen (build two-b makes that one say "Mic on" or "Mic off" too, where it said "Active" or
 "Inactive"); and two Windows message boxes, "Quit Winston?" and "Winston is already running but did not respond".
+
+Build two-c adds his other mailboxes. Under "Email and calendar" in Settings, "Add a mailbox" takes the fuzio.co.za mailbox
+(cp65.domains.co.za, ports 993 and 465, both editable) or Proton Mail through the Bridge on this PC (127.0.0.1, ports 1143 and
+1025, the Bridge's own password, and only the certificate the Bridge exported). He types the password; Windows locks it to his
+account in a file of its own, and removing the mailbox deletes it. Each mailbox has its own "Winston may read this" tick, off
+for Proton until he ticks it, and admin@fuzio.co.za says plainly that it is shared. "Read my fuzio mail" then reads it the
+same way as his Microsoft mailbox: unread stays unread, and other people's words are read to him once and kept nowhere.
+Not in two-c: sending from these mailboxes (the code that sends is written and tested against a made-up server, but nothing
+calls it yet, so Winston cannot send from them), adding a mailbox in Welcome, and reading a whole thread there. None of it has
+met the real servers. Scheduled requests, creating a meeting and signing a PDF are for another day.
