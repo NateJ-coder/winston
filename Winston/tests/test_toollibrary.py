@@ -1,9 +1,7 @@
 """The tool library matches the real code, the worker's approved jobs and docs/TOOLS.md."""
 import importlib
 import inspect
-import json
 import os
-import re
 import sys
 import tempfile
 from pathlib import Path
@@ -111,18 +109,6 @@ check("look-alike tools tell the AI when to choose each", all(lib.get(n).pick an
                                                               for n, o in zip(similar, lib.offer(similar))))
 asks = [o for o in lib.offer(["screen_open_file", "doc_search"]) if "asks him before it runs" in o["description"]]
 check("the AI is told which tools ask first", [o["name"] for o in asks] == ["screen_open_file"])
-
-# Welcome's copy of the library, and the switches Craige sees.
-welcome = ROOT / "desk" / "Welcome UI"
-rows = ",\n".join(f"  {json.dumps(t.name)}: {json.dumps({'status': t.status, 'approval': t.approval})}" for t in lib.TOOLS)
-expected = ("// Made by build_tools.py from core/winston_core/toollibrary.py. Don't edit it by hand.\n"
-            f"const TOOL_LIST = {{\n{rows},\n}};\n")
-check("Welcome's tools-list.js is up to date", (welcome / "tools-list.js").read_text(encoding="utf-8") == expected)
-toolbox = (welcome / "toolbox.js").read_text(encoding="utf-8")
-placed = [n for names in re.findall(r"(?:tools: |ALWAYS = |LEFT_OUT = )\[([^\]]*)\]", toolbox) for n in re.findall(r'"(\w+)"', names)]
-unplaced = sorted(set(names) - set(placed))
-check("every tool has a place in Welcome's toolbox, once", not unplaced and len(placed) == len(set(placed)),
-      "missing " + ", ".join(unplaced) if unplaced else "")
 
 print(f"RESULTS: {sum(RESULTS)}/{len(RESULTS)}")
 sys.exit(0 if all(RESULTS) else 1)

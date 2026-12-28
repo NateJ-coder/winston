@@ -28,7 +28,7 @@
     } catch (error) { toast(error.message); }
   };
   $("quitBtn").onclick = () => { if (confirm("Turn Winston off?\n\nHe won't do anything on this PC until you open him again.")) api("quit").catch(() => {}); };
-  $("tapSettings").onclick = () => { location.href = "/Welcome%20UI/personalise.html?shortcuts#t=" + encodeURIComponent(token); };
+  $("tapSettings").onclick = () => { location.href = "/Welcome%20UI/taps.html#t=" + encodeURIComponent(token); };
   $("meetingConfirm").onclick = async () => {
     try {
       const result = await api("meeting-confirm-start");

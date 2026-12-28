@@ -95,12 +95,10 @@ h1 { margin: 0 0 4px; color: var(--ivory); font: 400 46px/1.12 var(--serif); let
 .tag.ok::before { border: 0; background: currentColor; }
 .tag.bad { color: var(--attention); background: #f6e3d6; }
 .tag.bad::before { width: 0; height: 0; border-radius: 0; border: solid transparent; border-width: 0 5px 9px; border-bottom-color: currentColor; }
-.tag.sim { color: var(--ivory); background: var(--saddle); }
-.tag.sim::before { display: none; }
-.tag:not(.ok):not(.bad):not(.warn):not(.sim) { color: var(--muted); background: #efe8df; }
+.tag:not(.ok):not(.bad):not(.warn) { color: var(--muted); background: #efe8df; }
 .tag:not(.ok):not(.bad):not(.warn)::before { display: none; }
 
-.ok-text { color: var(--ok); font-weight: 600; } .bad-text { color: var(--attention); font-weight: 600; }
+.bad-text { color: var(--attention); font-weight: 600; }
 
 .card h3 { margin: 18px 0 6px; }
 .notes { margin: 0 0 14px; padding: 0; list-style: none; }

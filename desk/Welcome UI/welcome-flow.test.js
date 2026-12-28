@@ -1,9 +1,6 @@
 // node --test "desk/Welcome UI/welcome-flow.test.js"
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const vm = require("node:vm");
-const path = require("node:path");
 const F = require("./welcome-flow.js");
 
 test("greetings use the name from setup, and never guess one", () => {
@@ -27,30 +24,6 @@ test("speaking voice is independent of manner and survives an unavailable catalo
   assert.deepEqual(F.voiceChoice(null, [{ id: "valet" }]), { id: "valet", library: "" });
   assert.equal(F.voiceChoice(null, []), null);
   for (const style of F.STYLES) assert.equal("voice" in style, false);
-});
-
-test("legacy Personalise cannot replace a saved provider voice with a placeholder", async () => {
-  const connections = {}, saved = [];
-  const toolbox = {
-    VOICES: [{ id: "deep", library: "" }],
-    connect: (name, fn) => { connections[name] = fn; },
-    setPhysicalTouch: () => {},
-  };
-  const context = {
-    URLSearchParams, location: { hash: "", search: "" },
-    sessionStorage: { getItem: () => "fixture-token" },
-    Toolbox: toolbox, setInterval: () => 1, clearInterval: () => {}, addEventListener: () => {},
-    console, fetch: async (url, init) => {
-      if (url === "/api/status") return { json: async () => ({ mode: "demo", worker: {} }) };
-      const body = JSON.parse(init.body);
-      if (body.settings) saved.push(body.settings);
-      return { ok: true, json: async () => body.settings || { voice: { id: "designed-id", library: "pi" } } };
-    },
-  };
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "winston-bridge.js"), "utf8"), context);
-  await connections["settings.save"]({ voice: { id: "deep", library: "" }, personality: { id: "brief" } });
-  assert.equal(saved[0].voice.id, "designed-id");
-  assert.equal(saved[0].personality.id, "brief");
 });
 
 test("face outcomes: only a real match succeeds, everything else is one instruction", () => {

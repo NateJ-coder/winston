@@ -124,8 +124,6 @@ h1, p, dl, dd, figure { margin: 0; }
 .sheet dl div { display: grid; grid-template-columns: 8.2em 1fr; gap: 1em; padding: .55em 0; border-bottom: 1px solid var(--line); }
 .sheet dt { color: var(--muted); }
 .sheet dd { overflow-wrap: anywhere; }
-.sheet .links { margin-top: 1em; display: flex; flex-wrap: wrap; gap: .4em 1.2em; }
-.sheet .links a { color: #6f4b22; font-weight: 600; text-underline-offset: .2em; }
 
 /* ---------------------------------------------------------------- captions and the controls along the bottom */
 /* Captions sit along the bottom, beside the controls, so they never cover an answer. */

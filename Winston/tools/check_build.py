@@ -4,7 +4,7 @@
 
 The tests run from the source and can't see what is missing from the build. It opens a small practice window for a moment.
 """
-import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request, urllib.error
+import json, os, shutil, subprocess, sys, tempfile, time, urllib.request, urllib.error
 from pathlib import Path
 WINSTON = Path(__file__).resolve().parents[1]
 exe = Path(sys.argv[1]) if len(sys.argv) > 1 else WINSTON / "App" / "Winston" / "Winston.exe"; home = Path(tempfile.mkdtemp(prefix="winston-smoke-")); good = bad = 0
@@ -57,7 +57,7 @@ r = api("command", {"text": "quiet for 10 minutes"}); check("one line keeps him 
 check("and lets him talk", "speak" in str(api("command", {"text": "talk"}).get("said")))
 check("his keys are free on this PC", not status()["keys_taken"], ", ".join(status()["keys_taken"]))
 check("a bad Claude key is refused", "error" in api("ai-key", {"key": "nonsense"}))
-pages = ["/", "/Desk/index.html", "/Desk/index.html?page=tasks", "/Desk/index.html?page=find", "/Desk/index.html?page=work", "/Welcome%20UI/welcome.html", "/Welcome%20UI/personalise.html?shortcuts", "/Lookup%20UI/lookup.html", "/Practice/practice.html"]
+pages = ["/", "/Desk/index.html", "/Desk/index.html?page=tasks", "/Desk/index.html?page=find", "/Desk/index.html?page=work", "/Welcome%20UI/welcome.html", "/Welcome%20UI/taps.html", "/Lookup%20UI/lookup.html", "/Practice/practice.html"]
 from playwright.sync_api import sync_playwright
 with sync_playwright() as pw:
     b = pw.chromium.launch(channel="chrome")

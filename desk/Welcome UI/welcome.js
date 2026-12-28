@@ -24,7 +24,7 @@
 
   const state = {
     stage: "hello", sub: null, busy: false,
-    saved: {},            // settings saved earlier (setup, Personalise or an earlier visit)
+    saved: {},            // settings saved earlier (in Settings or on an earlier visit)
     name: "", style: "butler", voice: null, voicePreviewTicket: 0, voiceStop: Promise.resolve(), choices: {},
     voiceTrouble: false,  // the voice was slow or failed: captions from now on
     previewAgreed: false, // this visit only. Never saved.

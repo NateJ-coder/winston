@@ -538,7 +538,7 @@ made that a human saw those documents in Word, Excel or Notepad.
   authenticated worker and local browser storage, marks Welcome done, then opens
   `desk/index.html`. The packaged checkpoint currently running does not include
   this asset route, so the full source flow was not claimed on that binary.
-- Settings: `welcome.html?shortcuts` reloads the authoritative tap mapping.
+- Settings: `taps.html` reloads the authoritative tap mapping.
   A save/restart test confirmed the changed mapping and completed state.
 - Lookup: 42/42 retrieval/contract tests passed. In the loaded desk page, marker
   1 opened the exact dated passage and closed back to the answer. A stale

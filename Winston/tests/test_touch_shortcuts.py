@@ -277,7 +277,6 @@ def main():
                 policy = response.headers.get("Content-Security-Policy", "")
             check("the packaged Welcome route serves the accepted Welcome and M365 entry",
                   "m365.js" in page and "Connect Microsoft 365" in page
-                  and "personalise.html" in page
                   and "script-src 'self' 'unsafe-inline'" in policy)
         finally:
             hosted.server.shutdown()

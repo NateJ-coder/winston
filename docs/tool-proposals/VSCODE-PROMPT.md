@@ -37,7 +37,6 @@ This folder has uncommitted touch-sensor and desktop-helper work (`Winston\winst
 | 9 | Away mode | `away.py` | `core\winston_core\away.py` |
 | 10 | Voice | `voice.py` | `pi\winston_voice.py` |
 | 11 | Filing | `filing.py` | `Winston\winston\filing.py` |
-| 12 | His own tap choices | `touch.py` | `pi\winston_touch.py`, after your current touch work is finished |
 
 **Start with tool 1 only.** Stop after each tool, report, and wait for Nathan.
 

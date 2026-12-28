@@ -17,8 +17,6 @@ The Calendar page appears once a calendar is connected. The Email page is only i
 
 **Developer preview:** `index.html?preview` adds switches for a quiet or very busy day, the time of day (including the morning briefing), and something urgent.
 
-The previous home screen is in `desk/Old UI/`. Nothing uses it, so it can be deleted. Its Messages, Memory, Jobs, Research and Create pages were samples and are not in the new menu.
-
 ## The rules it follows
 
 - The look follows the walkthrough: one centred column, and Winston in his arch.

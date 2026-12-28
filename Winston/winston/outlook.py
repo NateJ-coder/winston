@@ -36,8 +36,6 @@ CAPABILITIES = {
     "teams_chat": {"label": "Read selected Teams chats", "scopes": ["Chat.Read"]},
     "teams_channel": {"label": "Read selected Teams channels", "scopes": ["ChannelMessage.Read.All"]},
 }
-MAILBOX_CAPABILITIES = {"outlook_index", "outlook_read", "outlook_draft", "outlook_send",
-                        "calendar_read", "calendar_write"}
 
 
 class ConnectionProblem(Exception):
@@ -534,10 +532,6 @@ class Microsoft365:
             self._save()
         if retry_after or sample_pending:
             self.warm_connections()
-
-    # Compatibility with the original Outlook-only tests.
-    def _identity(self, token):
-        return self._identity_for(token, MAILBOX)["target_id"]
 
     def verify(self, mailbox, capability, resource=None):
         account_id = _account_key(mailbox.casefold())
@@ -1084,5 +1078,4 @@ def _resolve_shared_link(token, value, source):
 
 
 # Compatibility with the existing API and tests.
-SCOPES = CAPABILITIES["outlook_index"]["scopes"]
 Outlook = Microsoft365

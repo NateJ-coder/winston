@@ -702,28 +702,6 @@ def submit_index_status(state_dir, device, request_id=None):
     return _submit(st, request_id, device, INDEX_STATUS_KIND, {})
 
 
-def submit_open_file(state_dir, device, ref, request_id=None, screen=None):
-    st = State(state_dir)
-    _device(st, device)
-    if not isinstance(ref, str) or not ref.strip():
-        raise JobToolError("Give a verified file reference")
-    if screen is not None and (not isinstance(screen, int) or not 1 <= screen <= 16):
-        raise JobToolError("screen must be display 1-16")
-    params = {"ref": ref.strip()}
-    if screen is not None:
-        params["screen"] = screen
-    return _submit(st, request_id, device, OPEN_FILE_KIND, params)
-
-
-def submit_edit_copy(state_dir, device, ref, name, changes, request_id=None):
-    st = State(state_dir)
-    _device(st, device)
-    if not isinstance(ref, str) or not isinstance(name, str) or not isinstance(changes, list):
-        raise JobToolError("Expected ref, name and a changes list")
-    return _submit(st, request_id, device, EDIT_COPY_KIND,
-                   {"ref": ref, "name": name, "changes": changes})
-
-
 def submit_summary_note(state_dir, device, title, body, sources=None, request_id=None):
     st = State(state_dir)
     _device(st, device)
@@ -735,49 +713,6 @@ def submit_summary_note(state_dir, device, title, body, sources=None, request_id
         raise JobToolError("sources must be a list of verified references")
     return _submit(st, request_id, device, SUMMARY_NOTE_KIND,
                    {"title": title.strip(), "body": body.strip(), "sources": sources})
-
-
-def submit_ocr(state_dir, device, ref, request_id=None):
-    st = State(state_dir)
-    _device(st, device)
-    if not isinstance(ref, str) or not ref.strip():
-        raise JobToolError("Give a verified file reference")
-    return _submit(st, request_id, device, OCR_KIND, {"ref": ref.strip()})
-
-
-def submit_observe(state_dir, device, question, display=0, request_id=None, foreground=False):
-    st = State(state_dir)
-    _device(st, device)
-    if not isinstance(question, str) or not question.strip():
-        raise JobToolError("Give a screen question")
-    if not isinstance(display, int) or not 0 <= display <= 16:
-        raise JobToolError("Display must be 0-16")
-    return _submit(st, request_id, device, OBSERVE_KIND,
-                   {"question": question.strip(), "display": display, "foreground": bool(foreground)})
-
-
-def submit_watch(state_dir, device, question, duration=10, interval=1, request_id=None):
-    st = State(state_dir)
-    _device(st, device)
-    if not isinstance(question, str) or not question.strip():
-        raise JobToolError("Give the interaction to watch")
-    if not isinstance(duration, (int, float)) or not 1 <= duration <= 30:
-        raise JobToolError("duration must be 1-30 seconds")
-    if not isinstance(interval, (int, float)) or not 0.5 <= interval <= 5:
-        raise JobToolError("interval must be 0.5-5 seconds")
-    return _submit(st, request_id, device, WATCH_KIND,
-                   {"question": question.strip(), "duration": duration, "interval": interval})
-
-
-def submit_describe_latest(state_dir, device, question=None, request_id=None):
-    st = State(state_dir)
-    _device(st, device)
-    params = {}
-    if question is not None:
-        if not isinstance(question, str) or not question.strip():
-            raise JobToolError("Give a screen question")
-        params["question"] = question.strip()
-    return _submit(st, request_id, device, DESCRIBE_KIND, params)
 
 
 def submit_troubleshoot(state_dir, device, symptom, *, goal="", app="", service="",

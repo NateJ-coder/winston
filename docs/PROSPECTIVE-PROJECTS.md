@@ -32,6 +32,23 @@ Proposed for the sandbox after the approval and reconnect checks pass. Capture o
 
 First remote maintenance test: deploy a transcript importer and timestamped bookmark action to Nathan’s isolated Windows profile, using a fictional meeting transcript. Disconnect and reconnect, check the installed version and saved bookmark, then roll back the feature and verify ordinary Winston search still works. Record the outcome before adding live microphones, provider credentials or calendar writes.
 
+## Casings he can choose
+
+Nathan's idea, 28 December 2026, for after the launch. It replaces the casing sketch that used to be in Welcome.
+
+Nathan designs and test-prints a few casings that work. He sends one, or a few, to Winston. Craige gets a notification on his PC, opens it, turns the real model round, picks from the colours Nathan can print, and sends his choice back.
+
+| Part | What there is, and what is needed |
+| --- | --- |
+| The notification | The "I need you" card already opens Winston's window, and stays until he answers or presses Later. It needs one new kind: "Nate has something to show you". |
+| The page | 3D already works offline in Winston's window. Needed: a page that shows a model Nathan sent and recolours its named parts. |
+| Sending it | A small package: the model (GLB), a name, a sentence, and for each part the colours Nathan can really print. It must arrive on the Pi signed or over Nathan's own admin connection, hold data only, never a page or a script, and be size-limited and checked before it is shown. |
+| His answer | Saved on his PC and passed to Nathan the way "Just let Nate know" is. It holds the casing, the colour of each part and an optional note. |
+
+Rules: only designs that have been printed and fitted. Only colours that can be bought. Nothing is ordered or printed until Nathan confirms. "Later" is always there, and it never interrupts work.
+
+The same page can then show him other things from Nathan, such as a choice between two designs.
+
 ## Reference workflow
 
 ### Proposed morning and evening briefing on arrival

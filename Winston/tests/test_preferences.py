@@ -203,9 +203,9 @@ def main():
     taps = touch.normalize_shortcuts(cfg.get("touch_shortcuts"))
     cfg.save_welcome({"name": "Craige", "personality": {"id": "brief"}, "privacy": {"cameraChecks": False}})
     check("Welcome leaves his taps, voice and the rest alone", cfg.get("touch_shortcuts") == taps and get("voice") == "v1" and get("name") == "Craige" and get("manner") == "brief")
-    cfg.save_welcome({"taps": {"two": {"action": "stop"}, "hold": {"action": "made_up"}}, "tools": ["doc_search", "browser_task"], "privacy": {}})
+    cfg.save_welcome({"taps": {"two": {"action": "stop"}, "hold": {"action": "made_up"}}, "privacy": {}})
     check("taps chosen on the practice page are kept, and unknown ones are not", get("tap_two") == "stop" and get("tap_hold") == "meeting_prompt" and get("tap_one") == taps["one"])
-    check("\"Help me with\" switches the jobs behind it".encode("ascii", "replace").decode(), get("help_web") == "on" and get("help_find") == "on" and get("help_send") == "off")
+    preferences.change(app, "help_send", "off")
     check("his choices survive a restart", Config().get("touch_shortcuts")["two"] == "stop" and preferences.get(Config(), "help_send") == "off")
 
     # ------------------------------------------------ one line for every tap

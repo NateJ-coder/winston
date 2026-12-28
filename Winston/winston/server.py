@@ -95,7 +95,6 @@ class App:
             "user": os.environ.get("USERNAME", ""),
             "pid": os.getpid(),
             "mode": cfg["mode"],
-            "setup_complete": cfg["setup_complete"],
             "welcome": {
                 "complete": bool(cfg.get("welcome_complete", False)),
                 "settings": self.welcome_settings(),
@@ -270,14 +269,6 @@ class App:
         if name == "meeting-decline":
             cfg.set("meeting_prompt_pending", False)
             return {"ok": True, "state": "declined"}
-        if name == "outlook-status":
-            return self.outlook.status()
-        if name == "outlook-connect":
-            return self.outlook.start(
-                body.get("mailbox") or MAILBOX,
-                body.get("capabilities") or ["outlook_index"],
-                body.get("resource", ""),
-            )
         if name == "microsoft365-status":
             return self.outlook.status()
         if name == "microsoft365-connect":
@@ -297,11 +288,6 @@ class App:
                 )
             except ConnectionProblem as exc:
                 return {"error": str(exc), "state": "unverified"}
-        if name == "outlook-check-one":
-            try:
-                return self.outlook.check_one(body.get("mailbox") or MAILBOX)
-            except ConnectionProblem as exc:
-                return {"error": str(exc)}
         if name == "pause":
             w.pause()
         elif name == "resume":
@@ -494,8 +480,6 @@ class App:
             winutil.set_start_at_sign_in(bool(body.get("enabled")))
             cfg.set("start_at_sign_in", bool(body.get("enabled")))
             w.event("Start at sign-in " + ("turned on" if body.get("enabled") else "turned off"))
-        elif name == "finish-setup":
-            cfg.set("setup_complete", True)
         elif name == "open-drafts":
             d = Path(cfg.get("drafts_dir"))
             d.mkdir(parents=True, exist_ok=True)
@@ -596,19 +580,7 @@ class App:
         cfg = self.cfg.snapshot()
         settings = dict(cfg.get("welcome_settings") or {})
         shortcuts = touch.normalize_shortcuts(cfg.get("touch_shortcuts"))
-        settings["taps"] = {
-            gesture: {
-                "action": action,
-                "tool": {
-                    "listen_toggle": "voice",
-                    "open_today": "daily_brief",
-                    "screen_select": "screen_select",
-                    "meeting_prompt": "meeting_record",
-                }.get(action),
-            }
-            for gesture, action in shortcuts.items()
-        }
-        settings["help"] = {preferences.BY_KEY[key].name: preferences.get(self.cfg, key) == "on" for key in preferences.JOBS}
+        settings["taps"] = {gesture: {"action": action} for gesture, action in shortcuts.items()}
         return settings
 
     # First-run Welcome. Progress is saved as Craige goes; only welcome-finish marks it complete.

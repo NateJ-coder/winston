@@ -13,7 +13,6 @@ import json
 import os
 import time
 from datetime import datetime, timedelta, timezone as dt_timezone
-from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote, urlencode, urlparse
 
@@ -68,14 +67,6 @@ def graph_reference(source: str, owner: str, item_id: str, *, etag="", size=None
     if size is not None:
         parts.append("size=" + str(int(size)))
     return base + (("#" + "&".join(parts)) if parts else "")
-
-
-@dataclass
-class Account:
-    label: str
-    mailbox: str
-    tenant: str
-    scopes: list[str]
 
 
 class GraphConnector:

@@ -8,7 +8,6 @@ changes, so queries do not reread every document.
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import sqlite3
 import time
@@ -188,7 +187,3 @@ def load(name: str, within: str | None = None, include: set | None = None):
             files[rel]["units"].append((loc, text))
     c.close()
     return files
-
-
-def dump_json(obj) -> str:
-    return json.dumps(obj, indent=1, ensure_ascii=False)

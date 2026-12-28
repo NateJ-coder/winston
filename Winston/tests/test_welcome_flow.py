@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 import tempfile
 import urllib.request
@@ -10,6 +11,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+DESK = ROOT.parent / "desk"
 
 from winston.config import Config  # noqa: E402
 from winston.server import App  # noqa: E402
@@ -99,19 +101,20 @@ def main():
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5) as response:
                     return response.read().decode("utf-8")
             welcome = get("/Welcome%20UI/welcome.html")
-            personalise = get("/Welcome%20UI/personalise.html")
+            taps = get("/Welcome%20UI/taps.html")
             script = get("/Welcome%20UI/welcome.js")
             setup = get("/index.html")
             check("the packaged Welcome page is the first-run flow, with the Microsoft 365 component",
                   "Welcome to Winston" in welcome and "welcome.js" in welcome and "m365.js" in welcome
-                  and "data-m365-connect" in welcome and "data-m365-skip" in welcome
-                  and "personalise.html" in welcome)
+                  and "data-m365-connect" in welcome and "data-m365-skip" in welcome)
             check("Setup stores its token before loading the Microsoft 365 component",
                   setup.index('src="app.js"') < setup.index('src="/Welcome%20UI/m365.js"')
                   and "data-m365-account" in setup and "data-m365-connect" in setup)
-            check("old ?shortcuts links forward to choosing and trying the taps",
-                  "shortcuts" in welcome and "What should each tap do?" in personalise
-                  and "winston-bridge.js" in personalise)
+            check("Settings opens the page for choosing and trying the taps, and its scripts are there",
+                  "taps.html" in get("/app.js") and "What should each tap do?" in taps and "Try your taps" in taps
+                  and all(get("/Welcome%20UI/" + name) for name in re.findall(r'<script src="([\w-]+\.js)"', taps)))
+            left = [name for name in ("personalise.html", "casing.js", "tools-list.js", "winston-bridge.js", "pi.webp") if (DESK / "Welcome UI" / name).exists()]
+            check("the old personalising pages, the casing sketch and the old home screen are gone", not left and not (DESK / "Old UI").exists(), str(left))
             check("Welcome only marks completion through welcome-finish",
                   "welcome-finish" in get("/Welcome%20UI/welcome-runtime.js")
                   and "complete: true" not in script)

@@ -1,14 +1,12 @@
 """Named, read-only diagnostics. No caller-supplied command lines."""
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
 import socket
 import subprocess
 import time
-from pathlib import Path
 from urllib.request import urlopen
 
 _NAME = re.compile(r"^[A-Za-z0-9_. -]{1,100}$")

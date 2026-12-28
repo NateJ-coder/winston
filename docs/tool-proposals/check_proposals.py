@@ -28,7 +28,6 @@ import lookup  # noqa: E402
 import outlook  # noqa: E402
 import pc_check  # noqa: E402
 import pi_check  # noqa: E402
-import touch  # noqa: E402
 import voice  # noqa: E402
 
 from winston.jobs.azores import JobError  # noqa: E402
@@ -222,38 +221,6 @@ def conversations():
         toollibrary.TOOLS = real
 
 
-def tapping():
-    def gestures(*edges, used=tuple(touch.EVENTS)):
-        """Edges are times in seconds: press, release, press, release..."""
-        g, found, edges = touch.Gestures(used), [], list(enumerate(edges))
-        for tick in range(120):
-            now = tick / 20
-            while edges and edges[0][1] <= now:
-                n, at = edges.pop(0)
-                found.append((g.release if n % 2 else g.press)(at))
-            found.append(g.due(now))
-        return [f for f in found if f]
-
-    check("touch: one, two, three and hold are told apart", [gestures(0, .1), gestures(0, .1, .3, .4), gestures(0, .1, .3, .4, .6, .7), gestures(0, 2)]
-          == [["one"], ["two"], ["three"], ["hold"]])
-    check("touch: slow taps are separate, and a tap after a hold counts", [gestures(0, .1, 1, 1.1), gestures(0, 1.5, 2, 2.1)] == [["one", "one"], ["hold", "one"]])
-    quick = touch.Gestures(("one", "hold"))
-    quick.press(0)
-    check("touch: with no double tap in use, one tap answers at once", quick.release(.1) == "one")
-    late = touch.Gestures()
-    late.press(0)
-    check("touch: a hold is still a hold if nothing checked until he let go", late.release(2) == "hold" and late.due(3) is None)
-
-    mine = {"tools": ["voice", "screen_observe", "task_add"], "taps": {"one": {"tool": "task_add"}, "two": {"tool": "screen_observe"},
-                                                                     "three": {"tool": "filing"}, "hold": {"tool": None}}}
-    one, two, three, hold = (touch.choose(g, mine) for g in touch.EVENTS)
-    check("touch: starts the chosen tool and says what is missing", one["tool"] == "task_add" and one["still_needs"] == ["text"] and not one["ask_first"])
-    check("touch: a tap is not a yes", two["tool"] == "screen_observe" and two["ask_first"])
-    check("touch: a switched-off tool can't be tapped, and nothing means nothing", three["do"] == "say" and hold["do"] == "nothing", three["say"])
-    check("touch: practice runs nothing, and any touch stops the speech", touch.choose("one", mine, practice=True) == {"do": "practice", "event": "touch_pressed"}
-          and touch.choose("one", mine, speaking=True)["do"] == "stop speaking")
-
-
 def speaking():
     def run(heard, answer, touch=False, fail=False):
         heard, log, touches = iter(heard), [], iter([False, touch] + [False] * 20)
@@ -338,7 +305,7 @@ def files():
 
 
 if __name__ == "__main__":
-    for part in (context_creation, looking_up, diagnostics, daily_rhythm, away_mode, conversations, tapping, speaking, outlook_tools, files):
+    for part in (context_creation, looking_up, diagnostics, daily_rhythm, away_mode, conversations, speaking, outlook_tools, files):
         part()
     print(f"RESULTS: {sum(RESULTS)}/{len(RESULTS)}")
     sys.exit(0 if all(RESULTS) else 1)

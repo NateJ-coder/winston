@@ -41,7 +41,6 @@ DEFAULTS = {
     "helper_model": "",           # empty for the built-in choice in helper.py
     "learn_day_enabled": False,   # he allows Winston to note which programs he uses, and when
     "start_at_sign_in": False,
-    "setup_complete": False,
     "welcome_complete": False,
     "welcome_settings": {},
     "day_later": {},              # task ID -> the day it comes back to Today
@@ -116,10 +115,7 @@ class Config:
             if isinstance(settings.get("taps"), dict):
                 shortcuts = normalize_shortcuts({**shortcuts, **{gesture: choice.get("action") if isinstance(choice, dict) else choice
                                                                 for gesture, choice in settings["taps"].items()}})
-            welcome = {**self._data["welcome_settings"], **{key: value for key, value in settings.items() if key not in ("taps", "help")}}
-            if isinstance(settings.get("tools"), list):        # "Help me with" switches off the jobs behind it
-                from .preferences import JOBS
-                self._data["preferences"].update({key: "on" if jobs & set(settings["tools"]) else "off" for key, jobs in JOBS.items()})
+            welcome = {**self._data["welcome_settings"], **{key: value for key, value in settings.items() if key != "taps"}}
             self._data["touch_shortcuts"] = shortcuts
             self._data["welcome_settings"] = welcome
             privacy = settings.get("privacy") or {}

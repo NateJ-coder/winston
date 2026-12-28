@@ -9,7 +9,7 @@ import time
 import uuid
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageGrab
+from PIL import ImageChops, ImageGrab
 
 from . import paths
 
