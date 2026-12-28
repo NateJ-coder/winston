@@ -33,7 +33,7 @@ def status(**change):
         "resting": False, "mode": "pi", "start_at_sign_in": True, "nate_alert_number": "+27821234567",
         "worker": {"code": "connected", "label": "Connected", "simulated": False, "since": 1000.0, "detail": "craig@100.64.0.9"},
         "pi": {"host": "100.64.0.9", "user": "craig"}, "roots": {"sample": {"path": "C:\\Users\\Craige\\Documents"}},
-        "capabilities": {"ai_key_saved": True}, "camera": {"requested": True},
+        "capabilities": {"ai_key_saved": True}, "camera": {"requested": True}, "signature": {"saved": True},
         "welcome_runtime": {"voice": {"catalog": [{"name": "Thandi"}, {"name": "x"}]}, "camera": {"pi_ready": True}},
         "mailboxes": {"added": [{"address": "admin@fuzio.co.za", "may_read": True}, {"address": "craig@stsec.co", "may_read": False}]},
         "jobs": [{"headline": "Levy statement for Thandi"}], "events": [{"text": "password hunter2"}], "sender": {"address": "craig@sectionalts.co"},
@@ -60,7 +60,7 @@ class SelfCheck(unittest.TestCase):
         for line in ("Winston on this PC: build 51480a064d49", "Desk unit: connected over Tailscale; this has been so since 10 minutes ago.",
                      "Desk unit answered just now: yes.", "Desk microphones: on, waiting for his name", "Piper, the stand-in voice: present.",
                      "Read an email (mailbox at sectionalts.co): ready", "Send an email: ready", "Read the calendar: ready", "Look at his screen: ready",
-                     "Find a file: ready", "Lookup page on his screen: ready", "Other mailbox at fuzio.co.za: ready to be read",
+                     "Find a file: ready", "Sign a PDF: ready", "Lookup page on his screen: ready", "Other mailbox at fuzio.co.za: ready to be read",
                      "Other mailbox at stsec.co: NOT READY: “Winston may read this” is not ticked",
                      "Face check at a waking touch: on.", "Nate’s alert number typed in Settings: yes.", "Starts when he signs in to Windows: yes.",
                      "Report folder can be written: yes.", "2026-12-28 09:05:00  error", "2026-12-28 09:01:02  warn", "Voices: 2 listed by the desk unit; one is chosen: yes."):
@@ -75,7 +75,7 @@ class SelfCheck(unittest.TestCase):
             self.assertNotRegex(text, r"[\w.]+@[\w.]+")
 
     def test_each_thing_that_is_not_ready_says_why_and_which_setting(self):
-        nothing = "\n".join(self.said(status(roots={}, capabilities={}, start_at_sign_in=False, nate_alert_number="", camera={}, mailboxes={"added": []},
+        nothing = "\n".join(self.said(status(roots={}, capabilities={}, signature={"saved": False}, start_at_sign_in=False, nate_alert_number="", camera={}, mailboxes={"added": []},
                                              welcome_runtime={"voice": {"catalog": []}, "camera": {}}),
                                       cfg=Cfg(), conn=connector(signed=False),
                                       ping=lambda: {"ok": True, "state": "off", "voice": "today's speaking limit is used up", "piper": False}))
@@ -84,7 +84,7 @@ class SelfCheck(unittest.TestCase):
                      "Look at his screen: NOT READY: Looking at your screen is switched off. You can switch it on in Settings.",
                      "Find a file: NOT READY: no documents folder is chosen (Settings, Your documents).",
                      "Lookup page on his screen: NOT READY: no Claude key is saved on this PC",
-                     "Send an email: NOT READY: sending is not ticked", "Draft an email: ready",
+                     "Send an email: NOT READY: sending is not ticked", "Draft an email: ready", "Sign a PDF: NOT READY: no signature is saved yet",
                      "Desk microphones: NOT READY: the talking part on the desk unit is not running",
                      "Voice on the desk: NOT READY: today's speaking limit is used up", "Piper, the stand-in voice: NOT PRESENT",
                      "Other mailboxes (fuzio.co.za, Proton): none added", "Face check at a waking touch: off",

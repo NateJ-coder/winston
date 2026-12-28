@@ -36,7 +36,7 @@ def main():
     catalog = jobs.discover_tools(state, device)
     check(
         "discovery exposes only the registered release tools",
-        len(catalog["tools"]) == 25
+        len(catalog["tools"]) == 26
         and {item["name"] for item in catalog["tools"]}
         == {tool.name for tool in toollibrary.TOOLS if tool.status == "live"}
         and {item["name"] for item in catalog["tools"]}.issuperset(

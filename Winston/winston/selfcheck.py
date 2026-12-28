@@ -25,7 +25,7 @@ ROWS = [
     ("Read the calendar", "calendar", "calendar"), ("Open a meeting link", "calendar", "calendar"),
     ("Look something up, spoken", None, "desk"), ("Lookup page on his screen", "lookup_show", "key"),
     ("Look at his screen", "screen_observe", ""), ("Show me where", "screen_point", ""),
-    ("Find a file", "doc_search", "folder"), ("Print a document", "print_file", ""), ("Check the PC", "pc_check", ""),
+    ("Find a file", "doc_search", "folder"), ("Print a document", "print_file", ""), ("Sign a PDF", "pdf_sign", "signature"), ("Check the PC", "pc_check", ""),
     ("Change how Winston behaves", "preference_change", ""), ("Typed questions in Ask Winston", None, "desk"),
 ]
 
@@ -127,7 +127,9 @@ def lines(status: dict, cfg, connector=None, ping=None, report: Path | None = No
                    else "" if box else "sending is not ticked for his Microsoft mailbox (Settings, Email and calendar). Drafts still work.")
         if not why and needs == "key" and not (status.get("capabilities") or {}).get("ai_key_saved"):
             why = "no Claude key is saved on this PC (Settings, For Nate, Claude)."
-        if not why and needs == "folder" and not status.get("roots"):
+        if not why and needs == "signature" and not (status.get("signature") or {}).get("saved"):
+            why = "no signature is saved yet (Settings, Welcome, sign on the pen pad)."
+        if not why and needs in ("folder", "signature") and not status.get("roots"):
             why = "no documents folder is chosen (Settings, Your documents)."
         say(f"  {what}: " + (f"NOT READY: {why}" if why else "ready"))
     boxes = ((status.get("mailboxes") or {}).get("added") or [])

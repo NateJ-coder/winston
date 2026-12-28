@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Winston: your signature</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="assets/winston-theme.css">
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    .sign-wrap { max-width: 980px; margin: 0 auto; padding: 24px; }
+    .sign-page { position: relative; display: inline-block; max-width: 100%; background: #fff; box-shadow: 0 6px 24px rgba(0,0,0,.35); cursor: crosshair; }
+    .sign-page img { display: block; max-width: 100%; height: auto; }
+    .sign-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 14px 0; }
+    #signSaid { font-size: 1.15rem; min-height: 1.6em; }
+  </style>
+</head>
+<body>
+  <!-- Where his signature would go, for him to see before anything is signed. Signing needs his fingerprint, every time. -->
+  <main class="sign-wrap">
+    <h1 id="signTitle">Your signature</h1>
+    <p id="signAbout" class="detail">One moment…</p>
+    <div class="sign-row">
+      <button class="button primary" id="signYes" type="button" disabled>Sign here</button>
+      <button class="button secondary" id="signNo" type="button">Not now</button>
+      <label class="switch"><input type="checkbox" id="signDate"><span></span>Write today’s date beside it</label>
+      <button class="button secondary" id="signBack" type="button">Previous page</button>
+      <button class="button secondary" id="signNext" type="button">Next page</button>
+    </div>
+    <p id="signSaid" role="status"></p>
+    <div class="sign-page" id="signPage"><img id="signImage" alt="The page, with a box where your signature would go"></div>
+    <p class="muted">This puts a picture of your signature on a copy. It is not a digital certificate. The original is not changed, and I don’t send the copy anywhere.</p>
+  </main>
+  <script src="sign.js"></script>
+</body>
+</html>

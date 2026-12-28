@@ -93,6 +93,79 @@ class App:
         winutil.launch_window(f"http://127.0.0.1:{self.server.server_address[1]}/Lookup%20UI/lookup.html?q={quote(question)}#t={self.token}")
         self.worker.event("Lookup opened")
 
+    def show_sign(self, mark=""):
+        mark = mark if re.fullmatch(r"[0-9a-f]{32}", str(mark)) else ""
+        winutil.launch_window(f"http://127.0.0.1:{self.server.server_address[1]}/sign.html?mark={mark}#t={self.token}")
+        self.worker.event("A document was opened for his signature")
+
+    def _signing(self, name, body):
+        """The page where he sees the spot and says yes. Signing needs his fingerprint, asked for afresh every time."""
+        import base64
+        import hashlib
+        from . import notebook, pdfsign, report
+        from .jobs import signing
+        mark = str(body.get("mark") or "")
+        item = signing.pending(mark)
+        if item is None:
+            return {"error": "That one is no longer waiting. Ask me again to sign the document."}
+        path = Path(item["path"])
+        try:
+            data = path.read_bytes()
+        except OSError:
+            signing.forget(mark)
+            return {"error": "I can’t find that document any more. Nothing is signed."}
+        if hashlib.sha256(data).hexdigest() != item["sha256"]:
+            signing.forget(mark)
+            return {"error": "That document has changed since I found it, so I’ve stopped. Ask me again."}
+        try:
+            if name == "sign-cancel":
+                signing.forget(mark)
+                return {"message": "Nothing was signed."}
+            if name == "sign-move":
+                page = int(body.get("page", item["page"]))
+                if not 0 <= page < item["pages"]:
+                    return {"error": "That page isn’t in the document."}
+                if "across" in body:
+                    item["box"] = pdfsign.around(data, page, float(body["across"]), float(body["down"]))
+                elif page != item["page"]:
+                    item["box"] = None                       # another page: he clicks where on it
+                item["page"] = page
+            if name in ("sign-page", "sign-move"):
+                png, wide, high = pdfsign.picture(data, item["page"], item["box"])
+                return {"name": path.name, "page": item["page"] + 1, "pages": item["pages"], "placed": item["box"] is not None, "how": item["how"], "date": item["date"],
+                        "saved_as": pdfsign.beside(path).name, "width": wide, "height": high, "image": "data:image/png;base64," + base64.b64encode(png).decode("ascii")}
+            if name == "sign-confirm":
+                if item["box"] is None:
+                    return {"error": "Click on the page where your signature should go first."}
+                ink = self.signature.release(self.hello, f"sign {path.name}")          # his fingerprint, now, for this one document
+                today = time.strftime("%d %B %Y").lstrip("0") if (item["date"] or body.get("date") is True) else ""
+                signed = pdfsign.sign(data, ink, item["page"], item["box"], today)
+                del ink
+                out = pdfsign.beside(path)
+                with open(out, "xb") as copy:                # a new file only: nothing is ever written over
+                    copy.write(signed)
+                if hashlib.sha256(path.read_bytes()).hexdigest() != item["sha256"]:
+                    raise pdfsign.Refused("The original changed while I was signing. Please check both files.")
+                signing.forget(mark)
+                when = time.strftime("%Y-%m-%d %H:%M")
+                self.worker.event(f"Signed a copy: {out.name}, page {item['page'] + 1}, {when}")
+                try:
+                    notebook.note_help(item["job"], f"Signed a copy of {path.name} as {out.name}, page {item['page'] + 1}, {when}")
+                except Exception:
+                    pass
+                report.add("document signed", "")
+                return {"message": f"Signed. The copy is “{out.name}”, next to the original, which I haven’t changed. I haven’t sent it anywhere.", "saved_as": out.name}
+        except pdfsign.Refused as why:
+            return {"error": str(why)}
+        except signature.SignatureProblem as why:
+            report.add("signing refused", "")
+            return {"error": f"{why}. Nothing was signed."}
+        except FileExistsError:
+            return {"error": "A signed copy with that name appeared meanwhile. Nothing was written over; please try again."}
+        except (OSError, ValueError, TypeError):
+            return {"error": "I couldn’t save the signed copy there. Nothing was changed."}
+        raise ValueError("Unsupported request")
+
     def show_today(self):
         return self.show_window()
 
@@ -307,6 +380,8 @@ class App:
             if found:
                 return {"handled": True, "said": commands.run(self, *found)}
             return commands.email(self, text) or {"handled": False}
+        if name in ("sign-page", "sign-move", "sign-confirm", "sign-cancel"):
+            return self._signing(name, body)
         if name.startswith("mailbox-"):
             return self._mailboxes(name, body)
         if name == "ask-desk":

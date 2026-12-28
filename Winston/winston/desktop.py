@@ -180,6 +180,9 @@ class DesktopHelper:
             from . import settingshelp
             settingshelp.open_last(self.app)
             return
+        if kind == "sign_open":                   # the page that shows him where his signature would go; it signs nothing by itself
+            self.app.show_sign(str(payload.get("mark") or ""))
+            return
         if kind == "lookup_open":                 # a question he asked aloud: the page shows what Winston is saying
             self.app.show_lookup(str(payload.get("question") or "")[:300])
             return

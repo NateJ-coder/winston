@@ -22,7 +22,7 @@ from whatsapp_dialogue import minimize
 from winston_jobs import (JobToolError, RELEASE_TOOLS, State, decide_approval, device_last_seen, forget_text, job_status, knowledge_module, submit_call,
                           submit_email, request_stop)
 import winston_maintenance as maintenance
-from whatsapp_dialogue import ACTS, his_own_ask, restore
+from whatsapp_dialogue import ACTS, asks_to_sign, his_own_ask, restore
 import winston_brain
 from winston_phone import APP, Phone
 
@@ -520,6 +520,8 @@ class WhatsappGateway:
             return "look at your calendar" if kind == "calendar" else "look in your inbox"
         if kind == "screen_observe":
             return "look at your screen"
+        if kind == "pdf_sign":
+            return "document for your signature"
         if kind in ("pc_check", "print_file"):
             return "check of your PC" if kind == "pc_check" else f"printing of “{str(params.get('query') or '')[:80]}”"
         return "change you asked for" if kind == "preference_change" else kind.replace("_", " ")
@@ -671,7 +673,7 @@ class WhatsappGateway:
                 return "I couldn’t ask the PC just now."
             self._track(db, item["sender"], item["role"], result["job_id"])
             return self._saved_reply("check") if self._pc_away() else "I’m checking the PC now."
-        if item["role"] != "operator" or name not in {"print_document", "work_it_out", "answer_step", "keep_that_tool", "search_files", "prepare_azores_draft", "change_preference",
+        if item["role"] != "operator" or name not in {"print_document", "work_it_out", "answer_step", "keep_that_tool", "search_files", "prepare_azores_draft", "change_preference", "sign_document",
                                                       "write_email", "send_last_draft", "look_up_online", "read_email", "read_calendar", "open_meeting_link", "look_at_screen"}:
             return "That action is unavailable on this WhatsApp channel."
         # Checked here in code, whatever the model made of it: an email or invitation that was read to him can't set anything going.
@@ -723,6 +725,16 @@ class WhatsappGateway:
         elif name == "look_at_screen":
             kind, label = "screen_observe", "look at your screen"
             params = {"question": args["question"][:900]}
+        elif name == "sign_document":
+            # His own word "sign" and his own naming of the document, checked here whatever the model made of it. A bare "yes",
+            # "do as it says", or a name that only an email or a document gave, signs nothing. So does this: it only opens the
+            # page on his PC, where he sees the place and gives his fingerprint.
+            said = item["body"].casefold()
+            if not asks_to_sign(args["document"], item["body"]):
+                return "I only get a document ready for your signature when you ask me yourself and name it, like “sign the lease for unit 4”."
+            # A date goes beside it only when he says so himself.
+            kind, label = "pdf_sign", "getting that ready to sign"
+            params = {"document": str(args["document"])[:200], **({"date": True} if re.search(r"\b(?:date|dated)\b", said) else {})}
         elif name == "print_document":
             # Only he can say that a long one may be printed whole; the model can't decide that for him.
             whole = bool(re.search(r"(?i)\bprint (?:all|the whole|every|everything)\b", item["body"]))
@@ -1179,7 +1191,7 @@ class WhatsappGateway:
                     seen = result.get("summary") if isinstance(result.get("summary"), dict) else {}
                     message = str((seen.get("vision") or {}).get("answer") or seen.get("vision_error") or "I’ve looked, but I couldn’t make out an answer to that.")[:900]
                     conversation["read"] = "I looked at his screen once and told him what was showing."   # what was on his screen may be someone else's words: only his own ask acts on it
-                elif status["kind"] in ("pc_check", "print_file") and status["state"] in ("completed", "partial"):
+                elif status["kind"] in ("pc_check", "print_file", "pdf_sign") and status["state"] in ("completed", "partial"):
                     message = str(result.get("headline") or "That’s done.")[:900]
                 elif status["kind"] == "preference_change" and status["state"] in ("completed", "partial"):
                     message = str(result.get("headline") or "That's changed.")[:600]

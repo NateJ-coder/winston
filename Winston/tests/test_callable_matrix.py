@@ -42,6 +42,7 @@ ROWS = [
     ("Show me where", "work_it_out", "screen_point", "show me where to sign in", None, ""),
     ("Find a file", "search_files", "doc_search", None, None, ""),
     ("Print a document", "print_document", "print_file", None, None, ""),
+    ("Sign a PDF", "sign_document", "pdf_sign", None, None, ""),
     ("Check the PC", "check_pc", "pc_check", None, None, ""),
     ("Change how Winston behaves", "change_preference", "preference_change", "make your cards bigger", None, ""),
     ("Open a setting", "change_preference", "preference_change", "open settings", None, ""),

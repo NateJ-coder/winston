@@ -78,6 +78,7 @@ def main(argv=None):
     app = App(cfg, worker)
     app.practice_mode = practice
     worker.m365 = app.outlook
+    worker.signature = app.signature
     from . import selfcheck
     selfcheck.start(app)                           # answers "send_to_pc.py --check" from Nate's laptop; reads Winston's own state only
     port = app.serve(int(os.environ.get("WINSTON_PORT", "0")))

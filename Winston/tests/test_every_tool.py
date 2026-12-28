@@ -372,7 +372,7 @@ BAD = {
     "screen_describe_latest": {"question": 7}, "screen_point": {"question": " "}, "troubleshoot": {"symptom": ""},
     "azores_financials_draft": {"building": "Azores", "unit": "3", "years": [], "root_id": "work-documents"},
     "microsoft365_check_one": {"mailbox": "stranger@example.invalid"}, "browser_task": {"site": "my bank", "task": "pay"},
-    "preference_change": {"request": " "}, "outlook_read": {"sender": "x" * 200}, "calendar": {"when": "y" * 100}, "pc_check": {"what": " "}, "print_file": {"query": " "}, "lookup_show": {"question": " "},
+    "preference_change": {"request": " "}, "outlook_read": {"sender": "x" * 200}, "calendar": {"when": "y" * 100}, "pc_check": {"what": " "}, "print_file": {"query": " "}, "lookup_show": {"question": " "}, "pdf_sign": {"document": " "},
     "workshop_allow": {"action": "", "tool": "x", "does": "x", "reaches": [], "reason": "x", "version": "x"},
     "outlook_confirmed_send": {"from_job": "job-nothing", "mailbox": outlook.MAILBOX, "to": ["a@example.invalid"], "subject": "x", "body": "x", "attachments": []},
 }
@@ -384,6 +384,11 @@ def lookup_page(worker):
     queued = worker.store.desktop_request("lookup:" + job) if job else None
     check("lookup_show opens the Lookup page with his spoken question", shown["state"] == "completed" and bool(queued)
           and queued["kind"] == "lookup_open" and queued["payload"]["question"] == "What is a vervet monkey?", shown)
+
+
+def signing_a_pdf(worker):
+    none = ask(worker, "pdf_sign", {"document": "zzqx nothing by this name anywhere"})
+    check("pdf_sign signs nothing and says so when it can't find the document", none["state"] in ("partial", "completed") and "sign" in str(none).casefold(), none)
 
 
 def refusals(worker):
@@ -454,7 +459,7 @@ def main():
         worker.start()
         hands.thread.start()
         try:
-            for part in (documents, screen, problem, mail, draft_or_send, website, preference, lookup_page, refusals):
+            for part in (documents, screen, problem, mail, draft_or_send, website, preference, lookup_page, signing_a_pdf, refusals):
                 try:
                     part(worker)
                 except Exception as exc:

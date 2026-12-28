@@ -15,7 +15,7 @@ import uuid
 from pathlib import Path
 
 from . import helper, itshim, notebook, preferences, quiet, report, screenoverlay, touch, winutil
-from .jobs import allow, azores, documents, files, lookuppage, microsoft, pccheck, preference, printing, reading, sendmail, troubleshoot, web, writemail
+from .jobs import allow, azores, documents, files, lookuppage, microsoft, pccheck, preference, printing, reading, sendmail, signing, troubleshoot, web, writemail
 from .store import TERMINAL, Store
 from .transport import (AuthFailed, DemoTransport, IdentityChanged, NotEnrolled, SimulatedPi, SshTransport,
                         TransientError, TransportError)
@@ -36,7 +36,7 @@ JOB_KINDS = {azores.KIND: azores.run, documents.SEARCH_KIND: documents.run_searc
              troubleshoot.KIND: troubleshoot.run, microsoft.KIND: microsoft.run,
              sendmail.KIND: sendmail.run, web.KIND: web.run, preference.KIND: preference.run,
              writemail.KIND: writemail.run, reading.MAIL_KIND: reading.run_mail, reading.CALENDAR_KIND: reading.run_calendar,
-             pccheck.KIND: pccheck.run, printing.KIND: printing.run, allow.KIND: allow.run, lookuppage.KIND: lookuppage.run}
+             pccheck.KIND: pccheck.run, printing.KIND: printing.run, allow.KIND: allow.run, lookuppage.KIND: lookuppage.run, signing.KIND: signing.run}
 JOB_APPROVALS = {files.OPEN_KIND: "ask", files.EDIT_KIND: "ask", files.OCR_KIND: "ask",
                  files.OBSERVE_KIND: "ask", files.WATCH_KIND: "ask",
                  files.POINT_KIND: "ask", files.DESCRIBE_KIND: "ask", troubleshoot.KIND: "ask", sendmail.KIND: "ask",
@@ -67,6 +67,7 @@ TASK_TITLES = {
     reading.CALENDAR_KIND: "Looking at your calendar",
     pccheck.KIND: "Checking your PC",
     printing.KIND: "Printing",
+    signing.KIND: "Getting a document ready to sign",
     allow.KIND: "Passing on your OK",
     lookuppage.KIND: "Opening Lookup",
 }

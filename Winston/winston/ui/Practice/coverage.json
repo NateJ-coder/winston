@@ -1,7 +1,7 @@
 {
   "baseline": {
-    "total": 60,
-    "registered": 25
+    "total": 61,
+    "registered": 26
   },
   "rows": [
     {
@@ -993,6 +993,25 @@
         "question"
       ],
       "code": "winston.jobs.lookuppage:run"
+    },
+    {
+      "name": "pdf_sign",
+      "group": "PC, Pi and screens",
+      "catalog_status": "live",
+      "status": "registered",
+      "entry_point": "Pi typed call / local practice demo",
+      "target": "PC",
+      "prerequisite": "typed inputs",
+      "test_case": "Sign the lease for unit 4",
+      "expected": "Gets a PDF he named ready for his signature: finds where to sign and shows it to him on his PC.",
+      "actual": "Present in worker JOB_KINDS and release dispatcher.",
+      "remaining": "Physical/signed-in acceptance where applicable",
+      "aliases": [],
+      "approval": "none",
+      "required_inputs": [
+        "document"
+      ],
+      "code": "winston.jobs.signing:run"
     },
     {
       "name": "print_file",

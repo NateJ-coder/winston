@@ -134,6 +134,8 @@ RELEASE_TOOLS["browser_task"] = {
 RELEASE_TOOLS["pc_check"] = {"kind": "pc_check", "access": "read", "approval": "none", "inputs": {"what": ("text", True)}}
 # His question, asked aloud at the desk, opened as a Lookup page on his PC. It opens Winston's own window and nothing else.
 RELEASE_TOOLS["lookup_show"] = {"kind": "lookup_show", "access": "read", "approval": "none", "inputs": {"question": ("text", True)}}
+# Only opens the page on his PC that shows where his signature would go. Signing happens there, with his fingerprint.
+RELEASE_TOOLS["pdf_sign"] = {"kind": "pdf_sign", "access": "create", "approval": "none", "inputs": {"document": ("text", True), "date": ("yes/no", False)}}
 RELEASE_TOOLS["print_file"] = {"kind": "print_file", "access": "create", "approval": "none", "inputs": {"query": ("text", True), "everything": ("yes/no", False)}}
 # His yes to something a tool from the sandbox wants (winston_workshop.py). Nothing but that yes comes back.
 RELEASE_TOOLS["workshop_allow"] = {
