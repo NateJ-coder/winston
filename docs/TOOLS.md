@@ -6,9 +6,9 @@ Being on this list does not switch a tool on.
 
 | Status | Meaning | Tools |
 | --- | --- | --- |
-| live | The Windows worker accepts it today. | 21 |
+| live | The Windows worker accepts it today. | 24 |
 | offline | Built and tested on invented data. Nothing calls it yet. | 20 |
-| proposed | A draft script exists for review. Not built. | 13 |
+| proposed | A draft script exists for review. Not built. | 12 |
 | idea | Discussed. No script yet. | 3 |
 
 | May do | Meaning |
@@ -146,7 +146,9 @@ How it should feel:
 | --- | --- | --- | --- | --- | --- | --- |
 | `lookup` | Opens a website or search on the screen he names. | Pull up WCU on the big screen | PC | create | none | proposed |
 | `browser_task` | Does a task on a website that has been set up, in Winston's own browser window. | Open WeConnectU and find the open complaints for Tarragona | PC | change | ask | live |
-| `pc_check` | Finds out why the PC or Wi-Fi is slow. | Why is my PC slow? | PC | read | none | proposed |
+| `pc_check` | Checks the PC's Wi-Fi, internet speed, disk, memory, battery and printers. | Why is my PC slow? | PC | read | none | live |
+| `print_file` | Prints a document he asks for on his usual printer. | Print the Azores levy statement for March | PC | create | none | live |
+| `workshop_allow` | Asks for his yes to what a tool Winston made himself wants to reach, or to keep it. | Make a tool that shows the exchange rate | PC | note | ask | live |
 | `pc_repair` | Carries out one repair from a short fixed list, then checks again. | Yes, fix it | PC | change | ask | proposed |
 | `pi_check` | Checks Winston's own health. | Are you all right, Winston? | Pi | read | none | proposed |
 | `screen_select` | Reads a selected part of the screen and discusses it. | What does this mean? | PC | read | none | idea |
@@ -155,7 +157,9 @@ How it should feel:
 
 - `lookup`: Uses the browser he is already signed in to, so there is no second sign-in.
 - `browser_task`: He signs in himself and sees every step. Paying, approving, sending and deleting are always left for him to press.
-- `pc_check`: One cause and one next step, in plain words.
+- `pc_check`: A few plain sentences with the figures. It only looks.
+- `print_file`: Done at once when it's clear which file he means. Over 20 pages, it asks first.
+- `workshop_allow`: His fingerprint, each time. The yes covers only what is listed.
 - `pc_repair`: Never loses unsaved work, drops a call or signs him out.
 - `pi_check`: Says who can fix it: him, or the maintainer.
 
@@ -226,8 +230,10 @@ How it should feel:
 | `away_mode` | until | `docs/tool-proposals/away.py` |
 | `phone_calls` | nothing | none yet |
 | `lookup` | what, screen (optional) | `docs/tool-proposals/lookup.py` |
-| `browser_task` | site, task, route (optional), details (optional) | `winston.jobs.web:run` |
-| `pc_check` | about (optional) | `docs/tool-proposals/pc_check.py` |
+| `browser_task` | site, task, address (optional), route (optional), details (optional) | `winston.jobs.web:run` |
+| `pc_check` | what | `winston.jobs.pccheck:run` |
+| `print_file` | query, everything (optional) | `winston.jobs.printing:run` |
+| `workshop_allow` | action, tool, does, reaches, reason, version | `winston.jobs.allow:run` |
 | `pc_repair` | repair, target (optional) | `docs/tool-proposals/pc_check.py` |
 | `pi_check` | nothing | `docs/tool-proposals/pi_check.py` |
 | `screen_select` | nothing | none yet |

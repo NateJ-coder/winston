@@ -41,7 +41,7 @@ if ($LASTEXITCODE -ne 0) { throw "Capability catalog generation failed" }
   --add-data "$ui;winston\ui" --add-binary "$voice;winston\ui" --add-data "$welcome;winston\ui\Welcome UI" `
   --add-data "$lookup;winston\ui\Lookup UI" `
   --add-data "$desk;winston\ui\Desk" `
-  --add-data "$deskAssets;winston\ui\assets" --paths $core --hidden-import pystray._win32 --collect-all playwright `
+  --add-data "$deskAssets;winston\ui\assets" --paths $core --hidden-import pystray._win32 --collect-all playwright --collect-all pypdfium2 --collect-all pypdfium2_raw `
   --distpath (Join-Path $PSScriptRoot "App") --workpath (Join-Path $PSScriptRoot "build\work") `
   --specpath (Join-Path $PSScriptRoot "build") (Join-Path $PSScriptRoot "launch.py")
 if ($LASTEXITCODE -ne 0) { throw "Build failed" }

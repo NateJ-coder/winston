@@ -15,7 +15,7 @@ import uuid
 from pathlib import Path
 
 from . import helper, itshim, notebook, preferences, quiet, screenoverlay, touch, winutil
-from .jobs import azores, documents, files, microsoft, preference, reading, sendmail, troubleshoot, web, writemail
+from .jobs import allow, azores, documents, files, microsoft, pccheck, preference, printing, reading, sendmail, troubleshoot, web, writemail
 from .store import TERMINAL, Store
 from .transport import (AuthFailed, DemoTransport, IdentityChanged, NotEnrolled, SimulatedPi, SshTransport,
                         TransientError, TransportError)
@@ -35,11 +35,12 @@ JOB_KINDS = {azores.KIND: azores.run, documents.SEARCH_KIND: documents.run_searc
              files.POINT_KIND: files.run_point,
              troubleshoot.KIND: troubleshoot.run, microsoft.KIND: microsoft.run,
              sendmail.KIND: sendmail.run, web.KIND: web.run, preference.KIND: preference.run,
-             writemail.KIND: writemail.run, reading.MAIL_KIND: reading.run_mail, reading.CALENDAR_KIND: reading.run_calendar}
+             writemail.KIND: writemail.run, reading.MAIL_KIND: reading.run_mail, reading.CALENDAR_KIND: reading.run_calendar,
+             pccheck.KIND: pccheck.run, printing.KIND: printing.run, allow.KIND: allow.run}
 JOB_APPROVALS = {files.OPEN_KIND: "ask", files.EDIT_KIND: "ask", files.OCR_KIND: "ask",
                  files.OBSERVE_KIND: "ask", files.WATCH_KIND: "ask",
                  files.POINT_KIND: "ask", files.DESCRIBE_KIND: "ask", troubleshoot.KIND: "ask", sendmail.KIND: "ask",
-                 web.KIND: "ask"}
+                 web.KIND: "ask", allow.KIND: "ask"}
 
 # What the activity card says when a task starts. Plain words, the way Winston would say it.
 TASK_TITLES = {
@@ -64,6 +65,9 @@ TASK_TITLES = {
     writemail.KIND: "Writing your email",
     reading.MAIL_KIND: "Reading your email",
     reading.CALENDAR_KIND: "Looking at your calendar",
+    pccheck.KIND: "Checking your PC",
+    printing.KIND: "Printing",
+    allow.KIND: "Passing on your OK",
 }
 STOP_CHECK_SECONDS = 3.0   # how often a long step asks the Pi whether his head was tapped
 
@@ -224,6 +228,21 @@ class Worker:
         except TransportError:                       # not reachable, or an older desk unit
             return ""
         return str(reply.get("state") or "") if reply.get("ok") and reply.get("available") else ""
+
+    def desk_tell(self, do, **more) -> dict:
+        """Have the desk unit say something line by line ("tell"), stop it ("hush"), or say where it is ("status").
+        {} when it can't: not connected, an older one, not listening, or he wants quiet. Quiet evenings are for what he
+        didn't ask for, so they don't stop this; a call, "be quiet" and the mute switch do."""
+        transport, why = self.transport, quiet.reason(self.cfg)
+        if transport is None or transport.simulated or self.state.get("code") != "connected" or (do == "tell" and why not in ("", "evening")):
+            return {}
+        if do == "tell":
+            more["anyway"] = why == "evening"
+        try:
+            reply = transport.request({"op": "talk", "do": do, **more}, timeout=8)
+        except TransportError:
+            return {}
+        return reply if reply.get("ok") and reply.get("available") else {}
 
     def voice_status(self):
         with self._lock:

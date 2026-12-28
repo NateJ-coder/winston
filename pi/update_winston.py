@@ -32,6 +32,7 @@ TOOLS = {"winston_job_gate.py": ("winston-job-gate", False), "winston_touch.py":
          "passkey.py": ("passkey.py", True), "asks.py": ("asks.py", True)}
 WHATSAPP = ("winston_whatsapp.py", "whatsapp_dialogue.py", "winston_maintenance.py", "winston_jobs.py",
             "capabilityguide.py", "coverage.json", "mailwords.py", "lookup_web.py", "winston_brain.py", "winston_phone.py", "passkey.py", "asks.py",
+            "permissions.py", "winston_workshop.py", "winston_fallback.py",
             "phone.html", "phone.css", "phone.js", "phone.webmanifest", "phone-192.png", "phone-512.png")
 VOICE = ("sherpa_onnx.whl", "sherpa_onnx_core.whl", "voice-model.onnx")       # sent when the laptop has them
 # Welcome's face step. The program files come with every update; the models come along when the laptop has them.

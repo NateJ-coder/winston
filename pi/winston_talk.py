@@ -60,7 +60,13 @@ def write(path, data):
     part = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.new")
     part.write_text(json.dumps(data), encoding="utf-8")
     os.chmod(part, 0o660)
-    os.replace(part, path)
+    for attempt in range(20):
+        try:
+            return os.replace(part, path)
+        except PermissionError:          # Windows test hosts only: the file is briefly open by a reader. Never on the Pi.
+            if attempt == 19:
+                raise
+            time.sleep(0.05)
 
 
 def log(*what):
@@ -437,6 +443,8 @@ class Talk:
         self._cuts = set()
         # While Winston is hearing, thinking or speaking, a second small thread (pulse) keeps the PC told and acts on a tap.
         self.busy, self._tap_lock = False, threading.RLock()
+        self.cut_at = float("-inf")                # when a tap last ended an explanation
+        self.telling, self.seen_walk = None, (read(self.jobs / "talk" / "tell.json") or {}).get("walk")
 
     # ---- what he chose on the PC
     def prefs(self) -> dict:
@@ -458,26 +466,27 @@ class Talk:
             log("His PC can't be told:", type(error).__name__)
 
     def state(self, name):
-        """For the PC: whether the microphones are on, and why the voice is silent if it is."""
+        """For the PC: whether the microphones are on, why the voice is silent if it is, and which line of an explanation he is on."""
         try:
             write(self.jobs / "talk" / "state.json", {"state": name, "at": self.clock(), "voice": self.trouble, "mic": self.mic.problem,
-                                                          "heard": getattr(self, "last", None)})
+                                                          "heard": getattr(self, "last", None), "telling": self.telling})
         except OSError:
             pass
 
     # ---- speaking
-    def speak(self, text, keep=False) -> bool:
+    def speak(self, text, keep=False, show=True, over=None, anyway=False) -> bool:
+        """`anyway` when he asked for this himself and only the evening is quiet. `show=False` when the words are on his screen already. `over()` is asked while he talks, and True stops him."""
         prefs = self.prefs()
         shown = SOUND.sub("", text).strip()
         if not shown and not SOUND.search(text):
             return True
-        if shown:
+        if shown and show:
             self.on_pc(shown)
-        if prefs.get("quiet"):
+        if prefs.get("quiet") and not anyway:
             return True
         self.mic.deaf.set()
         watch = threading.Event()
-        threading.Thread(target=self._watch_for_a_tap, args=(watch,), daemon=True).start()
+        threading.Thread(target=self._watch_for_a_tap, args=(watch, over), daemon=True).start()
         try:
             said = self.voice.say(text, prefs.get("voice", ""), self.pack.data.get("voice", ""), self.pack.data.get("settings"), keep)
             self.trouble = ""
@@ -492,16 +501,19 @@ class Talk:
             time.sleep(.25)                      # the end of his own echo
             self.mic.forget()
             self.mic.deaf.clear()
-            if shown:
+            if shown and show:
                 self.on_pc(shown, done=True, first=False)
 
     def _interrupts(self):
         return {p.name for p in (self.jobs / "events").glob("touch-*.json")}
 
-    def _watch_for_a_tap(self, over):
+    def _watch_for_a_tap(self, finished, over=None):
         """Touching Winston while he speaks stops him."""
         before = self._interrupts()
-        while not over.wait(.12):
+        while not finished.wait(.12):
+            if over and over():
+                self.voice.stop()                # again until it takes, in case the line was only just starting
+                continue
             if new := self._interrupts() - before:
                 before |= new
                 if any((read(self.jobs / "events" / name) or {}).get("kind") in ("touch_interrupt", "touch_pressed") for name in new):
@@ -704,6 +716,38 @@ class Talk:
         except Exception as error:
             log("Voices stumbled:", type(error).__name__)
             write(answer, {"id": mark, "ok": False, "error": f"that didn't work ({type(error).__name__})"})
+    # ---- explaining what is on his screen (Lookup)
+    def _explain(self):
+        """Says the lines the PC sent, one by one, and keeps the page told which one. A tap, "stop" on the page or another
+        explanation ends it. Without a voice the page is told so, and shows the rest by itself."""
+        ask = read(self.jobs / "talk" / "tell.json") or {}
+        walk = ask.get("walk")
+        if walk in (None, self.seen_walk):
+            return
+        self.seen_walk = walk
+        if self.clock() - ask.get("at", 0) > 15:
+            return
+        ended = lambda: (read(self.jobs / "talk" / "tell.json") or {}).get("walk") != walk
+
+        def now(line, how):
+            self.telling = {"walk": walk, "line": line, "state": how}
+            self.state(self._name())
+        lines = ask.get("lines") or []
+        for n, line in enumerate(lines):
+            if ended():
+                return now(n, "cut")
+            if self.prefs().get("quiet") and not ask.get("anyway"):
+                return now(n, "silent")
+            now(n, "speaking")
+            if not self.speak(line, show=False, over=ended, anyway=ask.get("anyway") is True):
+                if not ended():
+                    self.cut_at = self.clock()
+                return now(n, "cut")
+            if self.trouble:
+                return now(n, "silent")
+        now(len(lines) - 1, "done")
+        if self.wanted:
+            self.stay()                          # "and what about flats?" needs no name
 
     # ---- the PC's taps, and what he told the PC
     def _asked_by_tap(self, busy=False):
@@ -717,7 +761,9 @@ class Talk:
             if self.clock() - ask.get("at", 0) > 15:
                 return
             # In the middle of an answer the microphones count as open, whatever the clock says.
-            if ask.get("do") == "close" or (ask.get("do") == "toggle" and self.wanted and (busy or self.clock() < self.open_until)):
+            # The tap that ended an explanation reaches the PC too, and comes back as a toggle. It closes the microphones, as when he is cut off.
+            if ask.get("do") == "close" or (ask.get("do") == "toggle" and self.clock() - self.cut_at < 5) or (
+                    ask.get("do") == "toggle" and self.wanted and (busy or self.clock() < self.open_until)):
                 self.open_until, self.wanted = 0, False          # off is off: he hears nothing until the next tap
                 if busy:
                     self.mic.closed.set()
@@ -759,6 +805,7 @@ class Talk:
         self._asked_by_tap()
         self._listen_check()
         self._voices()
+        self._explain()
         shut = bool(prefs.get("quiet")) or not self.wanted
         if shut != self.mic.closed.is_set():
             self.mic.closed.set() if shut else self.mic.closed.clear()

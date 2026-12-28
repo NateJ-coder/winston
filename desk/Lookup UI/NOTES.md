@@ -24,6 +24,17 @@ Pictures: Wikimedia Commons and Openverse, with credit and licence, no key. Vide
 is saved in Settings; otherwise only videos the web search came across, each checked with YouTube. They play here through
 youtube-nocookie.com. Google's web and image search API is closed to new users and stops on 1 January 2027, so it isn't used.
 
+## Winston explains it out loud
+
+"Explain it to me" under the question. Claude (Haiku) turns the finished answer into three to six short spoken lines, each about one
+part of the page (`lookup_walk.py`). It gets only what is on the page. A line with a figure that isn't there is swapped for the page's
+own sentence, and without Claude he reads the main sentences as they are. The desk unit speaks the lines in his chosen voice and says
+which one he is on (`_tell` in `pi/winston_talk.py`), and the page lights up that part. Stop, Esc, a tap on Winston or a new question
+ends it. Quiet evenings don't stop it, because he asked. When he can't speak (a call, "be quiet", no desk unit, the day's voice limit), the same lines show at reading pace with a Next button.
+One explanation is at most 950 characters of voice credit, about a minute.
+
+The small model on the desk unit isn't used here: a lookup needs the internet anyway, and in our tests it bent the meaning more often.
+
 ## Files
 
 | File | What it does |
@@ -31,6 +42,7 @@ youtube-nocookie.com. Google's web and image search API is closed to new users a
 | `lookup.html`, `lookup.css` | The page and its look, following the walkthrough |
 | `sample-data.js` | The direct-open fallback and example result contract |
 | `winston-source.js` | Replaces `window.LookupSource` through Winston's authenticated local service |
+| `../Today UI/winston.js` | Winston himself, thinking while he searches and showing while he explains |
 | `lookup.js` | Draws answers and runs the page. Holds no facts. |
 | `media/` | Photos and a clip from Wikimedia Commons, made smaller. Credits are in `sample-data.js`. |
 
@@ -44,6 +56,8 @@ Provide `window.LookupSource` before `lookup.js` loads:
 | `opening` | The question to open with |
 | `suggestions(result)` | A list of follow-up questions to offer. It can be empty. |
 | `ask(question, previous)` | A promise of `{ result }`, or `{ message }` when there is no answer. Reject it if the lookup failed. `previous` is the answer on screen. |
+
+`explain` is optional: `start(result)` promises `{ walk, lines: [{ part, say }], aloud }`, `where(walk)` promises `{ line, state }`, and `stop()`. Without it there is no Explain button.
 
 A `result` has:
 

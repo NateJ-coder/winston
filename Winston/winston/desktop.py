@@ -25,6 +25,8 @@ class DesktopUnavailable(RuntimeError):
 
 
 NO_DESK = "I can’t reach my microphones on the desk just now."
+WAITING_FOR_MEETING = "I’m waiting for your answer about recording the meeting. Answer it in my window, or tap me again in a minute."
+MEETING_ANSWER_SECONDS = 60
 # Why a tap did nothing, when he has the face check on. Keyed by what the desk unit's camera reported.
 REFUSED = {
     "no_match": "I couldn’t see that it was you, so I’ve stayed closed. Look at me and tap again.",
@@ -188,9 +190,19 @@ class DesktopHelper:
             # The microphones on his desk are the only ones. This PC's own microphone is never opened for a tap.
             if self.voice.active():
                 self.voice.stop()
-            if kind != "touch_listen_off" and (self.app.cfg.get("meeting_recording", False) or self.app.cfg.get("meeting_prompt_pending", False)):
-                self._tell("Finish the meeting question first, then tap me again.")
-                raise UnsupportedDesktopAction("Finish the meeting confirmation or recording before starting local desk commands.")
+            cfg = self.app.cfg
+            if kind != "touch_listen_off":
+                # Nothing records a meeting in this version, so a recording flag left set, or a meeting question nobody
+                # answered, must never keep the desk microphones shut. A question he was only just asked is the one real reason to wait.
+                if cfg.get("meeting_recording", False):
+                    cfg.set("meeting_recording", False)
+                    self.worker.event("A recording flag was left set with nothing recording; cleared", "warn")
+                if cfg.get("meeting_prompt_pending", False):
+                    if time.time() - float(cfg.get("meeting_prompt_at", 0) or 0) < MEETING_ANSWER_SECONDS:
+                        self._tell(WAITING_FOR_MEETING)
+                        raise UnsupportedDesktopAction("Waiting for his answer to the meeting question.")
+                    cfg.set("meeting_prompt_pending", False)
+                    self.worker.event("A meeting question nobody answered was dropped")
             now = self.worker.desk_talk({"touch_listen_toggle": "toggle", "touch_listen_wake": "wake", "touch_listen_off": "close"}[kind])
             self.app.cfg.set("listening_available", now == "open")
             if not now:
@@ -256,6 +268,7 @@ class DesktopHelper:
             if bool(self.app.cfg.get("meeting_recording", False)):
                 return
             self.app.cfg.set("meeting_prompt_pending", True)
+            self.app.cfg.set("meeting_prompt_at", time.time())        # an answer is waited for only this long
             self.app.cfg.set("meeting_recording", False)
             self.worker.event("Meeting recording asked for confirmation; recording did not start")
             return
