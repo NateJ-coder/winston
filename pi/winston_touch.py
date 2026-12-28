@@ -22,10 +22,11 @@ EVENTS = {
     "three": "touch_triple_pressed",
     "hold": "touch_held",
     "wake": "winston_wake",
+    "rest": "winston_resting",   # he has gone to rest (nobody needed him for the time chosen on the PC): the PC shows a small note
     "interrupt": "touch_interrupt",
 }
 DEFAULT_BETWEEN_SECONDS = 0.5
-DEFAULT_HOLD_SECONDS = 0.8
+DEFAULT_HOLD_SECONDS = 2.5      # a hold has to be meant: moving the unit or resting a hand on it used to count as one
 
 
 class Gestures:
@@ -144,8 +145,10 @@ class WakeBoundary:
         self.idle_after = idle_after
         self.last_deliberate = 0.0
 
-    def resting(self, now: float) -> bool:
-        return not self.last_deliberate or now - self.last_deliberate >= self.idle_after
+    def resting(self, now: float, used: float = 0.0) -> bool:
+        """`used` is when he was last spoken with at the desk: talking to him keeps him awake as a touch does."""
+        last = max(self.last_deliberate, used)
+        return not last or now - last >= self.idle_after
 
     def wake(self, now: float):
         self.last_deliberate = now
@@ -163,14 +166,34 @@ def idle_seconds(state: Path, device: str, default: float) -> float:
         return default
 
 
+def rest_wanted(state: Path, device: str) -> bool:
+    """"Rest when I'm not needed", as chosen on the PC. On unless he switched it off."""
+    try:
+        return json.loads((state / "preferences" / f"{device}.json").read_text(encoding="utf-8")).get("rest") is not False
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
+def last_used(state: Path) -> float:
+    """When he was last spoken with at the desk (winston_talk.py notes it)."""
+    try:
+        return float(json.loads((state / "talk" / "used.json").read_text(encoding="utf-8"))["at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0.0
+
+
+def rest_event(when: float, *, device: str) -> dict:
+    return {"id": f"rest-{uuid.uuid4().hex}", "kind": EVENTS["rest"], "at": when, "device": device, "state": "pending", "acked_by": [], "payload": {}}
+
+
 def event_for_gesture(
     found: str, when: float, *, device: str, idle_level: int,
-    wake: WakeBoundary, presence,
+    wake: WakeBoundary, presence, used: float = 0.0, rest: bool = True,
 ) -> dict:
-    """Resolve one recognised gesture through the rest/wake boundary."""
+    """Resolve one recognised gesture through the rest/wake boundary. A touch while he rests only wakes him."""
     wake_result = None
     original_gesture = found
-    if wake.resting(when):
+    if rest and wake.resting(when, used):
         wake_result = presence()
         found = "wake"
         if wake_result.get("wake_allowed") is True:
@@ -322,13 +345,15 @@ def main():
     resting, waiting = Resting(idle, time.time()), ""
     gestures = Gestures(args.double_tap_seconds, args.hold_seconds)
     wake = WakeBoundary(args.idle_after)
+    wake.last_deliberate = time.time()           # after a power cut he starts awake, and rests again when the time is up
+    told_resting = None
     selector = selectors.DefaultSelector()
     selector.register(monitor.stdout, selectors.EVENT_READ)
 
     def publish(found: str, when: float):
         wake.idle_after = idle_seconds(state, device, args.idle_after)
         event = event_for_gesture(
-            found, when, device=device, idle_level=resting.idle, wake=wake,
+            found, when, device=device, idle_level=resting.idle, wake=wake, used=last_used(state), rest=rest_wanted(state, device),
             presence=lambda: _presence(
                 args.face_provider, profile=args.face_profile, root=args.face_root, asked=camera_asked(state, device)
             ),
@@ -343,7 +368,8 @@ def main():
     try:
         while monitor.poll() is None:
             edges = []
-            if selector.select(gestures.next_due(time.time())):
+            due = gestures.next_due(time.time())
+            if selector.select(5.0 if due is None else min(due, 5.0)):
                 data = os.read(monitor.stdout.fileno(), 65536)
                 if not data:
                     break                       # gpiomon has gone; systemd starts this again
@@ -362,6 +388,19 @@ def main():
             now = time.time()
             for found in gestures.due(now):
                 publish(found, now)
+            # Whether he is resting, for the desk microphones (which close) and for his PC (which says so once).
+            wake.idle_after = idle_seconds(state, device, args.idle_after)
+            is_resting = rest_wanted(state, device) and wake.resting(now, last_used(state))
+            if is_resting != told_resting:
+                try:
+                    write_atomic(state / "talk" / "rest.json", {"resting": is_resting, "at": now})
+                    if is_resting and told_resting is not None:
+                        event = rest_event(now, device=device)
+                        write_atomic(events / f"{event['id']}.json", event)
+                        print("RESTING: nobody has needed him for a while", flush=True)
+                    told_resting = is_resting
+                except OSError:
+                    pass
     finally:
         selector.close()
         monitor.terminate()

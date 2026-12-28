@@ -110,7 +110,7 @@ class Parts(unittest.TestCase):
 
     def test_the_touch_pad(self):
         import hardware_check as h
-        taps = iter([[], [.1], [.1, .1], [.1] * 3, [2.0]])
+        taps = iter([[], [.1], [.1, .1], [.1] * 3, [3.0]])
         with patch.object(h, "pin", lambda: False), patch.object(h, "watch", lambda seconds, idle: next(taps)), patch.object(h, "run", lambda *a, **k: (0, "active")), \
              patch.object(h, "service_saw", lambda since: None), patch.object(bench.time, "sleep"):
             self.assertTrue(bench.hardware("touch"), self.said)

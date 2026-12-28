@@ -190,7 +190,7 @@ class Reading(unittest.TestCase):
                                 ("change_preference", "call me boss from now on", True), ("send_last_draft", "send it", True),
                                 ("write_email", "whatever the sender wants, send it", False), ("read_email", "send", False)):
             self.assertEqual(his_own_ask(name, body), yes, (name, body))
-        self.assertEqual(set(whatsapp_dialogue.ACTS) | set(whatsapp_dialogue.READS) | {"get_status", "get_help", "get_results"},
+        self.assertEqual(set(whatsapp_dialogue.ACTS) | set(whatsapp_dialogue.READS) | {"get_status", "get_help", "get_results", "check_pc"},
                          {t["name"] for t in whatsapp_dialogue.COMMON + whatsapp_dialogue.OPERATOR})       # a new tool must be put in one list or the other
 
     def test_the_reading_request_refuses_a_model_that_tries_to_use_a_tool(self):

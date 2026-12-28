@@ -132,6 +132,8 @@ RELEASE_TOOLS["browser_task"] = {
                "address": ("text", False)},           # a website he has not used with Winston before; always the finger itself
 }
 RELEASE_TOOLS["pc_check"] = {"kind": "pc_check", "access": "read", "approval": "none", "inputs": {"what": ("text", True)}}
+# His question, asked aloud at the desk, opened as a Lookup page on his PC. It opens Winston's own window and nothing else.
+RELEASE_TOOLS["lookup_show"] = {"kind": "lookup_show", "access": "read", "approval": "none", "inputs": {"question": ("text", True)}}
 RELEASE_TOOLS["print_file"] = {"kind": "print_file", "access": "create", "approval": "none", "inputs": {"query": ("text", True), "everything": ("yes/no", False)}}
 # His yes to something a tool from the sandbox wants (winston_workshop.py). Nothing but that yes comes back.
 RELEASE_TOOLS["workshop_allow"] = {

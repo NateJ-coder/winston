@@ -53,9 +53,29 @@ class Laptop(unittest.TestCase):
     def test_check_never_installs(self):
         with patch.object(update_pi, "find_pi", return_value="pi"), patch.object(update_pi, "ssh", return_value=0) as ssh, \
                 patch.object(update_pi, "bundle", return_value=("ab" * 20, b"")), patch.object(update_pi, "voice_files", return_value={}), \
-                patch.object(update_pi, "face_files", return_value={}):
+                patch.object(update_pi, "face_files", return_value={}), patch.object(update_pi, "piper_files", return_value={}):
             self.assertEqual(update_pi.main(["--check"]), 0)
         self.assertFalse([c for c in ssh.call_args_list if "sudo" in c.args[1]])
+
+    def test_pipers_voice_is_fetched_once_and_must_stay_the_same_file(self):
+        """Piper stands in when Winston's own voice is out. Her voice file has no recorded fingerprint, so the first copy is remembered."""
+        with tempfile.TemporaryDirectory() as folder:
+            kept, asked = Path(folder), []
+            voice, about = b"v" * 20_000_001, json.dumps({"audio": {"sample_rate": 22050}}).encode()
+
+            def fetch(source):
+                asked.append(source)
+                return about if source.endswith(".json") else voice
+            got = update_pi.piper_files(kept, fetch)
+            self.assertEqual((set(got), len(asked)), ({"piper-voice.onnx", "piper-voice.onnx.json"}, 2))
+            self.assertEqual((update_pi.piper_files(kept, fetch) == got, len(asked)), (True, 2))        # kept: nothing is fetched twice
+            (kept / "piper-voice.onnx").write_bytes(b"x" * 20_000_001)                                  # the kept copy was changed
+            voice = b"w" * 20_000_001                                                                    # and what is offered now is another file
+            self.assertEqual(update_pi.piper_files(kept, fetch), {})
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(update_pi.piper_files(Path(folder), lambda source: b"<html>not found</html>"), {})
+            wrong = lambda source: json.dumps({"audio": {"sample_rate": 16000}}).encode() if source.endswith(".json") else b"v" * 20_000_001
+            self.assertEqual(update_pi.piper_files(Path(folder), wrong), {})
 
     def test_the_face_models_only_go_when_they_are_the_proven_files(self):
         import hashlib

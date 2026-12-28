@@ -1,6 +1,7 @@
 """Real gate, gateway and SQLite outbox with invented contacts and an offline transport."""
 import json
 import os
+os.environ["WINSTON_NATE_TEMPLATES"] = "0"      # these tests are about notes with no approved wording; the built-in ones are tested in test_talk.py
 from datetime import datetime
 from pathlib import Path
 import sys

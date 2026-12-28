@@ -40,6 +40,8 @@ FACE = {"face_verify.py": "verify.py", "face_session.py": "session.py"}
 FACE_MODELS = {"face-yunet.onnx": ("yunet.onnx", "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"),
                "face-sface.onnx": ("sface.onnx", "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79")}
 FACE_TRIAL = "home/winstonadmin/winston-acceptance-20261207/face"      # where it was proven on 7 December
+# Piper, who stands in when Winston's own voice can't be used (winston_talk.py): one voice file and its description, sent when the laptop has them.
+PIPER = {"piper-voice.onnx": "voice.onnx", "piper-voice.onnx.json": "voice.onnx.json"}
 GATE_USER, GROUP = "winston-worker", "winston-jobs"
 UNITS = {"touch": "winston-touch.service", "whatsapp": "winston-whatsapp.service"}
 
@@ -77,6 +79,7 @@ class Updater:
         self.backups = self.root / "var/backups/winston"
         self.voice = self.root / "opt/winston/voiceid"
         self.face = self.root / "var/lib/winston/face"
+        self.piper = self.root / "var/lib/winston/piper"
         self.trial = self.root / FACE_TRIAL
         self.drop_in = self.root / "etc/systemd/system/winston-whatsapp.service.d/phone.conf"
 
@@ -247,7 +250,43 @@ ReadWritePaths=/var/lib/winston/jobs/phone /var/lib/winston/jobs/approvals
                 else:
                     self.say("Note: the two face models didn't come along and aren't on this Pi, so Welcome can't learn a face yet. "
                              "Run the update again while the laptop is online.")
+        if all((self.stage / n).is_file() for n in PIPER):
+            mark = hashlib.sha256("".join(sha(self.stage / n) for n in PIPER).encode()).hexdigest()
+            if not right(self.piper, self.piper / "version", mark):
+                out["Piper, the stand-in voice"] = lambda: self._piper_place(mark)
         return out
+
+    def _piper_place(self, mark):
+        """Piper's voice file and a small Python of her own with the piper-tts package (MIT), owned by root. She is tried once here:
+        if she can't say a word on this Pi, nothing is put in place and Winston simply stays silent when his own voice is out."""
+        fresh = self.piper.with_name("piper.new")
+        shutil.rmtree(fresh, ignore_errors=True)
+        fresh.mkdir(parents=True)
+        for staged, name in PIPER.items():
+            shutil.copyfile(self.stage / staged, fresh / name)
+        python = fresh / ".venv" / "bin" / "python"
+        made = subprocess.run([sys.executable, "-m", "venv", str(fresh / ".venv")], capture_output=True, text=True, timeout=180)
+        if not made.returncode:
+            subprocess.run([str(python), "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "piper-tts"], capture_output=True, text=True, timeout=900)
+        try:
+            spoken = b"" if made.returncode else subprocess.run([str(python), "-m", "piper", "--model", str(fresh / "voice.onnx"), "--output-raw"],
+                                                                input=b"Piper here.\n", capture_output=True, timeout=180).stdout
+        except (OSError, subprocess.SubprocessError):
+            spoken = b""
+        if len(spoken) < 8000:                   # less than a fifth of a second of sound: she didn't speak
+            shutil.rmtree(fresh, ignore_errors=True)
+            self.say("Note: Piper, the stand-in voice, couldn't be set up on this Pi (it needs the internet once). Winston's own voice is not affected.")
+            return False
+        (fresh / "version").write_text(mark, encoding="utf-8")
+        for path in (fresh, *(p for p in fresh.rglob("*") if not p.is_symlink())):
+            os.chmod(path, 0o755 if path.is_dir() or os.access(path, os.X_OK) else 0o644)
+        old = self.piper.with_name("piper.old")
+        shutil.rmtree(old, ignore_errors=True)
+        if self.piper.exists():
+            self.piper.rename(old)
+        fresh.rename(self.piper)
+        shutil.rmtree(old, ignore_errors=True)
+        return True
 
     def _phone_place(self):
         for name in ("phone", "approvals"):

@@ -459,8 +459,8 @@ class Gate:
             # What he chose on the PC, for everything here that speaks, writes to him or waits for a tap.
             wanted = msg.get("preferences")
             rules = {"name": str, "manner": str, "manner_prompt": str, "voice": str, "quiet": bool, "idle_minutes": int}
-            wanted = {"about": "", **wanted} if isinstance(wanted, dict) else wanted       # a PC from before he could add his own words
-            rules["about"] = str
+            wanted = {"about": "", "rest": True, **wanted} if isinstance(wanted, dict) else wanted       # a PC from before he could add his own words, or choose whether Winston rests
+            rules["about"], rules["rest"] = str, bool
             if not isinstance(wanted, dict) or set(wanted) != set(rules) or any(type(wanted[k]) is not kind for k, kind in rules.items()):
                 return {"ok": False, "error": "invalid preferences"}
             if any(len(v) > (1200 if k == "about" else 300) for k, v in wanted.items() if isinstance(v, str)) or not 2 <= wanted["idle_minutes"] <= 120:
@@ -490,7 +490,7 @@ class Gate:
                 self._write(folder / "ask.json", {"id": uuid.uuid4().hex, "do": do, "at": time.time()})
                 now = "closed" if do == "close" or do == "toggle" and now == "open" else "open"
             return {"ok": True, "available": available, "state": now if available else "off", "voice": str(state.get("voice") or "")[:200],
-                    "telling": state.get("telling") if available else None}
+                    "telling": state.get("telling") if available else None, "resting": state.get("state") == "resting"}
         if op == "maintenance_feedback":
             try:
                 key = uuid.UUID(str(msg.get("id")))

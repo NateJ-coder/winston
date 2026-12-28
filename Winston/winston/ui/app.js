@@ -263,8 +263,15 @@
   }
   /** What a closed row says. `state` is ok, attention or empty; the words carry the meaning. */
   function now(id, text, state = "") { $(id).textContent = text; $(id).dataset.state = state; }
+  addEventListener("message", (e) => { if (e.data === "winston-3d-ready") $("asleep").classList.add("three-d"); });
   function render(s) {
     last = s;
+    if ($("asleep").hidden === Boolean(s.resting)) {     // he has gone to rest, or was woken
+      $("asleep").hidden = !s.resting;
+      // The real Winston has his tea once (desk/Today UI/asleep.html). His still picture is underneath, in case 3D cannot load.
+      $("asleepWinston").src = s.resting ? "/Today%20UI/asleep.html" : "about:blank";
+      $("asleep").classList.remove("three-d");
+    }
     const w = s.worker, demo = s.mode === "demo";
     $("demoBanner").hidden = !demo;
     $("retryBtn").hidden = !["reconnecting", "auth_failed"].includes(w.code);

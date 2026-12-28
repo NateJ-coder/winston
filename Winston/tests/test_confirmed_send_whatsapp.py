@@ -1,6 +1,8 @@
 """Confirmed Outlook send and Twilio WhatsApp boundary fixtures."""
 from __future__ import annotations
 
+import os
+os.environ["WINSTON_NATE_TEMPLATES"] = "0"      # these tests are about notes with no approved wording; the built-in ones are tested in test_talk.py
 import base64
 import hashlib
 import json

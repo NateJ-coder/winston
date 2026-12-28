@@ -28,7 +28,7 @@ OPERATOR = [
          "Searching never creates a draft.", query="Document description including known property and year"),
     tool("change_preference", "Change how Winston behaves, looks or speaks when Craige says he doesn't like something about "
          "Winston or wants it different: size, place or colour of his cards, manner, voice, name, taps, notifications, quiet times. "
-         "Never for documents, meetings or tasks.", request="His own sentence, complete, with what to change and to what"),
+         "Also when he asks to open Winston's settings, or that setting. Never for documents, meetings or tasks.", request="His own sentence, complete, with what to change and to what"),
     tool("prepare_azores_draft", "Prepare the Azores Unit 3 email with the report attached, when he says draft or send. "
          "For a request to find the report use search_files.", year="Four-digit report year"),
     tool("write_email", "Write any other email for him, whether he says draft or send: Winston reads that word himself. "
@@ -53,6 +53,9 @@ OPERATOR = [
          want="'latest' for the one newest email, 'list' for several, 'thread' for a summary of the whole conversation"),
     tool("read_calendar", "Look at his own calendar: what is on today, tomorrow or this week, or when his next meeting is. Only reads.",
          when="'today', 'tomorrow', 'this week', 'next week' or 'any'", want="'list' for the appointments in that time, 'next' for his next meeting"),
+    tool("look_at_screen", "Look once at what is showing on his PC screen, when he asks what is on his screen or wants something on it read, checked or explained. "
+         "One picture, taken only after he says yes on his PC. Never say you can't see his screen: use this.",
+         question="What he wants to know about what is showing, complete"),
     tool("open_meeting_link", "Open the Zoom or Teams link of a meeting in his calendar on his PC, only when he asks to open or join it.",
          which="'next', or words from the meeting's title"),
 ]
@@ -64,6 +67,7 @@ ACTS = {"search_files": r"\b(?:find|search|look(?:ing)? for|get|where|pull|open|
         "change_preference": r"\b(?:change|make|set|use|call|switch|turn|stop|start|don'?t|do not|quieter|louder|bigger|smaller|voice|name|from now on|always|never|prefer|like)\b",
         "prepare_azores_draft": r"\b(?:draft|send|prepare|e-?mail)\b", "write_email": r"\b(?:draft|send|reply|respond|forward|write|answer|tell|let|e-?mail (?!says|said|asks|wants|tells)\w)",
         "look_up_online": r"\b(?:look (?:it |that |this )?up|search|google|online|web|internet|find out|what|who|when|where|how|why|which|is|are|does|do)\b",
+        "look_at_screen": r"\b(?:screen|look|see|read|show(?:ing|s)?|window|display|monitor|what'?s (?:this|that|on))\b",
         "send_last_draft": r"\bsend\b", "open_meeting_link": r"\b(?:open|join|start|launch|connect)\b",
         # The workshop's tools do things on his PC too, so after an email was read they also need words of his own.
         "print_document": r"\bprint\b", "keep_that_tool": r"\bkeep\b",

@@ -223,6 +223,13 @@ EXPRESSIVE = ("eleven_v4_turbo", "eleven_v4", "eleven_v3")          # these act 
 MODELS = ("eleven_v4_turbo", "eleven_flash_v2_5", "eleven_turbo_v2_5")
 API = "https://api.elevenlabs.io/v1"
 RATE = 22050
+LEAD_MS = int(os.environ.get("WINSTON_VOICE_LEAD_MS", "400"))      # a Bluetooth speaker dozes between sentences; this much quiet wakes it before his first word
+# Piper stands in when Winston's own voice can't be used: free, on this desk unit, and a different voice on purpose (a British woman),
+# so nobody takes her for him. Put in place by the updater: a small Python of her own, and one voice file.
+PIPER = Path(os.environ.get("WINSTON_PIPER_DIR", "/var/lib/winston/piper"))
+OUT_OF_VOICE = re.compile(r"limit is used up|no credit|out of credit")
+HER_HELLO = "Piper here. Winston's voice is resting for today, so I'm standing in."
+HER_HELLO_AWAY = "Piper here. Winston's voice can't be reached just now, so I'm standing in."
 
 
 def speakable(text: str, sounds: bool) -> str:
@@ -239,8 +246,9 @@ def speakable(text: str, sounds: bool) -> str:
 class Voice:
     """ElevenLabs. Set phrases are made once and kept, so they cost nothing after the first time."""
 
-    def __init__(self, key, folder=OWN, limit=5000, opener=urllib.request.urlopen, player=None, clock=time.time):
+    def __init__(self, key, folder=OWN, limit=5000, opener=urllib.request.urlopen, player=None, clock=time.time, lead_ms=LEAD_MS, piper=PIPER, run=subprocess.Popen):
         self.key, self.folder, self.limit, self.open, self.clock = key, Path(folder), limit, opener, clock
+        self.lead, self.piper, self.run = b"\0" * (RATE * 2 * max(0, lead_ms) // 1000), Path(piper), run
         self.player = player or self._player
         self.playing, self._lock, self._known = None, threading.Lock(), None
         self.cut = threading.Event()
@@ -371,6 +379,8 @@ class Voice:
         except OSError:
             raise VoiceProblem("the speaker can't be used") from None
         try:
+            if self.lead:
+                player.stdin.write(self.lead)
             for piece in pieces:
                 if self.cut.is_set():
                     return False
@@ -392,6 +402,34 @@ class Voice:
                 player.kill()
             player.wait()
             self.playing = None
+
+    # ---- Piper, who stands in
+    def stand_in_ready(self) -> bool:
+        try:
+            made_for = int(((read(self.piper / "voice.onnx.json") or {}).get("audio") or {}).get("sample_rate", 0))
+        except (TypeError, ValueError):
+            return False
+        return made_for == RATE and (self.piper / "voice.onnx").is_file() and (self.piper / ".venv" / "bin" / "python").is_file()
+
+    def say_stand_in(self, text) -> bool:
+        """The same words in Piper's voice. True when she said all of it. Costs nothing and needs no internet."""
+        self.cut.clear()
+        text = speakable(text, False)[:900]
+        if not text:
+            return True
+        try:
+            maker = self.run([str(self.piper / ".venv" / "bin" / "python"), "-m", "piper", "--model", str(self.piper / "voice.onnx"), "--output-raw"],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            maker.stdin.write(text.encode() + b"\n")
+            maker.stdin.close()
+        except OSError:
+            raise VoiceProblem("the stand-in voice can't be started") from None
+        try:
+            return self._play(iter(lambda: maker.stdout.read(4096), b""))
+        finally:
+            if maker.poll() is None:
+                maker.kill()
+            maker.wait()
 
     def stop(self):
         self.cut.set()
@@ -495,7 +533,7 @@ class Talk:
             if str(problem) != self.trouble:
                 log("No voice:", problem)
             self.trouble = str(problem)
-            return True                          # his words are on the screen
+            return self._stand_in(text, str(problem))          # his words are on the screen either way
         finally:
             watch.set()
             time.sleep(.25)                      # the end of his own echo
@@ -503,6 +541,38 @@ class Talk:
             self.mic.deaf.clear()
             if shown and show:
                 self.on_pc(shown, done=True, first=False)
+
+    def _stand_in(self, text, why) -> bool:
+        """Winston's own voice can't be used. Once a day Nate is told when it is the limit, and a note goes on his dad's screen once.
+        Then Piper says it instead, and says who she is the first time that day and never again."""
+        folder = getattr(self.voice, "folder", None)
+        if not isinstance(folder, Path) or re.search(r"speaker|sound was cut|stand-in", why):
+            return True                                      # a fault at the speaker silences her too
+        day = dt.date.fromtimestamp(self.clock()).isoformat()
+        told = read(folder / "standin.json") or {}
+        ready = bool(getattr(self.voice, "stand_in_ready", lambda: False)())
+        limit = bool(OUT_OF_VOICE.search(why))
+        if limit and told.get("alerted") != day:
+            told["alerted"] = day
+            write(folder / "standin.json", told)
+            try:
+                passed = self.mind._ask({"op": "limit", "what": "speaking aloud"}).get("ok") is True
+            except (OSError, ValueError, AttributeError, KeyError):
+                passed = False
+            self.on_pc("You've reached today's speaking limit." + (" I've WhatsApped Nate." if passed else "")
+                       + (" Piper is standing in for my voice." if ready else " I'll answer on your screen until tomorrow."), done=True)
+        if not ready:
+            return True
+        try:
+            if told.get("introduced") != day:
+                told["introduced"] = day
+                write(folder / "standin.json", told)
+                if not self.voice.say_stand_in(HER_HELLO if limit else HER_HELLO_AWAY):
+                    return False
+            return self.voice.say_stand_in(text)
+        except VoiceProblem as problem:
+            log("No stand-in voice:", problem)
+            return True
 
     def _interrupts(self):
         return {p.name for p in (self.jobs / "events").glob("touch-*.json")}
@@ -776,7 +846,23 @@ class Talk:
             self.phrase(self._greeting())
             self.stay()
 
+    def resting(self) -> bool:
+        """Nobody has needed him for the time chosen on the PC (winston_touch.py keeps count): the microphones are closed and nothing
+        is listened to or sent anywhere, so the desk unit runs cool. One touch on his case wakes him."""
+        return (read(self.jobs / "talk" / "rest.json") or {}).get("resting") is True
+
+    def _used(self):
+        """Being spoken with keeps him awake, as a touch does."""
+        if self.clock() - getattr(self, "_used_at", 0) > 20:
+            self._used_at = self.clock()
+            try:
+                write(self.jobs / "talk" / "used.json", {"at": self.clock()})
+            except OSError:
+                pass
+
     def _name(self) -> str:
+        if self.resting():
+            return "resting"
         shut = bool(self.prefs().get("quiet")) or not self.wanted
         return "closed" if shut else "lent" if self.mic.lent() else "open" if self.busy or self.clock() < self.open_until else "waiting"
 
@@ -806,7 +892,7 @@ class Talk:
         self._listen_check()
         self._voices()
         self._explain()
-        shut = bool(prefs.get("quiet")) or not self.wanted
+        shut = bool(prefs.get("quiet")) or not self.wanted or self.resting()
         if shut != self.mic.closed.is_set():
             self.mic.closed.set() if shut else self.mic.closed.clear()
             self.mic.forget()
@@ -818,6 +904,7 @@ class Talk:
             items = []
         if not items and not (line and not shut):
             return
+        self._used()
         self.busy = True                                     # from here until he has his answer, the pulse answers taps and keeps the PC told
         try:
             if items:

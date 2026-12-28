@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 import urllib.error
 from pathlib import Path
@@ -201,6 +202,14 @@ class Desk(unittest.TestCase):
                 self.talk._watch_for_a_tap(threading.Event())
         self.voice.stop.assert_called_once()
 
+    def test_at_rest_the_microphones_close_until_his_case_is_touched(self):
+        (self.jobs / "talk").mkdir(exist_ok=True)
+        (self.jobs / "talk" / "rest.json").write_text(json.dumps({"resting": True}))
+        self.assertTrue(self.talk.resting())
+        self.assertEqual(self.talk._name(), "resting")
+        (self.jobs / "talk" / "rest.json").write_text(json.dumps({"resting": False}))
+        self.assertNotEqual(self.talk._name(), "resting")
+
     # ---- when things go wrong
     def test_without_the_voice_his_words_still_show_on_the_pc(self):
         self.voice.say.side_effect = t.VoiceProblem("today's speaking limit is used up")
@@ -337,7 +346,15 @@ class Speaking(unittest.TestCase):
             p.poll.return_value = 0
             p.stdin.write.side_effect = self.played.append
             return p
-        self.voice = t.Voice("KEY", self.folder, limit=60, opener=opener, player=player, clock=Clock())
+        self.voice = t.Voice("KEY", self.folder, limit=60, opener=opener, player=player, clock=Clock(), lead_ms=0)
+        self.player, self.opener = player, opener
+
+    def test_a_moment_of_quiet_comes_before_his_first_word(self):
+        """A Bluetooth speaker dozes and swallows the start of a sentence; 400 ms of silence wakes it."""
+        voice = t.Voice("KEY", self.folder, limit=60, opener=self.opener, player=self.player, clock=Clock())
+        self.assertTrue(voice.say("Hello."))
+        self.assertEqual(self.played[0], b"\0" * (t.RATE * 2 * 400 // 1000))
+        self.assertEqual(sum(map(len, self.played[1:])), 10000)
 
     def spoken(self):
         return [json.loads(r.data) for r in self.sent if r.data]
@@ -382,6 +399,82 @@ class Speaking(unittest.TestCase):
         self.voice.player = lambda: Mock(returncode=0, poll=Mock(return_value=None), stdin=Mock(write=Mock(side_effect=lambda piece: self.voice.stop())))
         self.assertFalse(self.voice.say("Hello there.", keep=True))
         self.assertFalse(list(self.folder.glob("phrases/*")))
+
+
+class StandingIn(unittest.TestCase):
+    """Piper: the free voice on the desk unit that takes over when Winston's own is out. A different voice, and she says so once a day."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.piper, self.own, self.played, self.asked_of_her, self.shown = root / "piper", root / "own", [], [], []
+        self.own.mkdir()
+        (self.piper / ".venv" / "bin").mkdir(parents=True)
+        (self.piper / ".venv" / "bin" / "python").write_text("")
+        (self.piper / "voice.onnx").write_bytes(b"model")
+        (self.piper / "voice.onnx.json").write_text(json.dumps({"audio": {"sample_rate": 22050}}))
+
+        def player():
+            p = Mock(returncode=0)
+            p.poll.return_value = 0
+            p.stdin.write.side_effect = self.played.append
+            return p
+
+        def run(args, **how):
+            maker = Mock(stdout=io.BytesIO(b"\2\0" * 3000))
+            maker.poll.return_value = 0
+            maker.stdin.write.side_effect = lambda words: self.asked_of_her.append((args, words))
+            return maker
+        self.voice = t.Voice("KEY", self.own, player=player, clock=Clock(), lead_ms=0, piper=self.piper, run=run)
+        self.mind = Mock()
+        self.mind._ask.return_value = {"ok": True}
+        self.me = types.SimpleNamespace(voice=self.voice, mind=self.mind, clock=self.voice.clock,
+                                        on_pc=lambda text, done=False, first=True: self.shown.append(text))
+
+    def out(self, text, why="today's speaking limit is used up"):
+        return t.Talk._stand_in(self.me, text, why)
+
+    def said(self):
+        return [words.decode().strip() for _args, words in self.asked_of_her]
+
+    def test_she_says_who_she_is_once_a_day_and_then_just_answers(self):
+        self.assertTrue(self.out("Your meeting is at ten."))
+        self.assertTrue(self.out("It is in the boardroom."))
+        self.assertEqual(self.said(), [t.HER_HELLO, "Your meeting is at ten.", "It is in the boardroom."])
+        self.assertIn("-m", self.asked_of_her[0][0])
+        self.assertEqual(sum(map(len, self.played)), 18000)
+        self.voice.clock.now += 86400
+        self.out("Good morning.")
+        self.assertEqual(self.said()[-2:], [t.HER_HELLO, "Good morning."])
+
+    def test_nate_is_told_once_and_the_note_on_his_screen_comes_once(self):
+        self.out("One.")
+        self.out("Two.")
+        self.mind._ask.assert_called_once_with({"op": "limit", "what": "speaking aloud"})
+        self.assertEqual(self.shown, ["You've reached today's speaking limit. I've WhatsApped Nate. Piper is standing in for my voice."])
+
+    def test_without_her_the_note_says_the_answers_stay_on_the_screen(self):
+        (self.piper / "voice.onnx").unlink()
+        self.assertTrue(self.out("One."))
+        self.assertEqual((self.said(), self.shown), ([], ["You've reached today's speaking limit. I've WhatsApped Nate. I'll answer on your screen until tomorrow."]))
+
+    def test_when_the_service_is_only_out_of_reach_nobody_is_alerted(self):
+        self.out("One.", "the voice service can't be reached (URLError)")
+        self.assertEqual((self.said(), self.shown), ([t.HER_HELLO_AWAY, "One."], []))
+        self.mind._ask.assert_not_called()
+
+    def test_a_fault_at_the_speaker_silences_her_too(self):
+        self.assertTrue(self.out("One.", "the speaker isn't answering"))
+        self.assertEqual((self.said(), self.shown), ([], []))
+
+    def test_a_voice_file_made_for_another_speed_is_not_used(self):
+        (self.piper / "voice.onnx.json").write_text(json.dumps({"audio": {"sample_rate": 16000}}))
+        self.assertFalse(self.voice.stand_in_ready())
+
+    def test_she_is_a_different_voice_and_says_so(self):
+        self.assertIn("Piper here", t.HER_HELLO)
+        self.assertIn("standing in", t.HER_HELLO)
 
 
 class Hearing(unittest.TestCase):
@@ -434,6 +527,32 @@ class DeskLine(unittest.TestCase):
         self.assertTrue(self.mind.say(text, him))
         self.gateway.process_one()
         return " ".join(self.mind.news()["items"])
+
+    def test_a_limit_reached_at_the_desk_goes_to_nate_once_a_day_in_approved_words(self):
+        import winston_maintenance as m
+        self.enterContext(patch.dict(os.environ, {"WINSTON_NATE_TEMPLATES": "1"}))
+        with self.gateway.store.connect() as db:
+            self.assertFalse(self.mind._ask({"op": "limit", "what": "lookups"})["ok"])           # Nate isn't set to get alerts yet: nothing is queued, nothing breaks
+            db.execute("UPDATE contacts SET events=? WHERE role='maintainer'", (json.dumps(list(m.EVENTS)),))
+        self.assertEqual(self.mind._ask({"op": "limit", "what": "speaking aloud"})["state"], "queued")
+        self.assertEqual(self.mind._ask({"op": "limit", "what": "speaking aloud"})["state"], "already recorded")
+        with self.gateway.store.connect() as db:
+            row = dict(db.execute("SELECT * FROM outbox WHERE body LIKE 'Winston limit:%'").fetchone())
+        self.assertEqual((row["role"], row["kind"]), ("maintainer", "maintenance"))
+        self.assertEqual(m.template(row), (m.TEMPLATES["limit"], {"1": m.NAME, "2": "speaking aloud"}))
+        self.assertFalse(self.mind._ask({"op": "limit", "what": "!!"})["ok"])
+
+    def test_the_other_notes_to_nate_have_approved_words_too(self):
+        import winston_maintenance as m
+        self.enterContext(patch.dict(os.environ, {"WINSTON_NATE_TEMPLATES": "1"}))
+        bug = {"event": "maintenance_incident", "body": "Winston technical alert: a PC job failed or was rejected. Reference: technical-job/j1. No client content included."}
+        self.assertEqual(m.template(bug), (m.TEMPLATES["bug"], {"1": m.NAME, "2": "a PC job failed or was rejected (reference technical-job/j1)."}))
+        note = {"event": "operator_feedback", "body": "Craige asked me to let you know: the printer is out of toner"}
+        self.assertEqual(m.template(note), (m.TEMPLATES["message"], {"1": m.NAME, "2": "the printer is out of toner"}))
+        self.assertIsNone(m.template({"event": "maintenance_daily", "body": "Daily report"}))
+        for said in ("Let Nate know the printer is out", "tell Nate that the printer is out", "Send Nate a message saying the printer is out", "message Nate: the printer is out"):
+            self.assertEqual(m.PREFIX.sub("", said, count=1), "the printer is out", said)
+        self.assertIsNone(m.PREFIX.match("tell me about Nate"))
 
     def test_only_its_own_user_can_open_it(self):
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)

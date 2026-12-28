@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-from . import APP_VERSION, audio, browserai, day, fileindex, hello, itshim, lookup_desk, navindex, notebook, ocr, paths, practice, preferences, quiet, screenoverlay, settingshelp, signature, sshtools, touch, winutil
+from . import APP_VERSION, audio, browserai, day, fileindex, hello, itshim, lookup_desk, lookup_walk, navindex, notebook, ocr, paths, practice, preferences, quiet, screenoverlay, settingshelp, signature, sshtools, touch, winutil
 from .fixtures import create_sample_folder
 from .jobs import azores
 from .outlook import Outlook, ConnectionProblem, MAILBOX
@@ -148,6 +148,7 @@ class App:
         pi = cfg["pi"]
         jobs = w.store.list(8, source=cfg["mode"])
         return {
+            "resting": bool(getattr(w, "resting", False)),      # he is asleep until his case is touched: the window shows him having tea
             "version": APP_VERSION,
             "worker": w.status(),
             "user": os.environ.get("USERNAME", ""),

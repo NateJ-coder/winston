@@ -14,8 +14,8 @@ import time
 import uuid
 from pathlib import Path
 
-from . import helper, itshim, notebook, preferences, quiet, screenoverlay, touch, winutil
-from .jobs import allow, azores, documents, files, microsoft, pccheck, preference, printing, reading, sendmail, troubleshoot, web, writemail
+from . import helper, itshim, notebook, preferences, quiet, report, screenoverlay, touch, winutil
+from .jobs import allow, azores, documents, files, lookuppage, microsoft, pccheck, preference, printing, reading, sendmail, troubleshoot, web, writemail
 from .store import TERMINAL, Store
 from .transport import (AuthFailed, DemoTransport, IdentityChanged, NotEnrolled, SimulatedPi, SshTransport,
                         TransientError, TransportError)
@@ -36,7 +36,7 @@ JOB_KINDS = {azores.KIND: azores.run, documents.SEARCH_KIND: documents.run_searc
              troubleshoot.KIND: troubleshoot.run, microsoft.KIND: microsoft.run,
              sendmail.KIND: sendmail.run, web.KIND: web.run, preference.KIND: preference.run,
              writemail.KIND: writemail.run, reading.MAIL_KIND: reading.run_mail, reading.CALENDAR_KIND: reading.run_calendar,
-             pccheck.KIND: pccheck.run, printing.KIND: printing.run, allow.KIND: allow.run}
+             pccheck.KIND: pccheck.run, printing.KIND: printing.run, allow.KIND: allow.run, lookuppage.KIND: lookuppage.run}
 JOB_APPROVALS = {files.OPEN_KIND: "ask", files.EDIT_KIND: "ask", files.OCR_KIND: "ask",
                  files.OBSERVE_KIND: "ask", files.WATCH_KIND: "ask",
                  files.POINT_KIND: "ask", files.DESCRIBE_KIND: "ask", troubleshoot.KIND: "ask", sendmail.KIND: "ask",
@@ -68,6 +68,7 @@ TASK_TITLES = {
     pccheck.KIND: "Checking your PC",
     printing.KIND: "Printing",
     allow.KIND: "Passing on your OK",
+    lookuppage.KIND: "Opening Lookup",
 }
 STOP_CHECK_SECONDS = 3.0   # how often a long step asks the Pi whether his head was tapped
 
@@ -109,6 +110,7 @@ class Worker:
         self._stop = False
         self._lock = threading.RLock()
         self.events = collections.deque(maxlen=200)
+        report.WORKER = self
         self.state = {"code": "starting", "label": STATE_LABELS["starting"], "detail": "", "attempt": 0,
                       "next_retry_at": None, "simulated": cfg.get("mode") == "demo", "since": time.time()}
         self.current = None   # {"id", "steps": [...], "step"}
@@ -463,6 +465,8 @@ class Worker:
         entry = {"t": time.time(), "text": text, "level": level}
         self.events.append(entry)
         getattr(log, "warning" if level == "warn" else "info")(text)
+        if level != "info":                       # what went wrong, for Nate's report: a kind and a reason, nothing of his
+            report.add(level, text)
 
     def status(self):
         with self._lock:
@@ -708,7 +712,16 @@ class Worker:
             if event_id:
                 transport.request({"op": "event_ack", "id": event_id}, timeout=10)
             return
+        if kind == "winston_resting":
+            # Nobody has needed him for the time he chose. One small note that goes by itself, and his window shows him at rest.
+            self.resting = True
+            screenoverlay.notice("", "I'm having a rest. Touch my case when you need me.")
+            self.event("Winston is resting")
+            if event_id:
+                transport.request({"op": "event_ack", "id": event_id}, timeout=10)
+            return
         if kind == "winston_wake":
+            self.resting = False
             payload = event.get("payload") or {}
             # His face decides only when he switched the face check on for this PC. Whatever the desk unit made of its
             # camera otherwise (none fitted, nothing set up yet, a choice left over from another PC) never blocks a tap.
@@ -723,10 +736,8 @@ class Worker:
                 # Opening the microphone may need his face; closing it never does. A tap that is refused says why on his screen.
                 desktop_kind = ("touch_listen_off" if payload.get("wake_gesture") == "one"
                                 and self.cfg.get("listening_available", False) else "touch_refused")
-            elif payload.get("wake_gesture") == "one":
-                desktop_kind = touch.ACTION_KINDS[touch.normalize_shortcuts(self.cfg.get("touch_shortcuts"))["one"]]
             else:
-                desktop_kind = "touch_listen_wake"
+                desktop_kind = "touch_listen_wake"       # a touch while he rests only wakes him, whatever that tap is set to do
             request_id = f"pi-event:{event_id}"
             created = self.store.enqueue_desktop_request(request_id, desktop_kind, {
                 "gesture": "wake",

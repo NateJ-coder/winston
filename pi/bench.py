@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -100,7 +101,10 @@ def health():
         now = shell("systemctl", "is-active", name) or "unknown"
         good = good and (now == "active" or name == "winston-touch")          # the touch pad isn't wired in yet
         say(f"  {name}: {now}")
-    say("  temperature:", shell("vcgencmd", "measure_temp") or "unknown")
+    heat = shell("vcgencmd", "measure_temp") or "unknown"
+    degrees = re.search(r"([\d.]+)", heat)
+    # A Pi 5 runs at 50 to 60 C when it is working and only slows itself at 80 C, so nothing is said below 65.
+    say("  temperature:", heat + ("  (warm: worth a look if it stays above 65)" if degrees and float(degrees[1]) >= 65 else "  (normal)" if degrees else ""))
     say("  heat and power:", warnings(shell("vcgencmd", "get_throttled")))
     ready, why = camera_ready([os.environ["WINSTON_FACE_ROOT"]] if os.environ.get("WINSTON_FACE_ROOT") else FACE_ROOTS)
     say("  Camera for Welcome:", "ready (the face program, both models, OpenCV and a camera are here)" if ready else f"not ready, because {why}.")

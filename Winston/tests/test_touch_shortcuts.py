@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import sys
 import tempfile
@@ -92,7 +93,7 @@ def main():
     check("two taps outside the interval become two singles", slow == ["one", "one"])
 
     held = winston_touch.Gestures()
-    found = held.press(0) + held.due(0.79) + held.due(0.8) + held.release(2)
+    found = held.press(0) + held.due(2.49) + held.due(2.5) + held.release(4)
     check("a long press emits one held gesture and release adds nothing", found == ["hold"])
 
     def played(*reads):
@@ -114,7 +115,7 @@ def main():
     check("a sensor that turns out to rest high is understood from its next touch",
           played(("rising 1001.0\n", 1001.0), ("falling 1150.0\nrising 1150.1\nfalling 1150.3\nrising 1150.4\n", 1151.5)) == ["two"])
     check("a long press doesn't change which way round it is",
-          played(("rising 1010.0\n", 1010.0), ("", 1011.0), ("falling 1013.0\n", 1013.0), ("rising 1090.0\nfalling 1090.1\n", 1091.0)) == ["hold", "one"])
+          played(("rising 1010.0\n", 1010.0), ("", 1012.6), ("falling 1013.0\n", 1013.0), ("rising 1090.0\nfalling 1090.1\n", 1091.0)) == ["hold", "one"])
 
     wake = winston_touch.WakeBoundary(30)
     initially_resting = wake.resting(100)
@@ -245,9 +246,43 @@ def main():
         "payload": {"status": "disabled", "wake_allowed": True, "wake_gesture": "one"},
     })
     worker.set_touch_practice(False)
-    check("a resting single tap toggles listening, but tutorial wake remains practice-only",
-          worker.store.desktop_request("pi-event:wake-single")["kind"] == "touch_listen_toggle"
+    check("a touch while he rests only wakes him, whatever one tap is set to do; tutorial wake remains practice-only",
+          worker.store.desktop_request("pi-event:wake-single")["kind"] == "touch_listen_wake"
           and worker.store.desktop_request("pi-event:wake-practice")["kind"] == "touch_practice")
+
+    # ---- resting when nobody needs him
+    boundary = winston_touch.WakeBoundary(600)
+    boundary.last_deliberate = 1000.0
+    check("he rests when the time is up, and being spoken with keeps him awake as a touch does",
+          not boundary.resting(1500.0) and boundary.resting(1601.0) and not boundary.resting(1601.0, used=1400.0))
+    off = winston_touch.event_for_gesture("one", 5000.0, device="win-test", idle_level=1, wake=winston_touch.WakeBoundary(30),
+                                          presence=lambda: {"wake_allowed": False, "status": "no_match"}, rest=False)
+    check("with resting switched off a touch is never a wake", off["kind"] != "winston_wake" and "wake_gesture" not in off["payload"])
+    rest_home = Path(tempfile.mkdtemp(prefix="winston-rest-"))
+    (rest_home / "preferences").mkdir()
+    (rest_home / "talk").mkdir()
+    check("resting is on until he switches it off", winston_touch.rest_wanted(rest_home, "win-test"))
+    (rest_home / "preferences" / "win-test.json").write_text(json.dumps({"rest": False}))
+    (rest_home / "talk" / "used.json").write_text(json.dumps({"at": 1234.5}))
+    check("his choice and the last time he was spoken with are read from the desk unit's own notes",
+          not winston_touch.rest_wanted(rest_home, "win-test") and winston_touch.last_used(rest_home) == 1234.5
+          and winston_touch.last_used(rest_home / "nothing") == 0.0)
+    note = winston_touch.rest_event(77.0, device="win-test")
+    check("going to rest is told to his PC as its own event", note["kind"] == "winston_resting" and note["device"] == "win-test")
+    worker._on_event(Transport(worker), note)
+    asleep = worker.resting
+    worker._on_event(Transport(worker), {"id": "wake-after-rest", "kind": "winston_wake", "at": 80,
+                                         "payload": {"status": "disabled", "wake_allowed": True, "wake_gesture": "two"}})
+    root = Path(__file__).resolve().parents[2]
+    window, script = (root / "Winston/winston/ui/index.html").read_text(encoding="utf-8"), (root / "Winston/winston/ui/app.js").read_text(encoding="utf-8")
+    tea = (root / "desk/Today UI/asleep.html").read_text(encoding="utf-8")
+    check("his window shows him asleep with his tea, in large plain words, and the still picture is there if 3D can't load",
+          "Winston is asleep." in window and "Touch his case to wake him." in window and 'src="winston-avatar.png"' in window.split('id="asleep"')[1]
+          and "/Today%20UI/asleep.html" in script and "s.resting" in script
+          and "to: 'tea'" in tea and 'src="winston.js"' in tea and "requestAnimationFrame" not in tea)
+    check("his PC knows he is resting, and one touch wakes him and does nothing else",
+          asleep is True and worker.resting is False
+          and worker.store.desktop_request("pi-event:wake-after-rest")["kind"] == "touch_listen_wake")
 
     preferences_home = Path(tempfile.mkdtemp(prefix="winston-touch-preferences-"))
     with patch.dict(os.environ, {"WINSTON_HOME": str(preferences_home)}):

@@ -52,6 +52,10 @@ VOICE = {
     "voice-model.onnx": ("https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx",
                          "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b"),
 }
+# Piper, the stand-in voice: one British woman's voice for piper-tts (rhasspy/piper-voices, "cori", medium quality, 22 kHz, about 63 MB).
+# No fingerprint was recorded for it when this was written, so the first copy fetched is remembered beside it and any later copy must match.
+PIPER = {"piper-voice.onnx": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/cori/medium/en_GB-cori-medium.onnx",
+         "piper-voice.onnx.json": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/cori/medium/en_GB-cori-medium.onnx.json"}
 KEPT = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Winston" / "Deploy" / "voiceid"
 
 
@@ -103,6 +107,34 @@ def face_files(kept=None) -> dict:
             out[name] = path.read_bytes()
     except (OSError, ValueError) as exc:
         print(f"Note: the face models couldn't be fetched ({exc}), so the Pi will look for its own copies.", file=sys.stderr)
+        return {}
+    return out
+
+
+def piper_files(kept=None, fetch=None) -> dict:
+    """Piper's voice, fetched once to this laptop. Nothing when it can't be fetched: Winston's own voice doesn't need it."""
+    kept = kept or KEPT.with_name("piper")
+    fetch = fetch or (lambda source: urllib.request.urlopen(source, timeout=300).read())
+    kept.mkdir(parents=True, exist_ok=True)
+    out = {}
+    try:
+        for name, source in PIPER.items():
+            path, mark = kept / name, kept / (name + ".sha256")
+            if not path.is_file() or not mark.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != mark.read_text(encoding="utf-8").strip():
+                print(f"Fetching {name}. This happens once.", flush=True)
+                data = fetch(source)
+                if name.endswith(".json"):
+                    if int(json.loads(data)["audio"]["sample_rate"]) != 22050:
+                        raise ValueError("Piper's voice isn't the kind Winston's speaker line plays")
+                elif len(data) < 20_000_000 or data[:4] == b"<htm":
+                    raise ValueError(f"{name} isn't a voice file")
+                if mark.is_file() and hashlib.sha256(data).hexdigest() != mark.read_text(encoding="utf-8").strip():
+                    raise ValueError(f"{name} has changed since it was first fetched")
+                path.write_bytes(data)
+                mark.write_text(hashlib.sha256(data).hexdigest(), encoding="utf-8")
+            out[name] = path.read_bytes()
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"Note: Piper, the stand-in voice, couldn't be fetched ({exc}). Winston's own voice is not affected.", file=sys.stderr)
         return {}
     return out
 
@@ -175,7 +207,7 @@ def main(argv=None) -> int:
     if not host:
         print("I can't reach Winston's Pi. Is it switched on?", file=sys.stderr)
         return 1
-    version, data = bundle(extra=voice_files() | face_files())
+    version, data = bundle(extra=voice_files() | face_files() | piper_files())
     folder = f"winston-updates/{re.sub('[^0-9a-f]', '', version)[:12]}"
     print(f"Found the Pi at {host}. Sending version {version[:12]}…", flush=True)
     if ssh(host, f"umask 077 && mkdir -p ~/{folder} && tar xzf - -C ~/{folder}", data):

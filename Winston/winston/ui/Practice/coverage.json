@@ -1,7 +1,7 @@
 {
   "baseline": {
-    "total": 59,
-    "registered": 24
+    "total": 60,
+    "registered": 25
   },
   "rows": [
     {
@@ -974,6 +974,25 @@
         "what"
       ],
       "code": "winston.jobs.pccheck:run"
+    },
+    {
+      "name": "lookup_show",
+      "group": "PC, Pi and screens",
+      "catalog_status": "live",
+      "status": "registered",
+      "entry_point": "Pi typed call / local practice demo",
+      "target": "PC",
+      "prerequisite": "typed inputs",
+      "test_case": "Winston, look up vervet monkeys",
+      "expected": "Opens the Lookup page on his PC with a question he asked aloud, beside the spoken answer.",
+      "actual": "Present in worker JOB_KINDS and release dispatcher.",
+      "remaining": "Physical/signed-in acceptance where applicable",
+      "aliases": [],
+      "approval": "none",
+      "required_inputs": [
+        "question"
+      ],
+      "code": "winston.jobs.lookuppage:run"
     },
     {
       "name": "print_file",

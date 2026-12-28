@@ -202,7 +202,7 @@ def screen(worker):
     off = [ask(worker, tool, inputs) for tool, inputs in (("screen_observe", {"question": "What does it say?"}),
                                                           ("screen_watch", {"question": "What changed?", "duration": 1, "interval": 0.5}),
                                                           ("screen_point", {"question": "where do I send this"}))]
-    check("the screen tools refuse while looking is switched off", all(s["state"] == "failed" and "Settings" in s["message"] or "settings" in s["message"]
+    check("the screen tools refuse while looking is switched off", all(s["state"] in ("failed", "rejected") and "Looking at your screen" in s["message"] and "Settings" in s["message"]
                                                                        for s in off), [s.get("message") for s in off])
     worker.cfg.set("screen_analysis_enabled", True)
     seen = ask(worker, "screen_observe", {"question": "What does it say?"})
@@ -372,10 +372,18 @@ BAD = {
     "screen_describe_latest": {"question": 7}, "screen_point": {"question": " "}, "troubleshoot": {"symptom": ""},
     "azores_financials_draft": {"building": "Azores", "unit": "3", "years": [], "root_id": "work-documents"},
     "microsoft365_check_one": {"mailbox": "stranger@example.invalid"}, "browser_task": {"site": "my bank", "task": "pay"},
-    "preference_change": {"request": " "}, "outlook_read": {"sender": "x" * 200}, "calendar": {"when": "y" * 100}, "pc_check": {"what": " "}, "print_file": {"query": " "},
+    "preference_change": {"request": " "}, "outlook_read": {"sender": "x" * 200}, "calendar": {"when": "y" * 100}, "pc_check": {"what": " "}, "print_file": {"query": " "}, "lookup_show": {"question": " "},
     "workshop_allow": {"action": "", "tool": "x", "does": "x", "reaches": [], "reason": "x", "version": "x"},
     "outlook_confirmed_send": {"from_job": "job-nothing", "mailbox": outlook.MAILBOX, "to": ["a@example.invalid"], "subject": "x", "body": "x", "attachments": []},
 }
+
+
+def lookup_page(worker):
+    shown = ask(worker, "lookup_show", {"question": "What is a vervet monkey?"})
+    job = shown.get("job_id") or shown.get("id")
+    queued = worker.store.desktop_request("lookup:" + job) if job else None
+    check("lookup_show opens the Lookup page with his spoken question", shown["state"] == "completed" and bool(queued)
+          and queued["kind"] == "lookup_open" and queued["payload"]["question"] == "What is a vervet monkey?", shown)
 
 
 def refusals(worker):
@@ -446,7 +454,7 @@ def main():
         worker.start()
         hands.thread.start()
         try:
-            for part in (documents, screen, problem, mail, draft_or_send, website, preference, refusals):
+            for part in (documents, screen, problem, mail, draft_or_send, website, preference, lookup_page, refusals):
                 try:
                     part(worker)
                 except Exception as exc:

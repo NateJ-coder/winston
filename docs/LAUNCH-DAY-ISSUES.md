@@ -1,0 +1,70 @@
+# Launch day, 28 December 2026: what went wrong and where it stands
+
+Build one went onto his dad's PC at 14:09 (`4cc3dac`), build one-b at about 18:00 (`f7979e4`).
+This is every bug and gap found that day. "Real hardware" means it passes its tests here but has
+not been seen working on the Pi or his dad's PC.
+
+| # | What was seen | Cause | Status |
+|---|---|---|---|
+| 1 | Welcome ran off the right edge of his screen | `.surface` kept `--u` at no less than `0.0625rem`, too big on a scaled display | Fixed, `1c41c64` (hot-patched on his PC the same afternoon) |
+| 2 | Taps did nothing after install | A face result of "no" from the Pi was turned into a silent `touch_noop`, even when camera checks were never asked for | Fixed, `60f9aba`. Real hardware: taps seen working at 18:10 |
+| 3 | "Mic not available" on every tap | Not heat and not the Pi. A meeting question from an accidental press-and-hold sat unanswered inside Settings, and the tap path skips the desk microphones while one is pending | Fixed, `f7979e4`: the question expires after a minute, sits at the top, and a refused tap says why. Press-and-hold takes 2.5 s in build two |
+| 4 | Welcome's voice step disappeared | The Pi did not answer with the voice list in time and the step hid itself | Fixed, `5ad92c3`: says so, offers Try again |
+| 5 | Welcome's face step ("You must be Craige") was gone | The engine was proven on the webcam on 7 Dec, but nothing joined Welcome on the PC to it, and no installer put it on the Pi | Fixed, `89015e7`. Pi tester says "Camera for Welcome: ready". Real hardware: the step itself not yet run by a person |
+| 6 | Microsoft sign-in failed, AADSTS500113 | No redirect address on the app registration | Fixed in Entra by hand (`http://localhost`), not code |
+| 7 | "I can only draft or send" when asked to read an email | No tool to read mail existed | Fixed, `a387315` (email and calendar reading, meeting links). Real hardware: needs his tick and a fresh consent |
+| 8 | The six voices could not be made | ElevenLabs only makes voices by API on a paid plan; the refusal's own words were hidden | Reason shown, `e6a055c`; plan upgraded by Nate |
+| 9 | Winston went silent after two long answers | Our own cap of 5000 characters a day was used up; nothing else speaks | Build two: Piper, a British woman's voice that runs on the desk unit, stands in and says who she is once a day; one note on his PC; one WhatsApp to Nate. Real hardware: Piper's install on the Pi is untried |
+| 10 | The first word he speaks is clipped | The Bluetooth speaker dozes and wakes late | Build two: 400 ms of quiet before he speaks. Real hardware |
+| 11 | "I don't have access to your screen" by voice; lookups by voice never open the Lookup page | The dialogue on the Pi had no screen tool and no way to open a page on the PC | Build two: `look_at_screen` (one look, after his yes, and only with the setting on) and the Lookup page opens beside a spoken answer. Real hardware |
+| 12 | Settings showed a card for the PC's own microphone | Left over from before the desk microphones | Fixed, `f7979e4` ("My microphones"). A listening test on that card is still to do |
+| 13 | No way to hear a voice in Settings | No button | Fixed, `f7979e4` (Listen) |
+| 14 | No logs reach Nate | Nothing collects them | Build two: a Report folder on his PC and `Get Winston's report.cmd` on Nate's laptop. Nothing of his in it; his choices only with his tick |
+| 15 | His dad's PC is "out of sync" on Tailscale and cannot be seen from Nate's laptop | Unknown; Bitdefender's web scanning suspected | Parked. Not code |
+| 16 | craig@stsec.co refused by Microsoft; fuzio.co.za cannot sign in | stsec.co is Proton Mail; fuzio.co.za is a cPanel mailbox at Domains.co.za. Neither is Microsoft | Not built yet. Next |
+| 17 | A meeting question appeared by itself | Press-and-hold fires on any long touch, such as moving the unit | Build two: a hold now takes 2.5 s, and the meeting question it asks expires by itself |
+| 18 | "Too hot" warning at 60 C | A Pi 5 runs at 50 to 60 C under load and only slows itself at 80 C; the flag was left over from before the fan was freed | Build two: the tester says "normal" below 65 C |
+
+Also in build two: Winston rests when nobody has needed him for the time chosen in Settings (microphones closed, nothing listened to
+or sent), one touch on his case wakes him and does nothing else, his PC says so once, and his window shows him having tea. WhatsApp
+still reaches him while he rests. After a power cut he starts awake. Notes to Nate (a limit reached, a fault, "tell Nate ...") use
+wording WhatsApp approved in advance when Nate has not written for a day.
+
+Not bugs, but found the same day: Winston runs on Nate's own Anthropic key; reading an email sends its text to
+Anthropic and what is spoken to ElevenLabs, and his dad is to be told so plainly.
+
+## Is everything reachable, however he asks
+
+Checked by `Winston/tests/test_callable_matrix.py`, which compares the dialogue's tools on the desk unit with the jobs the PC has code
+for, the Ask box's own sentences and what a tap can be set to. "yes" means the request has a real place to go. Anything else says
+where it is done instead.
+
+| What | Aloud at the desk | WhatsApp | Typed in the Ask box | A tap |
+|---|---|---|---|---|
+| Read an email | yes | yes | says to ask aloud or on WhatsApp | not a tap |
+| Draft or send an email | yes | yes | yes | not a tap |
+| Send the draft he has | yes | yes | says to ask aloud or on WhatsApp | not a tap |
+| Read the calendar | yes | yes | says to ask aloud or on WhatsApp | not a tap |
+| Open a meeting link | yes | yes | says to ask aloud or on WhatsApp | not a tap |
+| Look something up, spoken | yes | yes | says to ask aloud or on WhatsApp | not a tap |
+| Lookup page on his screen | yes (new) | yes | yes | not a tap |
+| Look at his screen | yes (new) | yes (new) | yes | yes |
+| Show me where | yes | yes | yes | not a tap |
+| Find a file | yes | yes | says to ask aloud or on WhatsApp | not a tap |
+| Print a document | yes | yes | says to ask aloud or on WhatsApp | not a tap |
+| Check the PC | yes | yes | says to ask aloud or on WhatsApp | not a tap |
+| Change how Winston behaves | yes | yes | yes | not a tap |
+| Open a setting | yes | yes | yes | not a tap |
+| Microphones on or off | "be quiet" aloud; a tap or the box opens them | same | yes | yes |
+| Open Today | a window on his PC | a window on his PC | yes | yes |
+| Quiet | yes | yes | yes | yes |
+| Stop what he is doing | "stop" is heard before the dialogue | same | yes | yes |
+| Meeting recording question | asked on his PC | asked on his PC | yes | yes |
+| A tool made in the workshop | yes | yes | says to ask aloud or on WhatsApp | not a tap |
+| Anything else (the fallback) | yes | yes | says to ask aloud or on WhatsApp | not a tap |
+| His signature | Settings only: needs his own hands | same | same | not a tap |
+| Teach his face | Settings only: needs his own hands | same | same | not a tap |
+| Choose or hear a voice | yes | yes | says to ask aloud or on WhatsApp | not a tap |
+
+The Ask box is the narrow one. It knows its own short commands and sends everything else to "ask me aloud or on WhatsApp";
+putting it on the same dialogue as the other two is the "one mind" work that is still to do.

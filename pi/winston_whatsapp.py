@@ -166,7 +166,7 @@ class TwilioTransport:
         }
         if row.get("content_sid"):
             options["content_sid"] = row["content_sid"]
-            options["content_variables"] = json.dumps({
+            options["content_variables"] = json.dumps(row.get("content_variables") or {
                 "1": " ".join(row["body"].split())[:600],      # template values may not hold line breaks
             })
         else:
@@ -369,6 +369,8 @@ class WhatsappGateway:
             return "Nate has received my technical alert."
         if state == "blocked_opt_out":
             return "Nate has paused alerts, so I couldn't notify him."
+        if state == "rate_limited":
+            return "Nate has had several alerts from me today, so this one waits for his report."
         if state == "route_unavailable":
             return "I couldn't queue an alert to Nate because the maintenance route needs setup."
         if state in ("failed", "undelivered", "blocked_contact", "blocked_service_window", "outcome_unknown"):
@@ -510,6 +512,8 @@ class WhatsappGateway:
             return "Azores Unit 3 draft for " + ", ".join(map(str, params.get("years") or []))
         if kind in READING:
             return "look at your calendar" if kind == "calendar" else "look in your inbox"
+        if kind == "screen_observe":
+            return "look at your screen"
         if kind in ("pc_check", "print_file"):
             return "check of your PC" if kind == "pc_check" else f"printing of “{str(params.get('query') or '')[:80]}”"
         return "change you asked for" if kind == "preference_change" else kind.replace("_", " ")
@@ -662,7 +666,7 @@ class WhatsappGateway:
             self._track(db, item["sender"], item["role"], result["job_id"])
             return self._saved_reply("check") if self._pc_away() else "I’m checking the PC now."
         if item["role"] != "operator" or name not in {"print_document", "work_it_out", "answer_step", "keep_that_tool", "search_files", "prepare_azores_draft", "change_preference",
-                                                      "write_email", "send_last_draft", "look_up_online", "read_email", "read_calendar", "open_meeting_link"}:
+                                                      "write_email", "send_last_draft", "look_up_online", "read_email", "read_calendar", "open_meeting_link", "look_at_screen"}:
             return "That action is unavailable on this WhatsApp channel."
         # Checked here in code, whatever the model made of it: an email or invitation that was read to him can't set anything going.
         if name in ACTS and not his_own_ask(name, item["body"]) and db.execute(
@@ -675,6 +679,11 @@ class WhatsappGateway:
                 return "That has a private address or number in it, so I haven’t sent it to the web. Please ask me again without it."
             db.execute("INSERT OR IGNORE INTO lookups(sid,sender,role,question,state,asked) VALUES(?,?,?,?,'queued',?)",
                        (item["sid"], item["sender"], item["role"], args["question"], time.time()))
+            if item["sender"] == DESK and not self._pc_away():       # asked aloud at his desk: the page opens beside what he hears
+                try:
+                    submit_call(str(self.state_dir), self.device, "lookup_show", {"question": args["question"][:300]}, request_id="lookup-" + item["sid"])
+                except JobToolError:
+                    pass                                      # he still gets the spoken answer
             return "I’m looking that up now. It can take up to a minute."
         if name == "work_it_out":
             if self.workshop.kept(args["task"]):
@@ -702,6 +711,9 @@ class WhatsappGateway:
         elif name in ("read_calendar", "open_meeting_link"):
             kind, label = "calendar", "look at your calendar"
             params = {"want": "join", "which": args["which"][:120]} if name == "open_meeting_link" else {"when": args["when"][:40], "want": args["want"][:40]}
+        elif name == "look_at_screen":
+            kind, label = "screen_observe", "look at your screen"
+            params = {"question": args["question"][:900]}
         elif name == "print_document":
             # Only he can say that a long one may be printed whole; the model can't decide that for him.
             whole = bool(re.search(r"(?i)\bprint (?:all|the whole|every|everything)\b", item["body"]))
@@ -754,6 +766,8 @@ class WhatsappGateway:
             return self._saved_reply(label, " It won’t be sent until you say “send it”." if kind == "azores_financials_draft" else "")
         if kind == "azores_financials_draft":
             return "I’m getting that email ready. I’ll tell you who it’s for, and it won’t be sent until you say “send it”."
+        if kind == "screen_observe":
+            return "I’ll take one look at your screen. Say yes on your PC first."
         if kind in READING:
             return "I’m opening that meeting on your PC." if params.get("want") == "join" else "One moment, I’m looking." if kind == "calendar" else "One moment, I’m fetching that from your inbox."
         return f"I’ve queued the {label} on your PC. I’ll let you know when it finishes."
@@ -1152,6 +1166,10 @@ class WhatsappGateway:
                 elif status["kind"] in READING and status["state"] in ("completed", "partial"):
                     message, conversation["read"] = self._read_to_him(conversation, status)
                     conversation.pop("lead", None)
+                elif status["kind"] == "screen_observe" and status["state"] in ("completed", "partial"):
+                    seen = result.get("summary") if isinstance(result.get("summary"), dict) else {}
+                    message = str((seen.get("vision") or {}).get("answer") or seen.get("vision_error") or "I’ve looked, but I couldn’t make out an answer to that.")[:900]
+                    conversation["read"] = "I looked at his screen once and told him what was showing."   # what was on his screen may be someone else's words: only his own ask acts on it
                 elif status["kind"] in ("pc_check", "print_file") and status["state"] in ("completed", "partial"):
                     message = str(result.get("headline") or "That’s done.")[:900]
                 elif status["kind"] == "preference_change" and status["state"] in ("completed", "partial"):
@@ -1173,7 +1191,7 @@ class WhatsappGateway:
                         + (f" with {attachment}." if attachment else ".")
                         + " Review the exact details in Winston before confirming send."
                     )
-                elif status["state"] == "rejected" and "switched this off" in str(status.get("message") or ""):
+                elif status["state"] == "rejected" and re.search(r"switched (?:this )?off", str(status.get("message") or "")):
                     completed.append((conversation, str(status["message"])[:300], "off"))    # his own choice, not a fault for Nate
                     continue
                 else:
@@ -1317,6 +1335,8 @@ class WhatsappGateway:
                 never_left = state == "retry" and getattr(exc, "status", None) is None
                 if never_left and time.time() - row["created"] > 86400:
                     state = "failed"
+                if state == "failed" and row["kind"] == "maintenance" and row.get("content_sid"):
+                    state = "blocked_service_window"     # the approved wording was refused (not approved yet): it goes as plain words once Nate has written
                 with self.store.connect() as db:
                     # No connection at all doesn't use up a try, so an outage doesn't lose his reply.
                     db.execute("UPDATE outbox SET attempts=attempts+?,last_error=?,state=?,updated=? WHERE id=?",
@@ -1391,6 +1411,13 @@ def desk_request(gateway, asked):
             db.execute("INSERT INTO desk_lines(sid,him) VALUES(?,?)", (sid, int(asked.get("him") is True)))
             db.execute("INSERT INTO inbound(sid,sender,body,role,state,created) VALUES(?,?,?,'operator','queued',?)", (sid, DESK, text, time.time()))
         return {"ok": True, "sid": sid}
+    if asked["op"] == "limit":                     # the desk has reached a limit of its own (speaking aloud): Nate is told once a day
+        what = re.sub(r"[^a-z ]", "", str(asked.get("what") or "").lower()).strip()[:40]
+        if not what:
+            return {"ok": False, "error": "what"}
+        with gateway.store.connect() as db:
+            state = maintenance.record_limit(db, what, time.time())
+        return {"ok": state in ("queued", "already recorded"), "state": state}
     if asked["op"] == "news":
         after = int(asked["after"])
         with gateway.store.connect() as db:

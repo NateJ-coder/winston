@@ -176,6 +176,13 @@ class DesktopHelper:
             from . import commands
             commands.run(self.app, {"touch_quiet": "quiet_toggle", "touch_stop": "stop", "touch_bar": "bar"}[kind])
             return
+        if kind == "open_setting":                # asked aloud or on WhatsApp: the card of the setting that last stopped him
+            from . import settingshelp
+            settingshelp.open_last(self.app)
+            return
+        if kind == "lookup_open":                 # a question he asked aloud: the page shows what Winston is saying
+            self.app.show_lookup(str(payload.get("question") or "")[:300])
+            return
         if kind == "touch_interrupt":
             if self._cut_off_speech():
                 self._speech_cut_at = time.monotonic()

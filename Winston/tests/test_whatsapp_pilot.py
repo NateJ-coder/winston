@@ -1,6 +1,7 @@
 """Drive the actual webhook and Twilio transport with an isolated queue and synthetic contacts."""
 import json
 import os
+os.environ["WINSTON_NATE_TEMPLATES"] = "0"      # these tests are about notes with no approved wording; the built-in ones are tested in test_talk.py
 from pathlib import Path
 import sys
 import tempfile

@@ -81,6 +81,26 @@ def package(app: Path, target: Path) -> str:
     return digest.hexdigest()
 
 
+REPORT = "AppData/Local/Winston/Companion/Report"
+
+
+def fetch_report(host, kept=None, copy=subprocess.run) -> int:
+    """Copies the Report folder from his PC into a dated folder here. It only reads there."""
+    import os
+    import time
+    kept = Path(kept or Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Winston" / "Reports from his PC") / time.strftime("%Y-%m-%d %H%M")
+    kept.mkdir(parents=True, exist_ok=True)
+    try:
+        code = copy(["scp", "-q", "-r", *options(host), f"{ALIAS}:{REPORT}", str(kept)], stdin=subprocess.DEVNULL, timeout=300).returncode
+    except subprocess.TimeoutExpired:
+        code = 1
+    if code:
+        print("I couldn't copy the report. His PC may not have made one yet (it starts with build two).", file=sys.stderr)
+        return 1
+    print(f"Winston's report is in {kept}", flush=True)
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -88,6 +108,7 @@ def main(argv=None) -> int:
     mode.add_argument("--stage", type=Path, metavar="APP_FOLDER")
     mode.add_argument("--switch", action="store_true")
     mode.add_argument("--back", action="store_true")
+    mode.add_argument("--report", action="store_true", help="copy Winston's fault record from his PC to this laptop; nothing there is changed")
     parser.add_argument("--version", default="")
     args = parser.parse_args(argv)
     version = args.version[:12]
@@ -100,6 +121,8 @@ def main(argv=None) -> int:
     print(f"Found his PC at {host}.", flush=True)
     if args.look:
         return remote(host, "-Do", "look")
+    if args.report:
+        return fetch_report(host)
     if args.back:
         return remote(host, "-Do", "back", seconds=300)
     if args.switch:

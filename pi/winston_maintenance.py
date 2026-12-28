@@ -8,7 +8,40 @@ import time
 
 
 LOCAL = timezone(timedelta(hours=2), "SAST")
-PREFIX = re.compile(r"^(?:please )?(?:just )?let nate know\b[\s,:-]*", re.I)
+PREFIX = re.compile(r"^(?:please )?(?:just )?(?:let nate know|tell nate|(?:send|give) nate a (?:message|note)|message nate)\b(?: (?:saying|that|to say))?[\s,:-]*", re.I)
+NAME = os.environ.get("WINSTON_HIS_NAME", "Craige")
+# Wording WhatsApp approved in advance (Twilio content templates, submitted 28 December 2026). Winston may only write to Nate first,
+# more than a day after Nate last wrote, in one of these. Each has two blanks: his name, and one line.
+TEMPLATES = {"limit": "HX8f3439bb83708365bf35f612baceab15", "bug": "HX9f8271c503a6b1d6a1397bc437ca040c", "message": "HXd81b05f4e5384e73e7f6bc369b7941ea"}
+ALERTS_A_DAY = 8                 # more than this in a day and the rest wait for his daily report
+
+
+def template(row):
+    """(the approved wording, what goes in its blanks) for a note to Nate, or None when there is none for it."""
+    own = os.environ.get("WINSTON_TEMPLATE_" + str(row["event"]).upper(), "")
+    body = " ".join(str(row["body"]).split())
+    if re.fullmatch(r"HX[0-9a-fA-F]{32}", own):
+        return own, {"1": body[:600]}
+    if os.environ.get("WINSTON_NATE_TEMPLATES", "1") == "0":
+        return None
+    if found := re.fullmatch(r"Winston limit: .+? has reached today's limit for (.+?)\. .*", body):
+        return TEMPLATES["limit"], {"1": NAME, "2": found[1][:60]}
+    if found := re.fullmatch(r"Winston technical alert: (.+?)\. Reference: (.+?)\. No client content included\.", body):
+        return TEMPLATES["bug"], {"1": NAME, "2": f"{found[1]} (reference {found[2]})."[:300]}
+    if body.startswith("Craige asked me to let you know: "):
+        return TEMPLATES["message"], {"1": NAME, "2": body.split(": ", 1)[1][:480]}
+    return None
+
+
+def record_limit(db, what, now):
+    """Once a day for each kind of limit: Nate is told that it was reached. Nothing of what was said or asked goes with it."""
+    key = f"limit/{what}/{datetime.fromtimestamp(now, LOCAL).date().isoformat()}"
+    try:
+        return enqueue(db, key, "maintenance_incident",
+                       f"Winston limit: {NAME} has reached today's limit for {what}. He can carry on once it resets, or you can raise it.", now, now + 86400)
+    except ValueError:
+        db.execute("DELETE FROM maintenance_dispatch WHERE key=? AND outbox_id IS NULL", (key,))
+        return "route_unavailable"
 EVENTS = ("operator_feedback", "maintenance_daily", "maintenance_weekly", "maintenance_incident")
 GROUPS = {
     "doc_search": "file searches", "filepath_search": "file searches",
@@ -37,6 +70,8 @@ def record_incident(db, key, operator, category, now):
     if incident["outbox_id"]:
         row = db.execute("SELECT state FROM outbox WHERE id=?", (incident["outbox_id"],)).fetchone()
         return row["state"] if row else "route_unavailable"
+    if db.execute("SELECT count(*) FROM outbox WHERE kind='maintenance' AND event='maintenance_incident' AND created>?", (now - 86400,)).fetchone()[0] >= ALERTS_A_DAY:
+        return "rate_limited"                    # kept, and tried again when the day's count has room
     try:
         state = enqueue(
             db, key, "maintenance_incident",
@@ -180,9 +215,8 @@ def claim_delivery(gateway, row):
         elif c["last_inbound"] > now - 86400:
             return True
         else:
-            sid = os.environ.get("WINSTON_TEMPLATE_" + row["event"].upper(), "")
-            if re.fullmatch(r"HX[0-9a-fA-F]{32}", sid):
-                row["content_sid"] = sid
+            if found := template(row):
+                row["content_sid"], row["content_variables"] = found
                 return True
             state = "blocked_service_window"
         db.execute("UPDATE outbox SET state=?,updated=? WHERE id=?", (state, now, row["id"]))

@@ -6,6 +6,8 @@ PLAYED: the internet (this PC's own address), the screen, and Claude (a short sc
 """
 from __future__ import annotations
 
+import os
+os.environ["WINSTON_NATE_TEMPLATES"] = "0"      # these tests are about notes with no approved wording; the built-in ones are tested in test_talk.py
 import json
 import sys
 import threading

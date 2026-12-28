@@ -175,13 +175,13 @@ class MicTests(unittest.TestCase):
     def test_the_camera_never_blocks_a_tap_unless_he_switched_the_face_check_on(self):
         for at, status in enumerate(("no_face", "camera_unavailable", "no_match", "inconclusive", "disabled")):
             asked = self.wake(f"off-{at}", False, status=status, wake_allowed=status == "disabled", wake_gesture="one")
-            self.assertEqual(asked["kind"], "touch_listen_toggle", status)
+            self.assertEqual(asked["kind"], "touch_listen_wake", status)
         self.assertEqual(self.wake("off-two", False, status="camera_unavailable", wake_allowed=False, wake_gesture="two")["kind"], "touch_listen_wake")
 
     def test_with_the_face_check_on_a_refused_tap_says_why(self):
-        self.assertEqual(self.wake("match", True, status="match", wake_allowed=True, wake_gesture="one")["kind"], "touch_listen_toggle")
+        self.assertEqual(self.wake("match", True, status="match", wake_allowed=True, wake_gesture="one")["kind"], "touch_listen_wake")
         # The desk unit isn't checking faces at taps (that part isn't set up there): a face learned in Welcome never stops his taps.
-        self.assertEqual(self.wake("unchecked", True, status="disabled", wake_allowed=True, wake_gesture="one")["kind"], "touch_listen_toggle")
+        self.assertEqual(self.wake("unchecked", True, status="disabled", wake_allowed=True, wake_gesture="one")["kind"], "touch_listen_wake")
         for status, words in (("no_match", "couldn’t see that it was you"), ("camera_unavailable", "camera isn’t working"),
                               ("something new", "couldn’t see that it was you")):
             request = self.wake(f"on-{status}", True, status=status, wake_allowed=False, wake_gesture="one")
