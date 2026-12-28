@@ -1440,6 +1440,23 @@ def desk_request(gateway, asked):
         with gateway.store.connect() as db:
             state = maintenance.record_limit(db, what, time.time())
         return {"ok": state in ("queued", "already recorded"), "state": state}
+    if asked["op"] == "rehearse":
+        # The tester's silent rehearsal: which tool he WOULD use for these practice words. Decided, never done: nothing is
+        # queued, sent, said, shown on the PC or kept, and only the tool's name goes back.
+        text = str(asked["text"]).strip()
+        if not text or len(text) > 300:
+            return {"ok": False, "error": "length"}
+        if gateway.dialogue is None:
+            return {"ok": False, "error": "no dialogue"}
+        recent = [at for at in getattr(gateway, "_rehearsed", []) if time.time() - at < 600]
+        if len(recent) >= 16:
+            return {"ok": False, "error": "busy"}
+        gateway._rehearsed = recent + [time.time()]
+        try:
+            name, _ = gateway.dialogue.plan("operator", [], text, spoken=asked.get("spoken") is True)
+        except Exception as error:               # offline, no key, or an answer that could not be used
+            return {"ok": False, "error": type(error).__name__}
+        return {"ok": True, "tool": name}
     if asked["op"] == "news":
         after = int(asked["after"])
         with gateway.store.connect() as db:

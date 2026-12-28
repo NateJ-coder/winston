@@ -66,7 +66,7 @@ class OnlyLooks(unittest.TestCase):
 
 class Redaction(unittest.TestCase):
     def test_addresses_numbers_keys_and_quoted_words_are_taken_out(self):
-        text = watch.redact("from craig@example.co.za to +27 82 555 0199 with sk-ant-abcdefghijklmnopqrstuvwxyz0123 saying “the levy is late”\n 12.3 s  What is it? -> The repo rate is seven percent today.")
+        text = watch.redact("from craig@example.co.za to +27 82 555 0199 with sk-ant-abcdefghijklmnopqrstuvwxyz0123 saying “the levy is late”\n 12.3 s  What is it?\n           -> The repo rate is seven percent today.")
         for secret in ("craig@", "555 0199", "abcdefghijklmnop", "levy is late", "seven percent"):
             self.assertNotIn(secret, text)
 
@@ -155,8 +155,44 @@ class Exercise(unittest.TestCase):
     def test_the_silent_exercise_never_asks_him_a_question_or_plays_a_sound(self):
         source = (ROOT / "pi" / "bench.py").read_text(encoding="utf-8")
         body = source[source.index("def exercise():"):source.index("# ------------------------------------------------------------------ 7")]
-        for word in ("mind()", "voice()", "ears()", "Mind(", "tell.json", "ask.json", "aplay", "pw-play", "write(", "voices_ask", "background()"):
+        for word in ("mind()", "voice()", "ears()", ".say(", ".news(", "tell.json", "ask.json", "aplay", "pw-play", "write(", "voices_ask", "background()"):
             self.assertNotIn(word, body, word)
+        self.assertEqual(body.count('"op"'), 1)                                    # the one thing asked of the running service
+        self.assertIn('{"op": "rehearse"', body)
+
+    def test_the_rehearsal_reports_each_practice_request_and_says_when_the_desk_unit_is_too_old(self):
+        said = []
+        tools = {words: wanted[0] for words, wanted, _ in bench.PRACTICE}
+        with patch.object(bench, "say", lambda *what: said.append(" ".join(map(str, what)))):
+            bench.rehearsal(lambda asked: {"ok": True, "tool": "write_email" if "screen" in asked["text"] else tools[asked["text"]]})
+            rows = watch.results("\n".join(said))
+            self.assertEqual([row[2] for row in rows if row[0] == "looking at his screen"], ["FAIL", "FAIL"])
+            self.assertTrue(all(row[2] == "PASS" for row in rows if row[0] != "looking at his screen"))
+            self.assertEqual({row[1] for row in rows}, {"voice", "typed and WhatsApp"})
+            said.clear()
+            bench.rehearsal(lambda asked: {"ok": False, "error": "ValueError"})
+            self.assertEqual([row[2] for row in watch.results("\n".join(said))], ["SKIPPED"])
+
+    def test_rehearsing_decides_and_does_nothing(self):
+        import winston_whatsapp
+        planned = []
+
+        class Dialogue:
+            def plan(self, role, history, message, spoken=False, walk=None):
+                planned.append((role, history, message, spoken))
+                return "look_at_screen", {"request": "secret words"}
+
+        class Store:
+            def connect(self):
+                raise AssertionError("a rehearsal must not touch what he keeps")
+        gateway = type("Gateway", (), {"dialogue": Dialogue(), "store": Store()})()
+        answer = winston_whatsapp.desk_request(gateway, {"op": "rehearse", "text": "Look at my screen.", "spoken": True})
+        self.assertEqual(answer, {"ok": True, "tool": "look_at_screen"})           # the name only, never his words or the answer
+        self.assertEqual(planned, [("operator", [], "Look at my screen.", True)])
+        self.assertFalse(winston_whatsapp.desk_request(gateway, {"op": "rehearse", "text": "x" * 301})["ok"])
+        for _ in range(20):
+            last = winston_whatsapp.desk_request(gateway, {"op": "rehearse", "text": "Look at my screen."})
+        self.assertEqual(last, {"ok": False, "error": "busy"})
 
     def test_piper_speaks_into_memory_only(self):
         with tempfile.TemporaryDirectory() as folder:

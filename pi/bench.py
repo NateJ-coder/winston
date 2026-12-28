@@ -538,10 +538,26 @@ def exercise():
     result("camera for Welcome and taps", "face", "PASS" if ready else "NOT READY", why or "program, models, OpenCV and a camera are here")
     if ready:
         try:
+            import hardware_check as h
             seen = hardware("camera")
-            result("camera opens", "face", "PASS" if seen else "FAIL", "opened and closed, no picture kept" if seen else "see the lines above")
+            bad = [name for name, fine, _ in h.results if fine is False]
+            if seen:
+                result("camera opens", "face", "PASS", "opened and closed, no picture kept")
+            elif bad == ["picture"] and any(name == "picture" and "dark" in str(text) for name, _, text in h.results):     # at night the room is dark; the camera itself answered
+                result("camera opens", "face", "PASS", "it opened and gave pictures; they are dark, as the room is at night. No picture kept")
+            else:
+                result("camera opens", "face", "FAIL", "not right: " + ", ".join(bad or ["no answer"]))
         except Exception as error:
             result("camera opens", "face", "FAIL", f"{type(error).__name__}: {error}")
+    out = shell("wpctl", "status")
+    sinks = [line.strip(" │├└─") for line in out[out.find("Sinks:"):out.find("Sources:")].splitlines()[1:] if line.strip(" │├└─")] if "Sinks:" in out else []
+    chosen = next((line for line in sinks if line.startswith("*")), "")
+    if not sinks:
+        result("speaker", "voice", "FAIL", "no sound output at all")
+    elif "built-in" in chosen.lower() or len(sinks) == 1 and "built-in" in sinks[0].lower():
+        result("speaker", "voice", "NOT READY", "his speaker is not connected (off, asleep or out of reach): sound would go to the Pi's own socket, where nobody hears it")
+    else:
+        result("speaker", "voice", "PASS", "sound goes to " + re.sub(r"\s*\[vol.*$", "", chosen.lstrip("* ").strip()))
     sound = None
     try:
         if not (PIPER_ROOT / "voice.onnx").is_file():
@@ -579,9 +595,45 @@ def exercise():
         result("newest version and no failed services", "desk unit", "PASS" if fine else "FAIL", "see the lines above")
     except Exception as error:
         result("newest version and no failed services", "desk unit", "FAIL", type(error).__name__)
-    result("Claude answering, and what he does with a request", "voice, typed, WhatsApp", "SKIPPED",
-           "asking him for real makes him speak and act; the silent rehearsal comes with build four")
+    rehearsal()
     return good
+
+
+# Practice words and the tool he should reach for. He decides and does nothing: see "rehearse" in winston_whatsapp.py.
+PRACTICE = (("Look at my screen and tell me what this error means.", ("look_at_screen",), "looking at his screen"),
+            ("Read me the latest email from Antonio.", ("read_email",), "reading his email"),
+            ("Read my fuzio mail from today.", ("read_email",), "reading the fuzio mailbox"),
+            ("What is in my calendar tomorrow morning?", ("read_calendar",), "reading his calendar"),
+            ("Look up what the repo rate is at the moment.", ("look_up_online",), "looking something up"),
+            ("Draft an email to Zerilda saying the geyser at unit twelve is fixed.", ("write_email",), "drafting an email"),
+            ("Find the garden service contract for Genesis.", ("search_files",), "finding a file"),
+            ("Print the levy statement for unit four.", ("print_document", "search_files"), "printing"),
+            ("Sign the lease renewal that is in my Documents folder.", ("sign_document",), "signing a PDF"),
+            ("Is my Wi-Fi all right? The PC feels slow.", ("check_pc",), "checking his PC"),
+            ("Just let Nate know that the printer keeps jamming.", ("get_help",), "a note to Nate"),
+            ("Please speak a little slower from now on.", ("change_preference",), "changing how he behaves"))
+
+
+def rehearsal(ask=None):
+    """What he would do with each practice request, asked of the running service, which holds Claude's key. Nothing is done."""
+    if ask is None:
+        import winston_talk
+        ask = winston_talk.Mind()._ask
+    for spoken, route in ((True, "voice"), (False, "typed and WhatsApp")):
+        for words, wanted, what in PRACTICE if spoken else PRACTICE[::3]:
+            try:
+                answer = ask({"op": "rehearse", "text": words, "spoken": spoken})
+            except (OSError, ValueError, KeyError) as error:
+                result("what he does with a request", route, "SKIPPED", f"I couldn't ask the service ({type(error).__name__})")
+                return
+            if not answer.get("ok"):
+                if answer.get("error") in ("ValueError", "KeyError"):
+                    result("what he does with a request", "voice, typed, WhatsApp", "SKIPPED", "this desk unit is from before the silent rehearsal (it comes with build four)")
+                    return
+                result(what, route, "FAIL", f"no decision: {answer.get('error')}")
+                continue
+            result(what, route, "PASS" if answer.get("tool") in wanted else "FAIL",
+                   f"he would use {answer.get('tool')}" + ("" if answer.get("tool") in wanted else f", not {' or '.join(wanted)}"))
 
 
 

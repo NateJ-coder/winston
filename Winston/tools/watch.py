@@ -47,7 +47,7 @@ def redact(text) -> str:
     text = re.sub(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", "[address]", str(text))
     text = re.sub(r"(?<![\w.:|/-])(?!\d{4}-\d{2}-\d{2})\+?\d[\d \-]{7,}\d(?![\w.])", "[number]", text)
     text = re.sub(r"“[^”\n]{0,400}”", "“…”", text)
-    text = re.sub(r"(?m)(->\s*).{12,}$", r"\1[his answer, not shown]", text)
+    text = re.sub(r"(?m)^(\s+->\s*).{12,}$", r"\1[his answer, not shown]", text)
     return re.sub(r"(?i)\b(?:sk|xi|AC|SK)[-_]?[A-Za-z0-9_-]{24,}", "[key]", text)
 
 
@@ -145,7 +145,7 @@ def look(what, env, run=subprocess.run, python=sys.executable, greet=hello) -> t
     if kind in ("pc-errors", "pc-report"):
         days = [time.strftime("%Y-%m-%d", time.localtime(time.time() - back * 86400)) for back in (1, 0)]
         files = " & ".join(f"type {PC_REPORT}\\{day}.txt 2>nul" for day in days) + (f" & type {PC_REPORT}\\summary.json 2>nul" if kind == "pc-report" else "")
-        code, said = _pc(env, f'cmd /c "{files}"', run)
+        code, said = _pc(env, f'cmd /c "{files} & ver >nul"', run)        # a day without a file is not a failure
         if kind == "pc-errors":
             said = "\n".join([line for line in said.splitlines() if TROUBLE.search(line)][-50:]) or "No trouble in his report for yesterday and today."
         return code, said
