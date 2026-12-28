@@ -263,14 +263,22 @@
   }
   /** What a closed row says. `state` is ok, attention or empty; the words carry the meaning. */
   function now(id, text, state = "") { $(id).textContent = text; $(id).dataset.state = state; }
+  /** Where his tea page is: beside the other desk pages in the installed app, at the top when run from the source. */
+  async function teaPage() {
+    for (const page of ["/Desk/Today%20UI/asleep.html", "/Today%20UI/asleep.html"]) {
+      try { if ((await fetch(page)).ok) return page; } catch { /* the next one */ }
+    }
+    return "about:blank";
+  }
   addEventListener("message", (e) => { if (e.data === "winston-3d-ready") $("asleep").classList.add("three-d"); });
   function render(s) {
     last = s;
     if ($("asleep").hidden === Boolean(s.resting)) {     // he has gone to rest, or was woken
       $("asleep").hidden = !s.resting;
       // The real Winston has his tea once (desk/Today UI/asleep.html). His still picture is underneath, in case 3D cannot load.
-      $("asleepWinston").src = s.resting ? "/Today%20UI/asleep.html" : "about:blank";
       $("asleep").classList.remove("three-d");
+      $("asleepWinston").src = "about:blank";
+      if (s.resting) teaPage().then((page) => { if (!$("asleep").hidden) $("asleepWinston").src = page; });
     }
     const w = s.worker, demo = s.mode === "demo";
     $("demoBanner").hidden = !demo;
