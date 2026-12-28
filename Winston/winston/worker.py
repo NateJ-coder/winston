@@ -15,7 +15,7 @@ import uuid
 from pathlib import Path
 
 from . import helper, itshim, notebook, preferences, quiet, screenoverlay, touch, winutil
-from .jobs import azores, documents, files, microsoft, preference, sendmail, troubleshoot, web, writemail
+from .jobs import azores, documents, files, microsoft, preference, reading, sendmail, troubleshoot, web, writemail
 from .store import TERMINAL, Store
 from .transport import (AuthFailed, DemoTransport, IdentityChanged, NotEnrolled, SimulatedPi, SshTransport,
                         TransientError, TransportError)
@@ -35,7 +35,7 @@ JOB_KINDS = {azores.KIND: azores.run, documents.SEARCH_KIND: documents.run_searc
              files.POINT_KIND: files.run_point,
              troubleshoot.KIND: troubleshoot.run, microsoft.KIND: microsoft.run,
              sendmail.KIND: sendmail.run, web.KIND: web.run, preference.KIND: preference.run,
-             writemail.KIND: writemail.run}
+             writemail.KIND: writemail.run, reading.MAIL_KIND: reading.run_mail, reading.CALENDAR_KIND: reading.run_calendar}
 JOB_APPROVALS = {files.OPEN_KIND: "ask", files.EDIT_KIND: "ask", files.OCR_KIND: "ask",
                  files.OBSERVE_KIND: "ask", files.WATCH_KIND: "ask",
                  files.POINT_KIND: "ask", files.DESCRIBE_KIND: "ask", troubleshoot.KIND: "ask", sendmail.KIND: "ask",
@@ -62,6 +62,8 @@ TASK_TITLES = {
     web.KIND: "Working on a website",
     preference.KIND: "Changing how I do things",
     writemail.KIND: "Writing your email",
+    reading.MAIL_KIND: "Reading your email",
+    reading.CALENDAR_KIND: "Looking at your calendar",
 }
 STOP_CHECK_SECONDS = 3.0   # how often a long step asks the Pi whether his head was tapped
 
@@ -754,12 +756,14 @@ class Worker:
         self.current = {"id": job["id"], "kind": job["kind"], "steps": [], "step": None, "started": time.time()}
         self.link_lost_during_job = False
         ctx = JobContext(self, transport, job)
+        carry = None
         self.store.update(job["id"], status="running", message="Running")
         from .day import doing, job_view
         screenoverlay.answered(job["id"])
         screenoverlay.activity("working", doing(job), fresh=True, task={"expected": self._typical_steps(job["kind"])})
         try:
             result = runner(job["id"], job["params"], ctx)
+            carry = result.pop("_carry", None)       # other people's words, for the desk unit to read to him once: never written down here
             reused = bool(result.get("reused_existing_output"))
             status = result.get("job_status", "completed")
             if "draft_file" in result:
@@ -815,7 +819,7 @@ class Worker:
                 self.event("Connection was lost during the job; result kept locally and will be reported "
                            "after reconnecting")
                 raise TransientError("connection lost during job")
-            self._report(transport, job)
+            self._report(transport, job, carry)
 
     def _write_down(self, job, steps):
         """Keep it in the notebook. When it failed, Claude works out what he can do, without holding anything up."""
@@ -842,9 +846,12 @@ class Worker:
         except Exception as exc:
             self.event(f"No help for job {job['id']}: {exc}", "warn")
 
-    def _report(self, transport, job):
+    def _report(self, transport, job, carry=None):
+        result = _summary(job["result"])
+        if carry and isinstance(result, dict):
+            result = result | carry
         reply = transport.request({"op": "result", "id": job["id"], "status": job["status"],
-                                   "message": job["message"], "result": _summary(job["result"])})
+                                   "message": job["message"], "result": result})
         self.store.update(job["id"], reported=1)
         dup = " (Pi already had it — duplicate ignored)" if reply.get("duplicate") else ""
         self.event(f"Reported result of {job['id']} to {'simulated ' if transport.simulated else ''}Pi{dup}")

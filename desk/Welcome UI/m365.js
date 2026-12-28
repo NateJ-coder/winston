@@ -31,6 +31,8 @@
     onedrive: "Read the OneDrive folder you choose", sharepoint: "Read the SharePoint folder you choose",
     teams_chat: "Read the Teams chat you choose", teams_channel: "Read the Teams channel you choose",
   };
+  // Said wherever he can switch reading on: Welcome and Settings both draw this list.
+  const READING_NOTE = "When I read an email to you, its text is sent to Anthropic to be worked on, and what I say aloud is sent to ElevenLabs.";
   function capabilityList(catalog) {
     const more = document.createElement("details");
     more.className = "m365-more";
@@ -41,7 +43,10 @@
       const chosen = [...detail.querySelectorAll("input[type=checkbox]:checked")].map(x => (PLAIN[x.value] || x.value).split(":")[0].split(",")[0]);
       sum.textContent = chosen.length ? "I'd be able to: " + chosen.map(x => x[0].toLowerCase() + x.slice(1)).join("; ") + "." : "Nothing is chosen yet.";
     };
-    detail.replaceChildren(sum, more);
+    const note = document.createElement("p");
+    note.className = "m365-note";
+    note.textContent = READING_NOTE;
+    detail.replaceChildren(sum, note, more);
     detail.addEventListener("change", say);
     const groups = [
       ["Outlook", ["outlook_index", "outlook_read", "outlook_draft", "outlook_send"]],

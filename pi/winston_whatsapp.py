@@ -17,10 +17,10 @@ from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from winston_jobs import (JobToolError, RELEASE_TOOLS, device_last_seen, job_status, knowledge_module, submit_call,
+from winston_jobs import (JobToolError, RELEASE_TOOLS, device_last_seen, forget_text, job_status, knowledge_module, submit_call,
                           submit_email, request_stop)
 import winston_maintenance as maintenance
-from whatsapp_dialogue import restore
+from whatsapp_dialogue import ACTS, his_own_ask, restore
 import winston_brain
 from winston_phone import APP, Phone
 
@@ -50,6 +50,10 @@ CANCELS = ("cancel", "stop that", "cancel all", "cancel everything")
 GONE_MID_JOB_SECONDS = 600   # a PC that is busy can be quiet for a while; after this it has gone off in the middle
 MOST_SAVED = 10              # requests kept for when his PC is back
 LOST = "I’ve lost track of your last request, so please ask me again."
+READING = ("outlook_read", "calendar")   # jobs that only look, and bring back what other people wrote
+AFTER_READING = 2 * 3600                 # for this long after an email or invitation was read to him, only his own plain words act
+NOT_HIS_ASK = ("I’ve just read you something another person wrote, so I only act on your own words. "
+               "Tell me plainly what you’d like, for example who to write to and what to say.")
 
 
 # What the small model on the Pi may choose for him. Both only look; anything that changes or sends something is Claude's to plan.
@@ -122,6 +126,8 @@ class WhatsappStore:
             db.execute("""CREATE TABLE IF NOT EXISTS lookups (sid TEXT PRIMARY KEY, sender TEXT NOT NULL, role TEXT NOT NULL,
                        question TEXT NOT NULL, state TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, asked REAL NOT NULL)""")
             db.execute("CREATE TABLE IF NOT EXISTS desk_lines (sid TEXT PRIMARY KEY, him INTEGER NOT NULL)")      # whether it was his voice
+            # When an email or invitation was read to him, and who and what it was about. Never what it said.
+            db.execute("CREATE TABLE IF NOT EXISTS mail_reads (sender TEXT NOT NULL, role TEXT NOT NULL, at REAL NOT NULL, note TEXT NOT NULL)")
             db.execute("""CREATE TABLE IF NOT EXISTS saved_requests (job_id TEXT PRIMARY KEY, sender TEXT NOT NULL,
                           role TEXT NOT NULL, state TEXT NOT NULL, asked REAL NOT NULL, finished REAL)""")
 
@@ -427,8 +433,9 @@ class WhatsappGateway:
                 UNION ALL SELECT 'assistant',body,created FROM outbox
                 WHERE recipient=? AND role=? AND event='command_reply' AND created>?
                 AND state IN ('sent','submitted','delivered','read')
+                UNION ALL SELECT 'assistant',note,at FROM mail_reads WHERE sender=? AND role=? AND at>?
                 ) ORDER BY created DESC LIMIT 8""",
-                (item["sender"], item["role"], since, item["sender"], item["role"], since)).fetchall()
+                (item["sender"], item["role"], since, item["sender"], item["role"], since, item["sender"], item["role"], since)).fetchall()
         if self.mishears and item["sender"] == DESK:
             self.dialogue.mishears = self.mishears
         self.dialogue.manner = self._preferences().get("manner_prompt", "")
@@ -485,6 +492,8 @@ class WhatsappGateway:
             return f"email to {to}" if to else "email you told me to send"
         if kind == "azores_financials_draft":
             return "Azores Unit 3 draft for " + ", ".join(map(str, params.get("years") or []))
+        if kind in READING:
+            return "look at your calendar" if kind == "calendar" else "look in your inbox"
         return "change you asked for" if kind == "preference_change" else kind.replace("_", " ")
 
     @staticmethod
@@ -625,8 +634,13 @@ class WhatsappGateway:
                                    "the conversation service is unavailable") if item["role"] == "operator" else ""
             return ("My conversation service is temporarily unavailable. You can still text status or cancel. "
                     + alert)
-        if item["role"] != "operator" or name not in {"search_files", "prepare_azores_draft", "change_preference", "write_email", "send_last_draft", "look_up_online"}:
+        if item["role"] != "operator" or name not in {"search_files", "prepare_azores_draft", "change_preference", "write_email", "send_last_draft", "look_up_online",
+                                                      "read_email", "read_calendar", "open_meeting_link"}:
             return "That action is unavailable on this WhatsApp channel."
+        # Checked here in code, whatever the model made of it: an email or invitation that was read to him can't set anything going.
+        if name in ACTS and not his_own_ask(name, item["body"]) and db.execute(
+                "SELECT 1 FROM mail_reads WHERE sender=? AND at>?", (item["sender"], time.time() - AFTER_READING)).fetchone():
+            return NOT_HIS_ASK
         if name == "send_last_draft":
             return self._send_last(db, item, conversation)
         if name == "look_up_online":
@@ -647,6 +661,12 @@ class WhatsappGateway:
                 return "My file search route needs setup. " + alert
             params = {"folder": root, "query" if kind == "filepath_search" else "description": args["query"]}
             label = "search for “" + args["query"] + "”"
+        elif name == "read_email":
+            kind, label = "outlook_read", "look in your inbox"
+            params = {key: args[key][:120] for key in ("sender", "subject", "when", "unread", "want")}
+        elif name in ("read_calendar", "open_meeting_link"):
+            kind, label = "calendar", "look at your calendar"
+            params = {"want": "join", "which": args["which"][:120]} if name == "open_meeting_link" else {"when": args["when"][:40], "want": args["want"][:40]}
         elif name == "change_preference":
             # In his own words, not a rewording of them: the PC works out which setting he means.
             said = item["body"].strip()
@@ -695,6 +715,8 @@ class WhatsappGateway:
             return self._saved_reply(label, " It won’t be sent until you say “send it”." if kind == "azores_financials_draft" else "")
         if kind == "azores_financials_draft":
             return "I’m getting that email ready. I’ll tell you who it’s for, and it won’t be sent until you say “send it”."
+        if kind in READING:
+            return "I’m opening that meeting on your PC." if params.get("want") == "join" else "One moment, I’m looking." if kind == "calendar" else "One moment, I’m fetching that from your inbox."
         return f"I’ve queued the {label} on your PC. I’ll let you know when it finishes."
 
     @staticmethod
@@ -1001,6 +1023,9 @@ class WhatsappGateway:
                     message = "You stopped that at your desk, so I didn't finish it."
                 elif status["kind"] in ("doc_search", "filepath_search") and status["state"] in ("completed", "partial"):
                     message = self._search_result(status)
+                elif status["kind"] in READING and status["state"] in ("completed", "partial"):
+                    message, conversation["read"] = self._read_to_him(conversation, status)
+                    conversation.pop("lead", None)
                 elif status["kind"] == "preference_change" and status["state"] in ("completed", "partial"):
                     message = str(result.get("headline") or "That's changed.")[:600]
                 elif status["kind"] == "email_write" and status["state"] in ("completed", "partial"):
@@ -1039,6 +1064,10 @@ class WhatsappGateway:
                 )
                 kept = db.execute("UPDATE saved_requests SET state='done',finished=? WHERE job_id=? AND state IN ('waiting','started')",
                                   (time.time(), conversation["job_id"]))
+                if conversation.get("read"):                 # from now on, for a while, only his own plain words set anything going
+                    db.execute("INSERT INTO mail_reads(sender,role,at,note) VALUES(?,?,?,?)",
+                               (conversation["sender"], conversation["role"], time.time(), conversation["read"]))
+                    db.execute("DELETE FROM mail_reads WHERE at<?", (time.time() - 7 * 86400,))
                 if updated.rowcount or kept.rowcount:
                     message = conversation.get("lead", "") + message
                     if state in ("failed", "rejected"):
@@ -1048,6 +1077,61 @@ class WhatsappGateway:
                         )
                     self._queue_reply(db, conversation["sender"], conversation["role"], message, "job_completed")
         return len(completed)
+
+    def _read_to_him(self, conversation, status):
+        """What to tell him about the email or appointments his PC found, and the note of it for later turns.
+        The emails' own words are used once here, then taken out of the job's record. They are never printed."""
+        result, spoken = status.get("result") or {}, conversation["sender"] == DESK
+        said = str(result.get("headline") or "That’s done.")[:600]
+        if status["kind"] == "calendar":
+            events = [e for e in result.get("events") or [] if isinstance(e, dict)]
+            if result.get("opened") or not events or "want" not in result:
+                return said, ""
+            return self._agenda(events, result, spoken), "[Winston read him his calendar: " + "; ".join(
+                f"{str(e.get('day'))[:30]} {str(e.get('at'))[:5]} {str(e.get('subject'))[:60]}" for e in events[:6]) + "]"
+        emails = [e for e in result.get("emails") or [] if isinstance(e, dict)]
+        if not emails:
+            return said, ""
+        def line(e):
+            who = re.sub(r"\s*<[^>]*>", "", str(e.get("from") or "")).strip()[:60] or "Someone"
+            return f"{who}, {str(e.get('at') or '')[:20]}: “{str(e.get('subject') or '')[:80]}”"
+        note = "[Winston read him " + ("these emails" if len(emails) > 1 else "this email") + ". From, when and subject: " + "; ".join(map(line, emails[:5])) + "]"
+        plain = ("I found " + ("these" if len(emails) > 1 else "this") + ": " + "; ".join(map(line, emails[:5])) + ".")
+        if not any(e.get("text") for e in emails):         # the PC sent it again after a break, without the words
+            return plain + " Ask me again and I’ll read " + ("them" if len(emails) > 1 else "it") + " to you.", note
+        try:
+            with self.store.connect() as db:
+                asked = db.execute("SELECT body FROM inbound WHERE sid=?", (str(status.get("request_id") or "")[9:],)).fetchone()
+            message = self.dialogue.read_out(asked[0] if asked else "Read me my email", emails, spoken=spoken, thread=bool(result.get("thread")))
+        except Exception as error:
+            print("WhatsApp reading unavailable:", type(error).__name__, flush=True)
+            message = plain + " I couldn’t reach my reading service to tell you what " + ("they say" if len(emails) > 1 else "it says") + ". Please ask me again in a minute."
+        finally:
+            try:
+                forget_text(str(self.state_dir), status["job_id"])
+            except Exception as error:
+                print("WhatsApp reading not cleared:", type(error).__name__, flush=True)
+        return message, note
+
+    @staticmethod
+    def _agenda(events, result, spoken):
+        """His appointments, said by this program from the calendar's own fields. A link is shown in writing and only offered aloud."""
+        def one(e, day=True):
+            text = (f"{e.get('day')}, " if day else "") + (f"{e.get('at')} to {e.get('until')}" if e.get("at") else "all day") + f": {str(e.get('subject'))[:100]}"
+            if e.get("where"):
+                text += f" at {str(e['where'])[:60]}"
+            if e.get("link"):
+                text += f" ({e.get('service') or 'online'} meeting" + ("" if spoken else f": {e['link']}") + ")"
+            return text
+        if result.get("want") == "next":
+            answer = "Your next meeting is " + one(events[0]) + "."
+        else:
+            days = list(dict.fromkeys(e.get("day") for e in events))
+            answer = f"You have {len(events)} appointment{'' if len(events) == 1 else 's'}" + (f" on {days[0]}" if len(days) == 1 else "") + ". " + (
+                " ".join(one(e, day=len(days) > 1) + "." for e in events[:8])) + (f" And {len(events) - 8} more." if len(events) > 8 else "")
+        if any(e.get("link") for e in events[:8]):
+            answer += " Say “open the meeting link” and I’ll open it on your PC."
+        return answer[:1400]
 
     def send_pending(self):
         if self.transport is None:

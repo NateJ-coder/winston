@@ -169,4 +169,5 @@ canvas.signpad { display: block; width: 100%; max-width: calc(820 * var(--u)); a
 
 /* Microsoft 365: one sentence, and the full list of choices one click away. */
 .sheet .m365-sum { margin: 1em 0 .4em; color: var(--ink); }
+.sheet .m365-note { margin: 0 0 .6em; font-size: .9em; opacity: .8; }
 .sheet .m365-more summary { min-height: 44px; padding: 8px 0; cursor: pointer; font-weight: 600; }

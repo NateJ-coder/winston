@@ -633,6 +633,73 @@ class Microsoft365:
             "$orderby": "start/dateTime", "$select": "subject,start,end,location,isAllDay,isCancelled",
         }).get("value", [])
 
+    def account_for(self, *capabilities):
+        """The first signed-in mailbox he ticked one of these for, or None. A tick is his; Winston never adds one."""
+        with self.lock:
+            return next((item["mailbox"] for _, item in sorted(self.registry.items())
+                         if item.get("state") == "signed_in"
+                         and any((item.get("capabilities") or {}).get(c, {}).get("requested") for c in capabilities)), None)
+
+    def signed_in(self):
+        with self.lock:
+            return next((item["mailbox"] for _, item in sorted(self.registry.items()) if item.get("state") == "signed_in"), None)
+
+    def read_mail(self, mailbox, *, since=None, until=None, unread=False, sender="", subject="", most=5, thread=False):
+        """Emails in his inbox, newest first: who, when, about what, their words and the names of what is attached.
+        Reading leaves an unread email unread. Nothing is saved here, and an attachment's content is never fetched."""
+        from . import mailtext
+
+        token = self._token(_account_key(mailbox.casefold()), CAPABILITIES["outlook_read"]["scopes"])
+        base = "/users/" + quote(mailbox.casefold(), safe="@.")
+        fields = "id,subject,from,receivedDateTime,isRead,hasAttachments,conversationId"
+        stamp = lambda moment: moment.astimezone(__import__("datetime").timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        who = lambda row: mailtext.clean("{name} <{address}>".format(**{"name": "", "address": "", **((row.get("from") or {}).get("emailAddress") or {})}))
+        fits = lambda row: mailtext.fits({"from": who(row), "subject": row.get("subject")}, sender, subject)
+        # Graph sorts by a field only when the filter starts with it.
+        wanted = ["receivedDateTime ge " + (stamp(since) if since else "2000-01-01T00:00:00Z")]
+        if until:
+            wanted.append("receivedDateTime lt " + stamp(until))
+        if unread:
+            wanted.append("isRead eq false")
+        rows = [row for row in graph(token, base + "/mailFolders/inbox/messages", {
+            "$select": fields, "$top": "50", "$orderby": "receivedDateTime desc", "$filter": " and ".join(wanted)}).get("value", []) if fits(row)]
+        if not rows and (sender or subject) and not (since or until or unread):       # further back than the newest fifty
+            words = " ".join(f"{field}:{word}" for field, text in (("from", sender), ("subject", subject))
+                             for word in re.findall(r"[\w@.'-]+", text))
+            rows = sorted((row for row in graph(token, base + "/messages", {"$select": fields, "$top": "25", "$search": f'"{words}"'}).get("value", [])
+                           if fits(row)), key=lambda row: str(row.get("receivedDateTime")), reverse=True)
+        if thread and rows and rows[0].get("conversationId"):
+            talk = str(rows[0]["conversationId"]).replace("'", "''")
+            rows = sorted(graph(token, base + "/messages", {"$select": fields, "$top": "25", "$filter": f"conversationId eq '{talk}'"}).get("value", []),
+                          key=lambda row: str(row.get("receivedDateTime")), reverse=True)
+        out = []
+        for row in rows[:most]:
+            path = base + "/messages/" + quote(row["id"], safe="")
+            body = graph(token, path, {"$select": "body"}, prefer_text=True).get("body") or {}
+            text = body.get("content") or ""
+            names = [str(item.get("name") or "") for item in graph(token, path + "/attachments", {"$select": "name"}).get("value", [])] if row.get("hasAttachments") else []
+            out.append({"from": who(row), "at": str(row.get("receivedDateTime") or ""), "subject": row.get("subject") or "(no subject)",
+                        "unread": row.get("isRead") is False, "attachments": [n for n in names if n],
+                        "text": mailtext.plain(text) if str(body.get("contentType")).casefold() == "html" else text})
+        return out
+
+    def agenda(self, mailbox, start, end):
+        """His appointments with where they are and the link to join, when the invitation has one. The invitation's text is never read."""
+        account_id = _account_key(mailbox.casefold())
+        with self.lock:
+            asked = set((self.registry.get(account_id) or {}).get("capabilities") or {})
+        capability = "calendar_read" if "calendar_read" in asked else "calendar_write"
+        token = self._token(account_id, CAPABILITIES[capability]["scopes"])
+        ask = {"startDateTime": start.isoformat(), "endDateTime": end.isoformat(), "$top": "50", "$orderby": "start/dateTime"}
+        basic = "subject,start,end,location,isAllDay,isCancelled"
+        path = "/users/" + quote(mailbox, safe="@.") + "/calendarView"
+        try:
+            return graph(token, path, ask | {"$select": basic + ",onlineMeeting,onlineMeetingUrl,organizer"}).get("value", [])
+        except TemporaryConnectionProblem:
+            raise
+        except ConnectionProblem:                      # the plainest permission doesn't show every field
+            return graph(token, path, ask | {"$select": basic}).get("value", [])
+
     def check_one(self, mailbox=MAILBOX):
         """Pin one mailbox item per account. Repeated checks reuse its ID."""
         account_id = _account_key(mailbox.casefold())

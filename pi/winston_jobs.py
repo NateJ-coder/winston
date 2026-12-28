@@ -114,9 +114,9 @@ UNAVAILABLE_TOOLS = {
     "pdf_merge": "offline", "file_job": "proposed", "filing": "proposed",
     "task_add": "offline", "task_status": "offline", "task_due": "offline",
     "task_pin": "offline", "daily_brief": "offline", "reminders": "proposed",
-    "calendar": "proposed", "calendar_add": "proposed", "mail_saved": "offline",
+    "calendar_add": "proposed", "mail_saved": "offline",
     "contact_find": "offline", "draft_create": "offline", "draft_revise": "offline",
-    "draft_approve": "offline", "draft_discard": "offline", "outlook_read": "proposed",
+    "draft_approve": "offline", "draft_discard": "offline",
     "outlook_draft": "proposed", "away_mode": "proposed", "phone_calls": "idea",
     "lookup": "proposed", "pc_check": "proposed", "pc_repair": "proposed",
     "pi_check": "proposed", "screen_select": "idea", "conversation": "proposed",
@@ -133,6 +133,15 @@ RELEASE_TOOLS["browser_task"] = {
 RELEASE_TOOLS["preference_change"] = {
     "kind": "preference_change", "access": "note", "approval": "none",
     "inputs": {"request": ("text", True)},
+}
+# Reading only. What other people wrote comes back once, to be read to him, and forget_text() then takes it out of the record.
+RELEASE_TOOLS["outlook_read"] = {
+    "kind": "outlook_read", "access": "read", "approval": "none",
+    "inputs": {"sender": ("text", False), "subject": ("text", False), "when": ("text", False), "unread": ("text", False), "want": ("text", False)},
+}
+RELEASE_TOOLS["calendar"] = {
+    "kind": "calendar", "access": "read", "approval": "none",
+    "inputs": {"when": ("text", False), "want": ("text", False), "which": ("text", False)},
 }
 RELEASE_TOOLS["outlook_confirmed_send"] = {
     "kind": "outlook_confirmed_send", "access": "contact", "approval": "ask",
@@ -840,6 +849,18 @@ def job_status(state_dir, job_id):
         out["message"] = res.get("message")
         out["result"] = res.get("result")   # unchanged: evidence, coverage, pending, ambiguity, warnings
     return out
+
+
+def forget_text(state_dir, job_id):
+    """Take other people's words out of a finished reading job. Who each email is from, its subject and its date stay."""
+    st = State(state_dir)
+    res = st.read("results", _name(job_id, "job ID"))
+    result = (res or {}).get("result")
+    if not isinstance(result, dict) or not any("text" in item for item in result.get("emails") or [] if isinstance(item, dict)):
+        return False
+    result["emails"] = [{key: item.get(key) for key in ("from", "at", "subject")} for item in result["emails"] if isinstance(item, dict)]
+    st.replace("results", job_id, res)
+    return True
 
 
 def withdraw_job(state_dir, job_id) -> bool:

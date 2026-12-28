@@ -193,6 +193,7 @@ textarea { min-height: 0; font: 12.5px/1.4 var(--mono); resize: vertical; }
 
 /* Microsoft 365: one sentence, and the full list of choices one click away. */
 [data-m365] .m365-sum { color: var(--ink); }
+[data-m365] .m365-note { margin: 0 0 8px; font-size: .92em; opacity: .8; }
 .m365-more { margin: 0 0 6px; }
 .m365-more summary { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; color: var(--ink); }
 .m365-more[open] summary::before { transform: rotate(45deg); }
