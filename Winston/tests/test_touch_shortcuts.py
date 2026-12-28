@@ -40,6 +40,8 @@ class Cfg:
             return self.shortcuts
         if key == "mode":
             return "demo"
+        if key == "camera_checks_enabled":
+            return getattr(self, "face_check", False)
         return default
 
 
@@ -212,6 +214,7 @@ def main():
           worker.store.desktop_request(f"pi-event:{interrupt['id']}")["kind"] == "touch_interrupt"
           and worker.store.desktop_request("pi-event:event-future")["kind"] == "touch_listen_toggle")
 
+    worker.cfg.face_check = True                 # he switched the face check on for this PC
     worker._on_event(Transport(worker), {
         "id": "wake-match", "kind": "winston_wake", "at": 14,
         "payload": {"status": "match", "wake_allowed": True},
@@ -220,9 +223,17 @@ def main():
         "id": "wake-no-face", "kind": "winston_wake", "at": 15,
         "payload": {"status": "no_face", "wake_allowed": False},
     })
-    check("a fresh match wakes, while no face stays quiet and never exposes content",
+    check("a fresh match wakes, while no face is refused with the reason and never exposes content",
           worker.store.desktop_request("pi-event:wake-match")["kind"] == "touch_listen_wake"
-          and worker.store.desktop_request("pi-event:wake-no-face")["kind"] == "touch_noop")
+          and worker.store.desktop_request("pi-event:wake-no-face")["kind"] == "touch_refused"
+          and worker.store.desktop_request("pi-event:wake-no-face")["payload"]["presence"] == "no_face")
+    worker.cfg.face_check = False
+    worker._on_event(Transport(worker), {
+        "id": "wake-unasked", "kind": "winston_wake", "at": 15.5,
+        "payload": {"status": "camera_unavailable", "wake_allowed": False},
+    })
+    check("without the face check, the camera's answer never holds a tap back",
+          worker.store.desktop_request("pi-event:wake-unasked")["kind"] == "touch_listen_wake")
 
     worker._on_event(Transport(worker), {
         "id": "wake-single", "kind": "winston_wake", "at": 16,

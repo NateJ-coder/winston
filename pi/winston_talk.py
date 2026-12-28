@@ -435,6 +435,8 @@ class Talk:
         self.on_pc = say_on_pc or self._on_pc
         self.trouble = ""
         self._cuts = set()
+        # While Winston is hearing, thinking or speaking, a second small thread (pulse) keeps the PC told and acts on a tap.
+        self.busy, self._tap_lock = False, threading.RLock()
 
     # ---- what he chose on the PC
     def prefs(self) -> dict:
@@ -516,6 +518,8 @@ class Talk:
     # ---- one spoken line
     def heard(self, both, seconds):
         words = self.ears(both)
+        if not self.wanted:
+            return                               # he tapped the microphones closed while this was being worked out: unheard
         said, awake = words.get("text", "").strip(), self.clock() < self.open_until
         # when he last heard something and whether it was his name, for checking the microphones; never the words
         self.last, self._told = {"at": self.clock(), "name": bool(NAME.search(said)), "clear": words.get("status") not in ("nothing", "unsure")}, None
@@ -588,6 +592,8 @@ class Talk:
         began, filled = self.clock(), False
         while self.clock() - began < ANSWER_SECONDS:
             time.sleep(.2)
+            if not self.wanted:
+                return                           # a tap closed the microphones: the answer is on his screen, and he hears no more
             try:
                 found = self.mind.news()
             except (OSError, ValueError, KeyError):
@@ -693,21 +699,52 @@ class Talk:
             write(answer, {"id": mark, "ok": False, "error": f"that didn't work ({type(error).__name__})"})
 
     # ---- the PC's taps, and what he told the PC
-    def _asked_by_tap(self):
-        ask = read(self.jobs / "talk" / "ask.json") or {}
-        if ask.get("id") in (None, self.seen_ask):
-            return
-        self.seen_ask = ask["id"]
-        if self.clock() - ask.get("at", 0) > 15:
-            return
-        if ask.get("do") == "close" or (ask.get("do") == "toggle" and self.wanted and self.clock() < self.open_until):
-            self.open_until, self.wanted = 0, False          # off is off: he hears nothing until the next tap
-        else:
+    def _asked_by_tap(self, busy=False):
+        """A tap from the PC. `busy` is when the pulse sees it while Winston is in the middle of something: it then closes
+        at once and stops his voice, or opens without a greeting, because he is already speaking or about to."""
+        with self._tap_lock:
+            ask = read(self.jobs / "talk" / "ask.json") or {}
+            if ask.get("id") in (None, self.seen_ask):
+                return
+            self.seen_ask = ask["id"]
+            if self.clock() - ask.get("at", 0) > 15:
+                return
+            # In the middle of an answer the microphones count as open, whatever the clock says.
+            if ask.get("do") == "close" or (ask.get("do") == "toggle" and self.wanted and (busy or self.clock() < self.open_until)):
+                self.open_until, self.wanted = 0, False          # off is off: he hears nothing until the next tap
+                if busy:
+                    self.mic.closed.set()
+                    self.voice.stop()
+                return
             self.wanted = True
             self.mic.closed.clear()
             self.stay()
+        if not busy:
             self.phrase(self._greeting())
             self.stay()
+
+    def _name(self) -> str:
+        shut = bool(self.prefs().get("quiet")) or not self.wanted
+        return "closed" if shut else "lent" if self.mic.lent() else "open" if self.busy or self.clock() < self.open_until else "waiting"
+
+    def _tell(self, every=30):
+        """Tell the PC how the microphones stand, when it changes and every half minute. The PC stops trusting anything older than 90 s."""
+        told = (self._name(), self.trouble, self.mic.problem)
+        if told != getattr(self, "_told", None) or self.clock() - getattr(self, "_told_at", 0) > every:
+            self._told, self._told_at = told, self.clock()
+            self.state(told[0])
+
+    def pulse(self, over, every=.3):
+        """Runs beside the loop for as long as the service does. The loop does one thing at a time, and hearing, thinking and
+        speaking can each take many seconds; without this a tap in that time did nothing and the PC was told nothing."""
+        while not over.wait(every):
+            if not self.busy:
+                continue                         # the loop itself is quick now, and greets him when a tap opens the microphones
+            try:
+                self._asked_by_tap(busy=True)
+                self._tell()
+            except Exception as error:
+                log("Pulse stumbled:", type(error).__name__)
 
     def step(self, wait=.5):
         """One turn of the loop."""
@@ -719,19 +756,23 @@ class Talk:
         if shut != self.mic.closed.is_set():
             self.mic.closed.set() if shut else self.mic.closed.clear()
             self.mic.forget()
-        name = "closed" if shut else "lent" if self.mic.lent() else "open" if self.clock() < self.open_until else "waiting"
-        if (name, self.trouble, self.mic.problem) != getattr(self, "_told", None) or self.clock() - getattr(self, "_told_at", 0) > 30:
-            self._told, self._told_at = (name, self.trouble, self.mic.problem), self.clock()
-            self.state(name)
+        self._tell()
         line = self.mic.next(wait)
-        if line and not shut:
-            self.heard(*line)
-            return
         try:
-            for item in self.mind.news()["items"]:               # a job that finished meanwhile
-                self.speak(item)
+            items = [] if line and not shut else self.mind.news()["items"]       # a job that finished meanwhile
         except (OSError, ValueError, KeyError):
-            pass
+            items = []
+        if not items and not (line and not shut):
+            return
+        self.busy = True                                     # from here until he has his answer, the pulse answers taps and keeps the PC told
+        try:
+            if items:
+                for item in items:
+                    self.speak(item)
+            else:
+                self.heard(*line)
+        finally:
+            self.busy = False
 
 
 # ------------------------------------------------------------------ starting
@@ -793,6 +834,7 @@ def main():
                 online=second_opinion(credential("ELEVENLABS_API_KEY")))
     over = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: (over.set(), talk.voice.stop()))
+    threading.Thread(target=talk.pulse, args=(over,), name="winston-pulse", daemon=True).start()
     log("Winston is listening for his name")
     while not over.is_set():
         try:

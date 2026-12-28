@@ -179,8 +179,8 @@ def main():
         thread.start()
     for thread in threads:
         thread.join()
-    check("simultaneous desk-voice and meter requests admit only one microphone owner",
-          len(starts) == 1 and len(outcomes) == 2 and sum("error" in result for result in outcomes) == 1)
+    check("a tap never opens this PC's microphone, so it cannot collide with a microphone test",
+          len(starts) == 1 and "desk" not in starts and len(outcomes) == 2 and not any("error" in result for result in outcomes))
 
     app.cfg.set("meeting_prompt_pending", True)
     app.audio.active = False

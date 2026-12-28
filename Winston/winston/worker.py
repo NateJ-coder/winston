@@ -640,16 +640,16 @@ class Worker:
             return
         if kind == "winston_wake":
             payload = event.get("payload") or {}
+            # His face decides only when he switched the face check on for this PC. Whatever the desk unit made of its
+            # camera otherwise (none fitted, nothing set up yet, a choice left over from another PC) never blocks a tap.
             camera_requested = bool(self.cfg.get("camera_checks_enabled", False))
-            presence_ok = payload.get("wake_allowed") is True
-            if camera_requested and payload.get("status") != "match":
-                presence_ok = False
+            presence_ok = not camera_requested or (payload.get("wake_allowed") is True and payload.get("status") == "match")
             if self.touch_practice_active():
                 desktop_kind = "touch_practice"
             elif not presence_ok:
-                # Opening the microphone may need his face; closing it never does.
+                # Opening the microphone may need his face; closing it never does. A tap that is refused says why on his screen.
                 desktop_kind = ("touch_listen_off" if payload.get("wake_gesture") == "one"
-                                and self.cfg.get("listening_available", False) else "touch_noop")
+                                and self.cfg.get("listening_available", False) else "touch_refused")
             elif payload.get("wake_gesture") == "one":
                 desktop_kind = touch.ACTION_KINDS[touch.normalize_shortcuts(self.cfg.get("touch_shortcuts"))["one"]]
             else:
@@ -665,7 +665,8 @@ class Worker:
             wake_outcome = (
                 "recorded tutorial gesture" if desktop_kind == "touch_practice"
                 else "woke Winston" if presence_ok
-                else "closed the microphone" if desktop_kind == "touch_listen_off" else "stayed quiet"
+                else "closed the microphone" if desktop_kind == "touch_listen_off"
+                else f"refused, face check said {str(payload.get('status', 'unknown'))[:30]}"
             )
             self.event(
                 f"Wake event {event_id}: {wake_outcome}"

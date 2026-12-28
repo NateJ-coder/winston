@@ -228,8 +228,18 @@ def _interrupt_voice_async(socket_path):
         print(f"Voice interruption unavailable: {exc}", file=sys.stderr, flush=True)
 
 
-def _presence(provider_path: Path, *, profile: str, root: Path) -> dict:
-    if not profile:
+def camera_asked(state: Path, device: str) -> bool:
+    """Whether his PC switched the face check on. The job gate writes this down when the PC tells it (camera_sync)."""
+    try:
+        return json.loads((Path(state) / "camera-sync" / f"{device}.json").read_text(encoding="utf-8")).get("enabled") is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _presence(provider_path: Path, *, profile: str, root: Path, asked: bool = True) -> dict:
+    # Until his PC asks for the face check, a tap is never held back by the camera: not by a missing one, and not by a
+    # choice left on this Pi by an earlier test. His PC applies the same rule, so the two always agree.
+    if not profile or not asked:
         return {"enabled": False, "status": "disabled", "wake_allowed": True}
     verifier_file = provider_path / "verify.py"
     if not verifier_file.is_file():
@@ -320,7 +330,7 @@ def main():
         event = event_for_gesture(
             found, when, device=device, idle_level=resting.idle, wake=wake,
             presence=lambda: _presence(
-                args.face_provider, profile=args.face_profile, root=args.face_root
+                args.face_provider, profile=args.face_profile, root=args.face_root, asked=camera_asked(state, device)
             ),
         )
         event["payload"]["gpio"] = args.line

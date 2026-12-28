@@ -60,7 +60,7 @@ class TouchFeedbackTests(unittest.TestCase):
         self.notices = []
         self.events = []
         cfg = Config()
-        worker = SimpleNamespace(store=self.store, event=lambda *args: self.events.append(args))
+        worker = SimpleNamespace(store=self.store, event=lambda *args: self.events.append(args), desk_talk=lambda do: "closed")
         tray = SimpleNamespace(
             icon=SimpleNamespace(visible=True),
             notify=lambda message, title: self.notices.append((title, message)),
@@ -91,10 +91,9 @@ class TouchFeedbackTests(unittest.TestCase):
         self.helper._execute({"kind": "touch_listen_toggle", "payload": {}})
         reader.join(2)
         self.assertFalse(reader.is_alive())
-        inactive = self.store.desktop_requests()[0]
-        self.assertEqual(inactive["payload"], {"active": False})
-        self.helper._execute(inactive)
-        self.assertEqual(self.notices, [("Winston", "Active"), ("Winston", "Inactive")])
+        # A tap now belongs to the microphones on the desk: it closes this PC's own, if an older version left it open.
+        self.assertEqual(self.notices, [("Winston", "Active")])
+        self.assertFalse(self.helper.voice.active())
         self.assertFalse(self.app.cfg.get("listening_available"))
 
     def test_stale_notification_and_pre_welcome_feedback_are_suppressed(self):

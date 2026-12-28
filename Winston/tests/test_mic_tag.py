@@ -46,65 +46,88 @@ class Cfg(dict):
 
 
 class MicTests(unittest.TestCase):
+    """The microphones are the ones on his desk. The PC asks the desk unit, shows what it answered, and never opens its own."""
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.cfg = Cfg(welcome_complete=True, listening_available=False)
         self.phase = "idle"
-        self.stopped, self.tags, self.toasts, self.events = [], [], [], []
+        self.stopped, self.tags, self.toasts, self.events, self.notes, self.asked = [], [], [], [], [], []
         self.store = Store(Path(self.temp.name) / "state.db")
+        self.desk = "waiting"                       # how the desk unit's microphones stand; "" when it can't be reached
 
         def stop_speaking(how):
             self.stopped.append(how)
             self.phase = "stopped"
 
+        def desk_talk(do):
+            self.asked.append(do)
+            if not self.desk:
+                return ""
+            self.desk = "closed" if do == "close" or (do == "toggle" and self.desk == "open") else "open"
+            return self.desk
+
         worker = SimpleNamespace(store=self.store, event=lambda *a: self.events.append(a),
-                                 stop_speaking=stop_speaking, desk_talk=lambda do: "")
+                                 stop_speaking=stop_speaking, desk_talk=desk_talk)
         tray = SimpleNamespace(icon=SimpleNamespace(visible=True), notify=lambda *a: self.toasts.append(a))
         self.helper = DesktopHelper(SimpleNamespace(
             cfg=self.cfg, worker=worker, tray=tray, microphone_lock=threading.RLock(),
             audio=SimpleNamespace(busy=lambda: False)))
         self.voice = self.helper.voice = Voice(self.cfg)
         for name, value in (("state", lambda: SimpleNamespace(phase=self.phase, speaking=self.phase == "talking")),
-                            ("mic", lambda text: self.tags.append(text) or True)):
+                            ("mic", lambda text: self.tags.append(text) or True),
+                            ("notice", lambda title, text: self.notes.append(text) or True)):
             p = patch.object(screenoverlay, name, value)
             p.start()
             self.addCleanup(p.stop)
         self.addCleanup(self.temp.cleanup)
         self.addCleanup(self.store._db.close)
 
-    def do(self, kind):
-        self.helper._execute({"kind": kind, "payload": {}})
-        for request in reversed(self.store.desktop_requests()):
-            if request["kind"] == "listening_notification" and request["status"] == "pending":
-                self.helper._execute(request)
-                self.store.mark_desktop_request(request["id"], "done")
+    def do(self, kind, **payload):
+        self.helper._execute({"kind": kind, "payload": payload})
 
-    def tap(self):
-        self.do("touch_interrupt")
-        self.do("touch_listen_toggle")
+    def test_taps_alternate_on_the_desk_microphones(self):
+        for expected in ("Mic on", "Mic off", "Mic on"):
+            self.do("touch_listen_toggle")
+            self.assertEqual(self.tags[-1], expected)
+        self.assertEqual(self.asked, ["toggle"] * 3)
+        self.assertTrue(self.cfg["listening_available"])
+        self.assertFalse(self.voice.on)             # this PC's own microphone was never opened
+        self.assertEqual((self.notes, self.toasts), ([], []))
 
-    def test_taps_alternate(self):
-        self.tap()
-        self.assertTrue(self.voice.on)
-        self.tap()
+    def test_when_the_desk_unit_cannot_be_reached_he_is_told_so_and_the_pc_microphone_stays_shut(self):
+        self.desk = ""
+        for kind in ("touch_listen_toggle", "touch_listen_wake", "touch_listen_off"):
+            self.do(kind)
+        self.assertEqual(self.notes, ["I can’t reach my microphones on the desk just now."] * 3)
+        self.assertEqual(self.tags, [])             # never "Mic not available", and never a guess at "Mic on"
         self.assertFalse(self.voice.on)
-        self.assertEqual(self.tags, ["Mic off"])     # "Mic on" comes from the recognizer once it is ready
-        self.tap()
-        self.assertTrue(self.voice.on)
-        self.assertEqual((self.stopped, self.toasts), ([], []))
+        self.assertFalse(self.cfg["listening_available"])
+        self.assertEqual(self.store.desktop_requests(), [])
+        with patch.object(screenoverlay, "notice", return_value=None):      # the card can't be shown: a Windows notification instead
+            self.do("touch_listen_toggle")
+        self.assertEqual(self.toasts, [("I can’t reach my microphones on the desk just now.", "Winston")])
 
-    def test_tap_while_talking_stops_him_and_closes_the_mic(self):
-        for mic_open in (True, False):
-            for order in (("touch_interrupt", "touch_listen_toggle"), ("touch_listen_toggle", "touch_interrupt")):
-                with self.subTest(mic_open=mic_open, order=order):
-                    self.voice.start() if mic_open else self.voice.stop()
-                    self.phase, self.tags[:], self.stopped[:] = "talking", [], []
-                    for kind in order:
-                        self.do(kind)
-                    self.assertFalse(self.voice.on)
-                    self.assertEqual((self.stopped, self.tags), (["tap"], ["Mic off"]))
-                    self.tap()
-                    self.assertTrue(self.voice.on, "the next tap opens it again")
+    def test_a_quiet_close_says_nothing(self):
+        self.desk = "open"
+        self.do("touch_listen_off", quietly=True)
+        self.desk = ""
+        self.do("touch_listen_off", quietly=True)
+        self.assertEqual((self.tags, self.notes, self.asked), ([], [], ["close", "close"]))
+
+    def test_a_pc_microphone_left_open_by_an_older_version_is_closed(self):
+        self.voice.start()
+        self.do("touch_listen_toggle")
+        self.assertFalse(self.voice.on)
+        self.assertEqual(self.tags, ["Mic on"])
+
+    def test_a_meeting_question_comes_first_and_says_so(self):
+        self.cfg["meeting_prompt_pending"] = True
+        with self.assertRaises(Exception):
+            self.do("touch_listen_wake")
+        self.assertEqual((self.asked, self.notes), ([], ["Finish the meeting question first, then tap me again."]))
+        self.do("touch_listen_off")                 # closing is always allowed
+        self.assertEqual(self.asked, ["close"])
 
     def test_a_tap_left_over_from_last_time_is_not_replayed(self):
         for name, status in (("a", "pending"), ("b", "running"), ("c", "retry")):
@@ -116,33 +139,41 @@ class MicTests(unittest.TestCase):
         self.assertEqual(self.store.next_desktop_request()["id"], "note")
         self.assertEqual({self.store.desktop_request(n)["status"] for n in "abc"}, {"failed"})
 
-    def test_off_never_opens(self):
-        self.do("touch_listen_off")
-        self.assertFalse(self.voice.on)
-        self.voice.start()
-        self.do("touch_listen_off")
-        self.assertFalse(self.voice.on)
-
     def test_words_and_fallback(self):
         self.cfg["listening_available"] = True
         self.helper._execute({"kind": "listening_notification", "payload": {"active": True}})
-        self.cfg["listening_available"] = False
-        self.helper._execute({"kind": "listening_notification", "payload": {"unavailable": True}})
-        self.assertEqual(self.tags, ["Mic on", "Mic not available"])
+        self.assertEqual(self.tags, ["Mic on"])
         with patch.object(screenoverlay, "mic", return_value=False):
+            self.cfg["listening_available"] = False
             self.helper._execute({"kind": "listening_notification", "payload": {"active": False}})
         self.assertEqual(self.toasts, [("Inactive", "Winston")])
 
+    # ---- the face check
+    def wake(self, name, checks, listening=False, **payload):
+        self.cfg["listening_available"] = listening
+        fake = SimpleNamespace(cfg=Cfg(self.cfg, camera_checks_enabled=checks), store=self.store, event=lambda *a: self.events.append(a),
+                               touch_practice_active=lambda: False)
+        Worker._on_event(fake, SimpleNamespace(request=lambda *a, **k: {}), {"id": name, "kind": "winston_wake", "payload": payload})
+        return self.store.desktop_request(f"pi-event:{name}")
+
+    def test_the_camera_never_blocks_a_tap_unless_he_switched_the_face_check_on(self):
+        for at, status in enumerate(("no_face", "camera_unavailable", "no_match", "inconclusive", "disabled")):
+            asked = self.wake(f"off-{at}", False, status=status, wake_allowed=status == "disabled", wake_gesture="one")
+            self.assertEqual(asked["kind"], "touch_listen_toggle", status)
+        self.assertEqual(self.wake("off-two", False, status="camera_unavailable", wake_allowed=False, wake_gesture="two")["kind"], "touch_listen_wake")
+
+    def test_with_the_face_check_on_a_refused_tap_says_why(self):
+        self.assertEqual(self.wake("match", True, status="match", wake_allowed=True, wake_gesture="one")["kind"], "touch_listen_toggle")
+        for status, words in (("no_match", "couldn’t see that it was you"), ("camera_unavailable", "camera isn’t working"), ("disabled", "hasn’t picked that up yet"),
+                              ("something new", "couldn’t see that it was you")):
+            request = self.wake(f"on-{status}", True, status=status, wake_allowed=status == "disabled", wake_gesture="one")
+            self.assertEqual((request["kind"], request["payload"]["presence"]), ("touch_refused", status))
+            self.helper._execute(request)
+            self.assertIn(words, self.notes[-1])
+        self.assertEqual(self.asked, [])            # refused: the microphones were not touched
+
     def test_closing_needs_no_face(self):
-        for open_now, expected in ((True, "touch_listen_off"), (False, "touch_noop")):
-            self.cfg["listening_available"] = open_now
-            fake = SimpleNamespace(cfg=self.cfg, store=self.store, event=lambda *a: None,
-                                   touch_practice_active=lambda: False)
-            name = f"wake-{open_now}"
-            Worker._on_event(fake, SimpleNamespace(request=lambda *a, **k: {}), {
-                "id": name, "kind": "winston_wake",
-                "payload": {"status": "no_face", "wake_allowed": False, "wake_gesture": "one"}})
-            self.assertEqual(self.store.desktop_request(f"pi-event:{name}")["kind"], expected)
+        self.assertEqual(self.wake("close", True, listening=True, status="no_face", wake_allowed=False, wake_gesture="one")["kind"], "touch_listen_off")
 
 
 class TagTests(unittest.TestCase):

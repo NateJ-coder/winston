@@ -480,5 +480,135 @@ class Installing(unittest.TestCase):
             self.installer.apply()
 
 
+class WhileBusy(unittest.TestCase):
+    """A tap and the PC's view of the microphones must not wait for Winston to finish what he is doing."""
+    setUp, prefs = Desk.setUp, Desk.prefs
+
+    def tap(self, do):
+        (self.jobs / "talk" / "ask.json").write_text(json.dumps({"id": os.urandom(8).hex(), "do": do, "at": self.clock()}))
+
+    def state(self):
+        return json.loads((self.jobs / "talk" / "state.json").read_text())
+
+    def busy_with(self, during):
+        """He says something; while Winston is working out the words, `during` runs, the way the pulse would."""
+        self.prefs()
+        self.words = {"status": "heard", "text": "Winston, what is the levy at Azores?"}
+        real = self.talk.ears
+
+        def slow(both):
+            during()
+            return real(both)
+        self.talk.ears = slow
+        self.mic.next.return_value = (np.zeros(16000, dtype="float32"), 1.0)
+        self.talk.step(0)
+
+    def test_the_pc_is_kept_told_while_he_is_busy(self):
+        seen = []
+
+        def during():
+            self.clock.now += 200                         # a long answer: the PC gives up on anything older than 90 seconds
+            self.talk._asked_by_tap(busy=True)
+            self.talk._tell()
+            seen.append(self.state())
+        self.answers = ["It is nine hundred rand."]
+        self.busy_with(during)
+        self.assertEqual(seen[0]["state"], "open")
+        self.assertGreater(seen[0]["at"], NOON + 199)
+        self.assertEqual(self.said[-1], "It is nine hundred rand.")
+
+    def test_a_tap_while_he_is_busy_closes_the_microphones_at_once_and_stops_his_voice(self):
+        def during():
+            self.tap("toggle")
+            self.talk._asked_by_tap(busy=True)
+            self.talk._tell()
+            self.assertEqual(self.state()["state"], "closed")
+        self.answers = ["It is nine hundred rand."]
+        self.busy_with(during)
+        self.assertTrue(self.mic.closed.is_set())
+        self.voice.stop.assert_called()
+        self.assertEqual(self.said, [])                   # what he said as he tapped is dropped, unheard
+        self.mind.say.assert_not_called()
+        self.mic.next.return_value = None
+        self.tap("toggle")                                # and the next tap opens them again, with a greeting
+        self.talk.step(0)
+        self.assertFalse(self.mic.closed.is_set())
+        self.assertEqual(self.state()["state"], "open")
+        self.assertEqual(len(self.said), 1)
+
+    def test_a_tap_during_the_wait_for_an_answer_ends_it(self):
+        self.prefs()
+        self.words = {"status": "heard", "text": "Winston, what is the levy at Azores?"}
+        self.mic.next.return_value = (np.zeros(16000, dtype="float32"), 1.0)
+        polls = []
+
+        def news():
+            polls.append(1)
+            if len(polls) == 3:
+                self.tap("close")
+                self.talk._asked_by_tap(busy=True)
+            return {"items": [], "last": 1}
+        self.mind.news.side_effect = news
+        self.talk.step(0)
+        self.assertLess(len(polls), 6)
+        self.assertFalse(self.talk.wanted)
+        self.assertFalse(self.talk.busy)
+
+    def test_the_pulse_runs_only_while_he_is_busy_and_survives_a_stumble(self):
+        over, calls = threading.Event(), []
+        with patch.object(self.talk, "_asked_by_tap", side_effect=lambda busy=False: calls.append(busy) or (_ for _ in ()).throw(OSError("disk"))), \
+                patch.object(t, "log"):
+            worker = threading.Thread(target=self.talk.pulse, args=(over, .01), daemon=True)
+            worker.start()
+            threading.Event().wait(.08)
+            self.assertEqual(calls, [])                   # idle: the loop itself handles taps, with the greeting
+            self.talk.busy = True
+            threading.Event().wait(.15)
+            over.set()
+            worker.join(2)
+        self.assertGreater(len(calls), 2)
+        self.assertTrue(all(calls))
+        self.assertFalse(worker.is_alive())
+
+
+class FaceCheckOnThePi(unittest.TestCase):
+    """The desk unit holds a tap back for the camera only when his PC switched the face check on."""
+
+    def setUp(self):
+        import winston_touch
+        self.touch = winston_touch
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.state = Path(tmp.name)
+
+    def choice(self, **record):
+        (self.state / "camera-sync").mkdir(exist_ok=True)
+        (self.state / "camera-sync" / "pc.json").write_text(json.dumps({"device": "pc", "revision": 3, **record}))
+
+    def test_the_pc_decides_whether_the_camera_is_asked(self):
+        self.assertFalse(self.touch.camera_asked(self.state, "pc"))         # nothing chosen yet, as before Welcome is finished
+        self.choice(enabled=False)
+        self.assertFalse(self.touch.camera_asked(self.state, "pc"))
+        self.choice(enabled=True)
+        self.assertTrue(self.touch.camera_asked(self.state, "pc"))
+        self.assertFalse(self.touch.camera_asked(self.state, "another-pc"))
+        (self.state / "camera-sync" / "pc.json").write_text("not json")
+        self.assertFalse(self.touch.camera_asked(self.state, "pc"))
+
+    def test_a_missing_camera_holds_nothing_back_until_he_asks_for_the_check(self):
+        nothing = self.state / "no-verifier-here"
+        allowed = self.touch._presence(nothing, profile="craig", root=self.state, asked=False)
+        self.assertEqual(allowed, {"enabled": False, "status": "disabled", "wake_allowed": True})
+        refused = self.touch._presence(nothing, profile="craig", root=self.state, asked=True)
+        self.assertEqual((refused["status"], refused["wake_allowed"]), ("camera_unavailable", False))
+
+    def test_an_allowed_tap_wakes_the_pi_so_the_next_tap_is_an_ordinary_one(self):
+        wake = self.touch.WakeBoundary(900)
+        first = self.touch.event_for_gesture("one", 100, device="pc", idle_level=1, wake=wake,
+                                             presence=lambda: self.touch._presence(self.state / "none", profile="craig", root=self.state, asked=False))
+        second = self.touch.event_for_gesture("one", 105, device="pc", idle_level=1, wake=wake, presence=lambda: self.fail("asked again"))
+        self.assertEqual((first["kind"], first["payload"]["wake_allowed"], second["kind"]), ("winston_wake", True, "touch_pressed"))
+
+
 if __name__ == "__main__":
     unittest.main()
