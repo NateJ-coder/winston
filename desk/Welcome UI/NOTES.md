@@ -64,3 +64,17 @@ Lanham's description of South African English in the Dictionary of South African
 Numbers are compared as digits (`plain` in `pi/winston_voiceid.py`), so "unit 12" for "unit twelve" is not counted as
 wrong. Each line stays under about 16 words, because Winston listens for 9 seconds at most. `pi/bench.py` (the Pi tester)
 uses five of the same lines.
+
+## Added 28 December 2026
+
+- **Anything I should know?** (`about`, after his day). Four lines say how Winston works to begin with; a box takes his own words
+  (at most 1200 characters). They are saved with his other choices, shown in Settings under "In your words", and given to Claude on
+  the PC, at the desk and on WhatsApp as his wishes about manner and attention. They can't unlock anything.
+- **A voice he describes** (in the manner step). He types what he would like; Claude writes one description from those words alone
+  (never naming a real person or character); the desk unit asks ElevenLabs for samples; they appear at the end of the voice list.
+  Only the one he has chosen when he continues is kept as a voice. Three tries a day. The six ready-made voices are made once on the
+  desk unit from the Pi tester (option v), and are the list he starts with. The key never leaves the talking program on the Pi.
+- **Sign here, once** (`signature`, before "If something goes wrong"). Up to three tries on the pen pad, he keeps one. The picture
+  goes to this PC only and is locked by Windows to his account (`Winston/winston/signature.py`). It comes out only straight after a
+  fresh Windows Hello check. Putting it on a document is not built yet. Settings shows it and can delete it.
+
