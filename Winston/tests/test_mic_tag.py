@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -121,13 +122,28 @@ class MicTests(unittest.TestCase):
         self.assertFalse(self.voice.on)
         self.assertEqual(self.tags, ["Mic on"])
 
-    def test_a_meeting_question_comes_first_and_says_so(self):
-        self.cfg["meeting_prompt_pending"] = True
+    def test_a_meeting_question_just_asked_comes_first_and_says_so(self):
+        self.do("meeting_prompt")
+        self.assertTrue(self.cfg["meeting_prompt_pending"])
+        self.assertIn("Shall I record this meeting?", self.notes[-1], "the question is put where he is looking")
+        self.notes.clear()
         with self.assertRaises(Exception):
             self.do("touch_listen_wake")
-        self.assertEqual((self.asked, self.notes), ([], ["Finish the meeting question first, then tap me again."]))
+        self.assertEqual((self.asked, self.notes), ([], ["I’m waiting for your answer about recording the meeting. Answer it at the top of my Settings window, or tap me again in a minute."]))
+        self.assertEqual(self.tags, [], "never “Mic not available”")
         self.do("touch_listen_off")                 # closing is always allowed
         self.assertEqual(self.asked, ["close"])
+
+    def test_a_meeting_question_nobody_answered_never_keeps_the_microphones_shut(self):
+        # As on his PC on 28 December: a question left pending from days before made every tap fail.
+        for left in ({"meeting_prompt_pending": True}, {"meeting_prompt_pending": True, "meeting_prompt_at": time.time() - 61},
+                     {"meeting_recording": True}, {"meeting_recording": True, "meeting_prompt_pending": True, "meeting_prompt_at": 5}):
+            self.cfg.update({"meeting_prompt_pending": False, "meeting_recording": False, "meeting_prompt_at": 0, **left})
+            self.asked.clear(), self.tags.clear(), self.notes.clear()
+            self.desk = "waiting"
+            self.do("touch_listen_toggle")
+            self.assertEqual((self.asked, self.tags, self.notes), (["toggle"], ["Mic on"], []), left)
+            self.assertFalse(self.cfg["meeting_prompt_pending"] or self.cfg["meeting_recording"], left)
 
     def test_a_tap_left_over_from_last_time_is_not_replayed(self):
         for name, status in (("a", "pending"), ("b", "running"), ("c", "retry")):

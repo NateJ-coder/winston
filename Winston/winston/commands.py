@@ -43,6 +43,7 @@ PATTERNS = {name: re.compile(pattern) for name, pattern in {
     "today": r"(?:(?:open|show)(?: me)? )?(?:today|my day|(?:my |the )?briefing)|what'?s next",
     "look": r"look(?: at (?:this|that|my screen|the screen))?|(?:select|show you)(?: (?:my |the )?screen| part of my screen)?|screen|what'?s this|explain this",
     "meeting": r"(?:record )?(?:this |the |a )?meeting|record(?: this)?|take minutes",
+    "setting": r"(?:yes,? )?(?:please )?(?:open|show)(?: me)? (?:that|the|this|my) settings?(?: for me)?|(?:open|show)(?: me)?(?: your| my)? settings",
     "one": r"(?:one|1|single) taps?|tap(?: once)?",
     "two": r"(?:two|2|double) taps?|double-tap|tap twice",
     "three": r"(?:three|3|triple) taps?|tap three times",
@@ -144,6 +145,9 @@ def run(app, name: str, said: dict | None = None) -> str:
     elif name == "bar":
         open_bar(app)
         return ""
+    elif name == "setting":
+        from . import settingshelp
+        text = settingshelp.open_last(app)
     else:
         _queue(app, KINDS[name])
         return ""                                              # the microphone, Today and the screen show themselves

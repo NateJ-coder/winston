@@ -2,7 +2,7 @@
 // Settings. Today (desk/index.html) has his day, Winston's questions and Winston's work.
 (() => {
   const hashToken = new URLSearchParams(location.hash.slice(1)).get("t");
-  const wanted = hashToken ? "" : location.hash.slice(1);          // "/#files" opens that setting
+  const wanted = hashToken ? (new URLSearchParams(location.hash.slice(1)).get("open") || "") : location.hash.slice(1);          // "/#files" opens that setting
   if (hashToken) { sessionStorage.setItem("winston-token", hashToken); history.replaceState(null, "", "/" + location.search); }
   const token = sessionStorage.getItem("winston-token") || "";
   const $ = (id) => document.getElementById(id);
@@ -93,7 +93,9 @@
     const field = row.kind === "text" ? `<input type="text" maxlength="40" id="${id}" data-like="${row.key}" value="${esc(row.value)}">`
       : row.kind === "time" ? `<input type="time" id="${id}" data-like="${row.key}" value="${esc(row.value)}">`
         : `<select id="${id}" data-like="${row.key}">${row.value === "" ? `<option value="">Choose one</option>` : ""}${row.choices.map((c) => `<option value="${esc(c.value)}" ${c.value === row.value ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select>`;
-    return `<label class="like" for="${id}">${words}${field}</label>`;
+    // A voice can be heard before it is chosen: one short line through the speaker on his desk.
+    const listen = row.kind === "voice" ? `<div class="like listen"><span></span><span><button type="button" class="text-button" id="voiceListen" data-voice-listen="${id}">Listen</button> <em id="voiceHeard" role="status"></em></span></div>` : "";
+    return `<label class="like" for="${id}">${words}${field}</label>${listen}`;
   }
   async function likes() {
     let p;
@@ -118,6 +120,32 @@
     for (const pick of result.choices || []) add(pick.label, async () => { const d = await act("preference-set", { key: pick.key, value: pick.value }); if (d) said({ said: "Done. " + d.said, undo: d.changed }); likes(); });
     if (result.undo) add("Undo", async () => { const d = await act("preference-undo"); if (d) said(d); likes(); });
   }
+  // The microphones on his desk: ask how they stand, or switch them as a tap would.
+  for (const [id, body] of [["deskMicCheck", {}], ["deskMicToggle", { do: "toggle" }]]) $(id).onclick = async () => {
+    $("deskMicSaid").textContent = "Asking my desk unit…";
+    try { const d = await api("desk-microphones", body); $("deskMicSaid").textContent = d.said; }
+    catch { $("deskMicSaid").textContent = "I can’t reach my microphones on the desk just now."; }
+    refresh();
+  };
+  let listening = 0;
+  document.addEventListener("click", async (e) => {
+    const listen = e.target.closest?.("[data-voice-listen]");
+    if (!listen) return;
+    const voice = $(listen.dataset.voiceListen)?.value, note = $("voiceHeard"), turn = ++listening;
+    if (!voice) { note.textContent = "Choose a voice first."; return; }
+    listen.textContent = "Playing…";
+    note.textContent = "";
+    try { await api("voice-stop", {}); } catch { /* nothing was playing, or the desk unit is away: the next call says so */ }
+    try {
+      await api("voice-preview", { voice });
+      if (turn === listening && listen.isConnected) listen.textContent = "Listen again";
+    } catch {
+      if (turn !== listening) return;                 // he pressed again meanwhile; that press speaks for itself
+      const button = $("voiceListen") || listen;
+      button.textContent = "Try again";
+      ($("voiceHeard") || note).textContent = "I can’t reach my speaker just now.";
+    }
+  });
   document.addEventListener("click", async (e) => {
     const again = e.target.closest?.("[data-voice-again]");
     if (!again) return;
@@ -268,13 +296,12 @@
   $("tubeTag").className = "tag " + (s.capabilities.youtube_key_saved ? "ok" : "warn");
   $("tubeForget").hidden = !s.capabilities.youtube_key_saved;
     const mic = s.microphone || {};
-    now("micNow", mic.mode === "pinned" ? (mic.configured_device?.available ? mic.configured_device.name : "Not plugged in")
-      : mic.default_device?.name || "None found", mic.mode === "pinned" && !mic.configured_device?.available ? "attention" : "");
+    now("micNow", s.touch?.listening_available ? "On" : "Off, or not reached");
     document.documentElement.style.zoom = { large: 1.15, larger: 1.3 }[s.text_size] || "";
     $("keysTaken").hidden = !s.keys_taken?.length;
     $("keysTaken").textContent = s.keys_taken?.length ? `Another program already uses ${s.keys_taken.join(" and ")}. Please choose something else.` : "";
     $("meetingActions").hidden = !s.touch?.meeting_prompt_pending;
-    if (s.touch?.meeting_prompt_pending) { $("taps").open = true; $("meetingStatus").textContent = "Begin recording this meeting? Nothing has been recorded."; }
+    if (s.touch?.meeting_prompt_pending) $("meetingStatus").textContent = "Begin recording this meeting? Nothing has been recorded. If you leave this, I’ll drop the question in a minute.";
 
     const camera = s.camera || {}, status = camera.pi_status || "off", waiting = String(status).startsWith("pending");
     $("cameraChecks").checked = !!camera.requested;
