@@ -225,8 +225,7 @@ def run(job_id: str, params: dict, ctx) -> dict:
     msg.set_content(
         f"Dear {first},\n\n"
         f"Please find attached the final financial statements for Unit {unit}, {building}, "
-        f"for {which}" + (", combined into a single PDF in year order.\n\n" if len(years) > 1 else ".\n\n") +
-        f"Kind regards,\n{sender['name']}\n")
+        f"for {which}" + (", combined into a single PDF in year order.\n" if len(years) > 1 else ".\n"))   # no closing: the mail server signs it
     msg.add_attachment(merged.read_bytes(), maintype="application", subtype="pdf", filename=attach_name)
     draft_name = f"Unit {unit} {building} - {years[0]}-{years[-1]} financials - DRAFT.eml"
     draft = partial / draft_name

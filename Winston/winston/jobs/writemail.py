@@ -30,7 +30,10 @@ FRESH = 12 * 3600                    # his PC may have been asleep; after this h
 SECONDS_TO_STOP = 8
 ADDRESS = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
 GREETING = re.compile(r"^(?:dear|hi|hello|hey|good (?:morning|afternoon|evening|day)|morning|afternoon)\b", re.I)
-SIGNED = re.compile(r"(?:^|\n)\s*(?:kind |warm |best )?(?:regards|wishes|sincerely|yours \w+|thanks|thank you|cheers),?\s*(?:\n.*)?$", re.I)
+# A closing line and the name under it. Winston never writes one: the office's mail server adds "Kind Regards", his name and the
+# rest of his signature to everything he sends (CodeTwo, which Nathan looks after), so one written here would be there twice.
+SIGNED = re.compile(r"(?:\n|(?<=[.!?])[ \t])\s*(?:(?:kind|warm|best|with)\s+)*(?:regards|wishes|sincerely|yours \w+|cheers)[,.]?"
+                    r"(?:[ \t]+[A-Z][\w'-]*){0,3}[.]?\s*(?:\n[^\n]{0,60})?\s*$", re.I)
 
 
 class Unknown(Exception):
@@ -99,15 +102,14 @@ def people(text) -> list[tuple[str, str]]:
 
 # ------------------------------------------------------------------ what it says
 def compose(message: str, first: str, name: str) -> str:
-    """His own words, with a greeting and his name when he didn't say them himself."""
+    """His own words, with a greeting when he didn't say one, and no closing line or name: the mail server signs it."""
     text = "\n".join(" ".join(line.split()) for line in message.strip().splitlines())
+    text = SIGNED.sub("", text).rstrip() or text
     text = text[:1].upper() + text[1:]
     if text[-1:].isalnum() and "\n" not in text:
         text += "."
     if not GREETING.match(text):
         text = (f"Dear {first},\n\n" if first else "Good day,\n\n") + text
-    if not SIGNED.search(text):
-        text += "\n\nKind regards," + (f"\n{name}" if name else "")
     return text + "\n"
 
 

@@ -32,7 +32,7 @@ OPERATOR = [
     tool("write_email", "Write any other email for him, whether he says draft or send: Winston reads that word himself. "
          "Ask who it is for, or what to say, when he hasn't said. Write only what he told you; never add facts, promises or dates.",
          to="The people it is for, by the names he used, with their address placeholder if he gave one",
-         subject="A short subject", message="The whole email in his voice: a greeting, his message in plain, polite words, and Kind regards"),
+         subject="A short subject", message="The email in his voice: a greeting and his message in plain, polite words. End on the last sentence: no closing line, name or signature, because his signature is added when it is sent"),
     tool("look_up_online", "Search the public web for a fact, price, rate, law, rule, news or anything current. Never for his files, "
          "emails, owners, tenants or units: a private name or number may not be in the question.",
          question="One complete question that makes sense by itself, with the subject carried over from recent turns"),

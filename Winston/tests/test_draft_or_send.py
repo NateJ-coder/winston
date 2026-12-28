@@ -149,7 +149,12 @@ class Writing(unittest.TestCase):
 
     def test_it_reads_like_a_letter(self):
         out = self.write("job-a")
-        self.assertEqual(out["body"].replace("\r\n", "\n"), "Dear Antonio,\n\nThe plumber comes on Friday.\n\nKind regards,\nCraige\n")
+        self.assertEqual(out["body"].replace("\r\n", "\n"), "Dear Antonio,\n\nThe plumber comes on Friday.\n")
+        from winston.jobs import writemail
+        for said in ("the plumber comes on Friday. Kind regards, Craige", "The plumber comes on Friday.\n\nKind Regards\nCraige", "The plumber comes on Friday.\nRegards,"):
+            self.assertEqual(writemail.compose(said, "Antonio", "Craige").count("egards"), 0, said)
+        self.assertEqual(writemail.compose("Many thanks for the quote.\n\nThanks", "Antonio", "Craige"), "Dear Antonio,\n\nMany thanks for the quote.\n\nThanks\n",
+                         "his own thanks is his message, not a signature")
         self.assertEqual((out["subject"], out["recipient"]), ("The plumber comes on Friday", "antonio@example.invalid"))
         self.assertTrue(Path(out["draft_file"]).is_file())
         kept = self.write("job-b", message="Hi Tony,\n\nSee you Friday.\n\nThanks,\nCraige")
