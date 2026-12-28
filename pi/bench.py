@@ -492,6 +492,99 @@ def background():
     return all(results.values())
 
 
+# ------------------------------------------------------------------ x: everything that can be tried in silence, changing nothing
+PIPER_ROOT = Path(os.environ.get("WINSTON_PIPER_DIR", "/var/lib/winston/piper"))
+PRACTICE_LINE = "Sixty tenants sent their rent to the bank, but six bills are still pending."
+
+
+def result(tool, route, status, detail=""):
+    """One line Nathan's laptop gathers into the overnight report: PASS, NOT READY, FAIL or SKIPPED."""
+    say(f"RESULT|{tool}|{route}|{status}|{str(detail)[:240]}")
+
+
+def piper_sound(line=PRACTICE_LINE, root=None, run=subprocess.run):
+    """Piper says the line into memory, never a speaker: (samples as bytes, sample rate), or raises."""
+    root = Path(root or PIPER_ROOT)
+    rate = int(((read(root / "voice.onnx.json") or {}).get("audio") or {}).get("sample_rate", 0))
+    made = run([str(root / ".venv" / "bin" / "python"), "-m", "piper", "--model", str(root / "voice.onnx"), "--output-raw"],
+               input=line.encode(), capture_output=True, timeout=90)
+    if made.returncode or not made.stdout or not rate:
+        raise RuntimeError((made.stderr or b"no sound came out").decode("utf-8", "replace")[-160:])
+    return made.stdout, rate
+
+
+def exercise():
+    """Every part that can be tried with nobody there and no sound, changing nothing. Asking him a question is left out on
+    purpose: he would answer out loud and act on it."""
+    good = True
+    for name in SERVICES:
+        now = shell("systemctl", "is-active", name) or "unknown"
+        result("service " + name, "desk unit", "PASS" if now == "active" else "FAIL", now)
+        good = good and now == "active"
+    heat = re.search(r"([\d.]+)", shell("vcgencmd", "measure_temp") or "")
+    result("heat", "desk unit", "PASS" if heat and float(heat[1]) < 65 else "NOT READY", (heat[1] + " C") if heat else "unknown")
+    state = read(JOBS / "talk" / "state.json") or {}
+    age = time.time() - state.get("at", 0)
+    result("desk microphones", "tap and voice", "PASS" if state and age < 90 and state.get("state") != "off" and not state.get("mic") else "FAIL",
+           f"{state.get('state', 'no state')}, told {age:.0f} s ago" + (f", {state['mic']}" if state.get("mic") else ""))
+    trouble = str(state.get("voice") or "")
+    result("his own voice (ElevenLabs)", "voice", "NOT READY" if trouble else "PASS", trouble or "no trouble reported; not spoken, it is night")
+    try:
+        fine = way_in()
+        result("WhatsApp's way in", "WhatsApp", "PASS" if fine else "FAIL", "the gateway answers here and from outside" if fine else "see the lines above")
+    except Exception as error:
+        result("WhatsApp's way in", "WhatsApp", "FAIL", type(error).__name__)
+    ready, why = camera_ready([os.environ["WINSTON_FACE_ROOT"]] if os.environ.get("WINSTON_FACE_ROOT") else FACE_ROOTS)
+    result("camera for Welcome and taps", "face", "PASS" if ready else "NOT READY", why or "program, models, OpenCV and a camera are here")
+    if ready:
+        try:
+            seen = hardware("camera")
+            result("camera opens", "face", "PASS" if seen else "FAIL", "opened and closed, no picture kept" if seen else "see the lines above")
+        except Exception as error:
+            result("camera opens", "face", "FAIL", f"{type(error).__name__}: {error}")
+    sound = None
+    try:
+        if not (PIPER_ROOT / "voice.onnx").is_file():
+            result("Piper, the stand-in voice", "voice", "NOT READY", "her voice file is not on this desk unit (the update installs it)")
+        else:
+            began = time.time()
+            sound = piper_sound()
+            result("Piper, the stand-in voice", "voice", "PASS", f"{len(sound[0]) / 2 / sound[1]:.1f} s of speech made in {time.time() - began:.1f} s, not played")
+    except PermissionError:
+        result("Piper, the stand-in voice", "voice", "SKIPPED", "this account may not read her folder")
+    except Exception as error:
+        result("Piper, the stand-in voice", "voice", "FAIL", f"{type(error).__name__}: {error}")
+    if sound:
+        try:
+            import numpy as np
+            import winston_ears
+            samples = np.frombuffer(sound[0], dtype="<i2").astype("float32") / 32768
+            wanted = int(len(samples) * 16000 / sound[1])
+            samples = np.interp(np.linspace(0, len(samples) - 1, wanted), np.arange(len(samples)), samples).astype("float32")
+            began = time.time()
+            heard = winston_ears.Ears().words(samples)
+            marks = score(PRACTICE_LINE, heard["text"])
+            result("speech to words (Whisper)", "voice", "PASS" if marks >= 70 else "FAIL", f"{marks}% of Piper's practice sentence right in {time.time() - began:.1f} s")
+        except Exception as error:
+            result("speech to words (Whisper)", "voice", "FAIL", f"{type(error).__name__}: {error}")
+    else:
+        result("speech to words (Whisper)", "voice", "SKIPPED", "needs Piper's practice sentence")
+    try:
+        fine = local_model()
+        result("local model (Qwen)", "all routes", "PASS" if fine else "FAIL", "see the lines above")
+    except Exception as error:
+        result("local model (Qwen)", "all routes", "FAIL", f"{type(error).__name__}: {error}")
+    try:
+        fine = about_him()
+        result("newest version and no failed services", "desk unit", "PASS" if fine else "FAIL", "see the lines above")
+    except Exception as error:
+        result("newest version and no failed services", "desk unit", "FAIL", type(error).__name__)
+    result("Claude answering, and what he does with a request", "voice, typed, WhatsApp", "SKIPPED",
+           "asking him for real makes him speak and act; the silent rehearsal comes with build four")
+    return good
+
+
+
 # ------------------------------------------------------------------ 7
 def live(seconds=1800):
     """Follows him while Nathan uses him: what the services report, what he is doing, and what he answers at the desk."""
@@ -540,7 +633,8 @@ TESTS = {"1": ("Is everything running, and is there a speaker", health), "2": ("
          "8": ("Whisper against ElevenLabs, on the same sentences", compare),
          "9": ("The touch pad", lambda: hardware("touch")), "0": ("The webcam", lambda: hardware("camera")),
          "v": ("Make the six voices he chooses from (ElevenLabs)", make_voices),
-         "b": ("Everything that needs nobody, in the background", background)}
+         "b": ("Everything that needs nobody, in the background", background),
+         "x": ("Everything that can be tried in silence, changing nothing", exercise)}
 
 
 def run(which) -> bool:
