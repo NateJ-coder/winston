@@ -728,6 +728,40 @@ class App:
             cfg.set_root("sample", Path(p).name, p)
             w.event(f"Documents folder set to “{Path(p).name}”")
             w.wake.set()
+        elif name in ("add-folder", "add-usual-folders"):
+            # More places he lets Winston read, beside the first folder. He chooses them himself, here, at his PC.
+            from . import reach
+            if name == "add-folder":
+                chosen = body.get("path") if body.get("path") and os.environ.get("WINSTON_TEST_API") else \
+                    winutil.choose_folder("Choose another folder Winston may read")
+                if not chosen:
+                    return {"cancelled": True}
+                wanted = [chosen]
+            else:
+                wanted = [str(folder) for folder in reach.usual(body.get("home") if os.environ.get("WINSTON_TEST_API") else None)]
+            added, refused = [], []
+            for folder in wanted:
+                why = reach.refuse(folder)
+                if why:
+                    refused.append(why)
+                    continue
+                have = {str(Path(r["path"]).resolve()).casefold() for r in cfg.get("roots").values()}
+                if str(Path(folder).resolve()).casefold() in have:
+                    continue
+                cfg.set_root(reach.name_for(folder, cfg.get("roots")), Path(folder).name, str(Path(folder)))
+                added.append(Path(folder).name)
+            if added:
+                w.event("Folders added: " + ", ".join(added))
+                w.wake.set()
+            if not added and refused:
+                return {"error": refused[0]}
+            return {"added": added, "refused": refused}
+        elif name == "remove-folder":
+            from . import reach
+            if not reach.forget(cfg, str(body.get("id") or "")):
+                return {"error": "I don’t know that folder."}
+            w.event("A folder was removed from what I may read")
+            w.wake.set()
         elif name == "create-sample":
             parent = body.get("path") if body.get("path") and os.environ.get("WINSTON_TEST_API") else \
                 winutil.choose_folder("Where should Winston create the synthetic sample folder?")

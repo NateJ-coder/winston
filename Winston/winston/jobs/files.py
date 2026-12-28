@@ -44,6 +44,16 @@ def _resolve_ref(ref: str) -> tuple[str, dict]:
     return bound["ref"], docsearch.retrieve(bound["ref"])
 
 
+def _nowhere(job_id, ctx, places):
+    """Nothing matched: say where he looked and what he was not given, and remember the card for "open that setting"."""
+    from .. import reach
+    try:
+        ctx.w.store.enqueue_desktop_request("files-card:" + job_id, "blocked_setting", {"card": "files"})
+    except AttributeError:
+        pass
+    return reach.not_found([Path(place).name or str(place) for place in places])
+
+
 def run_search(job_id, params, ctx):
     query = params.get("query")
     if not isinstance(query, str) or not query.strip() or len(query) > 500:
@@ -156,7 +166,7 @@ def run_search(job_id, params, ctx):
         "job_id": job_id,
         "kind": SEARCH_KIND,
         "job_status": "partial" if not report["coverage"]["complete"] else "completed",
-        "headline": report["message"],
+        "headline": report["message"] if report.get("candidates") else _nowhere(job_id, ctx, list(local_roots.values())),
         "summary": report,
         "report": report,
     }

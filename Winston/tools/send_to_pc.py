@@ -117,8 +117,11 @@ def check(host, run=subprocess.run, pause=None, tries=15) -> int:
         except subprocess.TimeoutExpired:
             return None
     asked = there(f'cmd /c "if exist {THERE} (del /q {THERE}\\check.txt 2>nul & type nul > {THERE}\\check.ask & echo asked) else (echo nofolder)"')
+    if asked is not None and not asked.returncode and "nofolder" in asked.stdout:
+        print("NOT TESTED: the Winston on his PC is from before this check. He needs build two-c or newer there; the connection to his PC is fine.", file=sys.stderr)
+        return 3
     if asked is None or asked.returncode or "asked" not in asked.stdout:
-        print("I couldn't ask. Either I can't log in to his PC, or Winston has never run there (he has no report folder yet).", file=sys.stderr)
+        print("I couldn't log in to his PC to ask. Is it on, and on the same network?", file=sys.stderr)
         return 1
     for _ in range(tries):
         pause(2)

@@ -178,7 +178,7 @@ class DesktopHelper:
             return
         if kind == "blocked_setting":             # a job was stopped by a setting: remember its card for "open that setting"
             card = str(payload.get("card") or "")
-            if card in ("likes", "microsoft", "camera"):
+            if card in ("likes", "microsoft", "camera", "files"):
                 self.app.blocked_setting = card
             return
         if kind == "open_setting":                # asked aloud or on WhatsApp: the card of the setting that last stopped him

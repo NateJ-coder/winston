@@ -41,6 +41,9 @@
   $("meetingDecline").onclick = () => act("meeting-decline");
   $("openDrafts").onclick = () => act("open-drafts");
   $("chooseFolder").onclick = () => act("choose-folder", {}, "Saved. I'll look in that folder from now on.");
+  $("addFolder").onclick = () => act("add-folder", {}, "Added. I'll look there too.");
+  $("addUsual").onclick = () => act("add-usual-folders", {}, "Added the ones that are on this PC.");
+  $("moreFolders").onclick = (e) => { const id = e.target && e.target.dataset && e.target.dataset.forget; if (id) act("remove-folder", { id }, "Removed. I won't look there any more."); };
   $("startAtSignIn").onchange = (e) => act("start-at-sign-in", { enabled: e.target.checked }, e.target.checked ? "I'll start by myself when this PC is turned on." : "I won't start by myself.");
   $("screenAnalysis").onchange = (e) => act("screen-analysis", { enabled: e.target.checked }, e.target.checked ? "Tap three times to show me a part, or type “show me where” in Ask Winston." : "I won't look at your screen.");
   $("screenAi").onchange = (e) => act("screen-ai", { enabled: e.target.checked }, e.target.checked ? "I'll explain what you show me." : "Nothing on your screen will be sent to Claude.");
@@ -356,6 +359,9 @@
       ? `<span class="k">Folder</span><span class="v">${esc(r.label)}</span><span class="k">Where</span><span class="v">${esc(r.path)}</span>` +
         (r.available ? "" : `<span class="k">Problem</span><span class="v bad-text">It has been moved or renamed. Choose it again and I'll carry on.</span>`)
       : "";
+    const more = Object.entries(s.roots).filter(([id]) => id !== "sample");
+    $("moreFolders").innerHTML = more.map(([id, f]) => `<div class="kv"><span class="k">Also</span><span class="v">${esc(f.label)} <span class="muted">${esc(f.path)}</span>` +
+      (f.available ? "" : ` <span class="bad-text">I can't find it now.</span>`) + ` <button class="button secondary" type="button" data-forget="${esc(id)}">Remove</button></span></div>`).join("");
     $("draftsInfo").innerHTML = `<span class="k">Drafts go to</span><span class="v">${esc(s.drafts_dir)}</span>`;
 
     $("startAtSignIn").checked = s.start_at_sign_in;
