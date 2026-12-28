@@ -17,7 +17,8 @@ from .azores import JobError
 MAIL_KIND, CALENDAR_KIND = "outlook_read", "calendar"
 LOCAL = timezone(timedelta(hours=2), "SAST")          # Johannesburg; South Africa has no daylight saving
 TICK_MAIL = ("Reading your email isn’t switched on yet. On your PC, open Winston’s Settings, then “Email and calendar”, then "
-             "“Choose exactly what I may use”. Tick “Read your emails” and press Connect Microsoft 365.")
+             "“Choose exactly what I may use”. Tick “Read your emails” and press Connect Microsoft 365. "
+             "Say or type “open that setting” at your PC and I’ll open it.")
 TICK_CALENDAR = ("Your calendar isn’t connected yet. On your PC, open Winston’s Settings, then “Email and calendar”, and press "
                  "Connect Microsoft 365 with “See your appointments” ticked.")
 SIGN_IN = "You’re not signed in to Microsoft on your PC. Open Winston’s Settings, then “Email and calendar”, and press Connect Microsoft 365."

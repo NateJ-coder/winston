@@ -25,12 +25,12 @@ class DesktopUnavailable(RuntimeError):
 
 
 NO_DESK = "I can’t reach my microphones on the desk just now."
-WAITING_FOR_MEETING = "I’m waiting for your answer about recording the meeting. Answer it in my window, or tap me again in a minute."
+WAITING_FOR_MEETING = "I’m waiting for your answer about recording the meeting. Answer it at the top of my Settings window, or tap me again in a minute."
 MEETING_ANSWER_SECONDS = 60
 # Why a tap did nothing, when he has the face check on. Keyed by what the desk unit's camera reported.
 REFUSED = {
     "no_match": "I couldn’t see that it was you, so I’ve stayed closed. Look at me and tap again.",
-    "camera_unavailable": "My camera isn’t working, so I couldn’t check it’s you and I’ve stayed closed. You can switch the face check off in Settings.",
+    "camera_unavailable": "My camera isn’t working, so I couldn’t check it’s you and I’ve stayed closed. You can switch the face check off: it’s in Settings, under “Recognising your face”.",
     "disabled": "The face check is on here, but my desk unit hasn’t picked that up yet, so I’ve stayed closed. Give it a minute and tap again.",
 }
 REFUSED["error"] = REFUSED["timeout"] = REFUSED["camera_unavailable"]
@@ -270,6 +270,7 @@ class DesktopHelper:
             self.app.cfg.set("meeting_prompt_pending", True)
             self.app.cfg.set("meeting_prompt_at", time.time())        # an answer is waited for only this long
             self.app.cfg.set("meeting_recording", False)
+            self._tell("Shall I record this meeting? Answer at the top of my Settings window. Nothing is recorded yet.")
             self.worker.event("Meeting recording asked for confirmation; recording did not start")
             return
         if kind in ("select_screen", "watch_screen"):
@@ -281,7 +282,8 @@ class DesktopHelper:
                 if kind == "select_screen":
                     cfg = getattr(self.app, "cfg", None)
                     if cfg is not None and not cfg.get("screen_analysis_enabled", False):
-                        self._on_card("", "Looking at your screen is switched off. You can turn it on in Settings.")
+                        from . import settingshelp
+                        self._on_card("", settingshelp.blocked("screen_look", self.app))
                         raise UnsupportedDesktopAction(
                             "Screen selection is disabled in Settings. Turn on explicit screen analysis "
                             "and tap again."

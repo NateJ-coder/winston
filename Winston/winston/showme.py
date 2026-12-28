@@ -328,7 +328,8 @@ def show(question: str, cfg, call=None) -> dict:
     """Look at the window in front once, and point. Returns {"say", "shown", "source"}."""
     from PIL import ImageGrab
     if not cfg.get("screen_analysis_enabled", False):
-        raise CantShow("Looking at your screen is switched off. You can turn it on in Settings.")
+        from . import settingshelp
+        raise CantShow(settingshelp.blocked("screen_look"))
     question = " ".join(str(question or "").split())[:500]
     with _real_pixels():
         import win32api

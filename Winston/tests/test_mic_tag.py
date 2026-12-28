@@ -125,9 +125,11 @@ class MicTests(unittest.TestCase):
     def test_a_meeting_question_just_asked_comes_first_and_says_so(self):
         self.do("meeting_prompt")
         self.assertTrue(self.cfg["meeting_prompt_pending"])
+        self.assertIn("Shall I record this meeting?", self.notes[-1], "the question is put where he is looking")
+        self.notes.clear()
         with self.assertRaises(Exception):
             self.do("touch_listen_wake")
-        self.assertEqual((self.asked, self.notes), ([], ["I’m waiting for your answer about recording the meeting. Answer it in my window, or tap me again in a minute."]))
+        self.assertEqual((self.asked, self.notes), ([], ["I’m waiting for your answer about recording the meeting. Answer it at the top of my Settings window, or tap me again in a minute."]))
         self.assertEqual(self.tags, [], "never “Mic not available”")
         self.do("touch_listen_off")                 # closing is always allowed
         self.assertEqual(self.asked, ["close"])

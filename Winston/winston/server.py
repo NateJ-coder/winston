@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-from . import APP_VERSION, audio, browserai, day, fileindex, hello, itshim, lookup_desk, lookup_walk, navindex, notebook, ocr, paths, practice, preferences, quiet, screenoverlay, signature, sshtools, touch, winutil
+from . import APP_VERSION, audio, browserai, day, fileindex, hello, itshim, lookup_desk, navindex, notebook, ocr, paths, practice, preferences, quiet, screenoverlay, settingshelp, signature, sshtools, touch, winutil
 from .fixtures import create_sample_folder
 from .jobs import azores
 from .outlook import Outlook, ConnectionProblem, MAILBOX
@@ -55,6 +55,13 @@ class App:
         self.worker.event("Window opened")
         return "opened"
 
+    def show_setting(self, card=""):
+        """Winston's Settings, opened on one card. He looks and changes it himself; nothing is switched here."""
+        card = card if isinstance(card, str) and card.isalnum() else ""
+        winutil.launch_window(f"http://127.0.0.1:{self.server.server_address[1]}/#t={self.token}" + (f"&open={card}" if card else ""))
+        self.worker.event("Settings opened" + (f" on {card}" if card else ""))
+        return "opened"
+
     def show_practice(self):
         if time.time() - self.window_seen < 4:
             hwnds = winutil.find_windows()
@@ -87,6 +94,16 @@ class App:
 
     def show_today(self):
         return self.show_window()
+
+    def meeting_question(self) -> bool:
+        """Whether a meeting question is still waiting for him. One nobody answered within a minute is dropped."""
+        from .desktop import MEETING_ANSWER_SECONDS
+        if not self.cfg.get("meeting_prompt_pending", False):
+            return False
+        if time.time() - float(self.cfg.get("meeting_prompt_at", 0) or 0) < MEETING_ANSWER_SECONDS:
+            return True
+        self.cfg.set("meeting_prompt_pending", False)
+        return False
 
     # ---------------------------------------------------------------- Welcome's face step
     FACE_POSES = ("front", "left", "right", "up")          # the same four as desk/Welcome UI/welcome-flow.js and the desk unit
@@ -157,7 +174,7 @@ class App:
             "touch": {
                 "mapping": touch.normalize_shortcuts(cfg.get("touch_shortcuts")),
                 "listening_available": bool(cfg.get("listening_available", False)),
-                "meeting_prompt_pending": bool(cfg.get("meeting_prompt_pending", False)),
+                "meeting_prompt_pending": self.meeting_question(),
                 "meeting_recording": bool(cfg.get("meeting_recording", False)),
                 "meeting_backend": "not_wired",
             },
@@ -305,6 +322,17 @@ class App:
             )
         if name == "practice-run":
             return self.practice.run(str(body.get("scenario", "")), body.get("request_id", ""))
+        if name == "desk-microphones":
+            # The microphones on his desk are the only ones. "toggle" is the same as one tap on Winston's head.
+            do = body.get("do") or "status"
+            if do not in ("status", "toggle"):
+                raise ValueError("Unsupported request")
+            now = w.desk_talk(do)
+            if do == "toggle":
+                cfg.set("listening_available", now == "open")
+            return {"reached": bool(now), "state": now,
+                    "said": {"open": "They’re on: I’m listening.", "waiting": "They’re on. Say “Winston” and I’ll listen.", "closed": "They’re off. Tap me, or press the button, to switch them on.",
+                             "lent": "They’re busy with a voice lesson just now."}.get(now, "I can’t reach my microphones on the desk just now.")}
         if name == "microphone-status":
             return self.audio.status()
         if name == "microphone-configure":
@@ -377,7 +405,7 @@ class App:
             if not isinstance(question, str) or not question.strip() or len(question) > 500:
                 return {"error": "Tell me what you're trying to do, in a sentence."}
             if not cfg.get("screen_analysis_enabled", False):
-                return {"error": "Looking at your screen is switched off. You can turn it on in Settings."}
+                return {"error": settingshelp.blocked("screen_look", self)}
             if getattr(self, "_showing", None) and self._showing.is_alive():
                 return {"error": "I'm still looking. One moment."}
             from . import showme

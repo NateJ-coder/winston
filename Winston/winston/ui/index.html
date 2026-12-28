@@ -31,6 +31,11 @@
     </div>
 
     <h2>Your things</h2>
+    <!-- A question from Winston that is waiting for him: at the top, where he is looking, and never inside a card. -->
+    <div class="card" id="meetingActions" hidden>
+      <p id="meetingStatus"></p>
+      <div class="row"><button class="button primary" id="meetingConfirm">Begin recording</button><button class="button secondary" id="meetingDecline">Not now</button></div>
+    </div>
     <details class="card" id="microsoft">
       <summary>Email and calendar<span class="now" id="m365Now"></span></summary>
       <div data-m365>
@@ -92,19 +97,17 @@
       <button class="text-button danger" id="forgetAll" type="button">Forget everything</button>
     </details>
     <details class="card" id="micCard">
-      <summary>Microphone<span class="now" id="micNow"></span></summary>
-      <div data-microphone></div>
+      <summary>My microphones<span class="now" id="micNow"></span></summary>
+      <p>My microphones are on Winston, on your desk. This PC’s own microphone isn’t used.</p>
+      <p id="deskMicSaid" role="status"></p>
+      <div class="row"><button class="button secondary" id="deskMicCheck" type="button">Check them now</button><button class="button secondary" id="deskMicToggle" type="button">Switch them on or off</button></div>
+      <p class="muted">One tap on my head does the same as the second button.</p>
     </details>
     <details class="card" id="taps">
       <summary>Tapping my head<span class="now">What each tap does</span></summary>
       <div id="tapRows"></div>
       <p class="muted">Touching me while I talk always stops me, and one tap stops a task I’m busy with.</p>
       <button class="button secondary" id="tapSettings">Try them</button>
-      <!-- Shown only while a hold is waiting for his answer. -->
-      <div id="meetingActions" hidden>
-        <p id="meetingStatus"></p>
-        <div class="row"><button class="button primary" id="meetingConfirm">Begin recording</button><button class="button secondary" id="meetingDecline">Not now</button></div>
-      </div>
     </details>
     <details class="card" id="typed">
       <summary>If a tap doesn’t work<span class="now" id="typedNow"></span></summary>

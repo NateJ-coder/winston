@@ -197,9 +197,11 @@ def _cannot_send(result, ctx) -> str:
     if ctx.simulated:
         return "This is practice, so nothing goes out."
     if preferences.get(ctx.w.cfg, "help_send") == "off":
-        return "Sending email is switched off in Settings."
+        from .. import settingshelp
+        return settingshelp.blocked("help_send")
     if getattr(ctx.w, "m365", None) is None or result["sending_mailbox"].casefold() not in {outlook.MAILBOX, outlook.SECOND_MAILBOX}:
-        return "Your Outlook isn’t connected for sending yet. You can do that in Settings."
+        from .. import settingshelp
+        return settingshelp.blocked("outlook_send", lead="Your Outlook isn’t connected for sending yet.")
     return ""
 
 
