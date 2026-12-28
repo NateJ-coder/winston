@@ -209,6 +209,7 @@ class Site:
     label: str
     url: str
     hosts: tuple
+    new: bool = False          # an address from a request, not one that was set up: a sign-in page anywhere else ends it
 
     def allows(self, url: str) -> bool:
         parts = urlsplit(url)
@@ -230,6 +231,16 @@ def find_site(name: str, configured: dict | None = None) -> Site:
             return site
     raise BrowserProblem("I can only work on websites that have been set up: "
                          + ", ".join(row.get("label") or key for key, row in known.items()) + ".")
+
+
+def new_site(address: str) -> Site:
+    """A website nobody set up, for a task he has just approved with his finger. Only plain, public https, and only that website."""
+    parts = urlsplit(str(address or ""))
+    host = (parts.hostname or "").casefold()
+    if parts.scheme != "https" or parts.username or parts.port not in (None, 443) or "xn--" in host or not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,24}", host) \
+            or host.endswith((".local", ".internal", ".lan", ".home", ".ts.net", ".localhost")):
+        raise BrowserProblem("That isn't a website address I can use.")
+    return Site(re.sub(r"\W+", "-", host), host, f"https://{host}{parts.path or '/'}", (host.removeprefix("www."),), True)
 
 
 # ---- starting Chrome
@@ -339,7 +350,7 @@ class Browser:
         url = self.page.url
         if url not in ("about:blank", "") and not self.site.allows(url):
             where = urlsplit(url).hostname or "another page"
-            if not sign_in_host(url) and not self._in_frames(ASKS_SIGN_IN):   # a sign-in may live on another address; the user is there anyway
+            if not sign_in_host(url) and (self.site.new or not self._in_frames(ASKS_SIGN_IN)):   # a sign-in may live on another address; the user is there anyway
                 raise BrowserProblem(f"That led away from {self.site.label} to {where}, so I stopped.")
         if self._in_frames(HUMAN_CHECK):
             raise HandOver(f"{self.site.label} wants to check that a person is there. Please answer it, then ask me again.")

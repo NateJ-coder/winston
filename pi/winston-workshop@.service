@@ -1,0 +1,47 @@
+[Unit]
+Description=One run in Winston's sandbox
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/bin/python3 -I -S /opt/winston/workshop/workshop_run.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=null
+DynamicUser=yes
+RuntimeMaxSec=180
+MemoryMax=512M
+MemorySwapMax=0
+TasksMax=16
+CPUQuota=150%
+Nice=10
+OOMScoreAdjust=900
+PrivateNetwork=yes
+RestrictAddressFamilies=none
+IPAddressDeny=any
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
+PrivateIPC=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+InaccessiblePaths=-/etc/winston -/var/lib/winston -/run/winston -/opt/winston/whatsapp -/opt/winston/talk -/opt/winston/brain -/var/log -/run/user -/run/dbus -/run/systemd/private -/boot
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount @debug @keyring
+SystemCallErrorNumber=EPERM
+UMask=0077

@@ -14,7 +14,7 @@ import re
 import time
 
 from .. import browserai, helper, notebook, paths
-from ..browser import Browser, BrowserProblem, HandOver, StepFailed, find_site
+from ..browser import Browser, BrowserProblem, HandOver, StepFailed, find_site, new_site
 from .azores import JobError
 
 KIND = "browser_task"
@@ -210,12 +210,20 @@ def details_from(rows) -> dict:
     return details
 
 
-def plan(site_name, task, route_name="", rows=None, configured=None):
+def plan(site_name, task, route_name="", rows=None, configured=None, address=""):
     """Check everything that can be checked before a window opens."""
     task = " ".join(str(task or "").split())
     if not task or len(task) > 500:
         raise BrowserProblem("Tell me what to do there, in a sentence or two.")
-    site, details = find_site(site_name, configured), details_from(rows)
+    details = details_from(rows)
+    try:
+        site = find_site(site_name, configured)
+    except BrowserProblem:
+        if not address:
+            raise
+        site = new_site(address)
+        if site.label != str(site_name).casefold():             # he said yes to the name he saw
+            raise BrowserProblem("That website's name and address don't match, so I stopped.") from None
     route = choose_route(site.key, task, str(route_name or ""))
     if route:
         needed = {name for s in route["steps"] for v in s.values() if isinstance(v, str) for name in PLACE.findall(v)}
@@ -232,7 +240,7 @@ def run(job_id, params, ctx):
                        "Please check the page, then ask me again if it still needs doing.")
     try:
         site, task, route, details = plan(params.get("site"), params.get("task"), params.get("route"),
-                                          params.get("details"), cfg.get("browser_sites", {}))
+                                          params.get("details"), cfg.get("browser_sites", {}), params.get("address") or "")
         key = helper.key_for(cfg)
         advise = (lambda label, page: helper.sign_in_step(cfg, label, page)) if key else None
         with Browser(site, tick=ctx._checkpoint, say=ctx.step, advise=advise) as browser:

@@ -1,7 +1,7 @@
 {
   "baseline": {
-    "total": 57,
-    "registered": 19
+    "total": 59,
+    "registered": 22
   },
   "rows": [
     {
@@ -962,19 +962,64 @@
     {
       "name": "pc_check",
       "group": "PC, Pi and screens",
-      "catalog_status": "proposed",
-      "status": "proposed",
-      "entry_point": "not enabled",
+      "catalog_status": "live",
+      "status": "registered",
+      "entry_point": "Pi typed call / local practice demo",
       "target": "PC",
       "prerequisite": "typed inputs",
       "test_case": "Why is my PC slow?",
-      "expected": "Finds out why the PC or Wi-Fi is slow.",
-      "actual": "Present in catalog as proposed; returns unavailable through release call.",
-      "remaining": "Implement or keep explicitly unavailable",
+      "expected": "Checks the PC's Wi-Fi, internet speed, disk, memory, battery and printers.",
+      "actual": "Present in worker JOB_KINDS and release dispatcher.",
+      "remaining": "Physical/signed-in acceptance where applicable",
       "aliases": [],
       "approval": "none",
-      "required_inputs": [],
-      "code": "docs/tool-proposals/pc_check.py"
+      "required_inputs": [
+        "what"
+      ],
+      "code": "winston.jobs.pccheck:run"
+    },
+    {
+      "name": "print_file",
+      "group": "PC, Pi and screens",
+      "catalog_status": "live",
+      "status": "registered",
+      "entry_point": "Pi typed call / local practice demo",
+      "target": "PC",
+      "prerequisite": "typed inputs",
+      "test_case": "Print the Azores levy statement for March",
+      "expected": "Prints a document he asks for on his usual printer.",
+      "actual": "Present in worker JOB_KINDS and release dispatcher.",
+      "remaining": "Physical/signed-in acceptance where applicable",
+      "aliases": [],
+      "approval": "none",
+      "required_inputs": [
+        "query"
+      ],
+      "code": "winston.jobs.printing:run"
+    },
+    {
+      "name": "workshop_allow",
+      "group": "PC, Pi and screens",
+      "catalog_status": "live",
+      "status": "registered",
+      "entry_point": "Pi typed call / local practice demo",
+      "target": "PC",
+      "prerequisite": "ask approval",
+      "test_case": "Make a tool that shows the exchange rate",
+      "expected": "Asks for his yes to what a tool Winston made himself wants to reach, or to keep it.",
+      "actual": "Present in worker JOB_KINDS and release dispatcher.",
+      "remaining": "Physical/signed-in acceptance where applicable",
+      "aliases": [],
+      "approval": "ask",
+      "required_inputs": [
+        "action",
+        "tool",
+        "does",
+        "reaches",
+        "reason",
+        "version"
+      ],
+      "code": "winston.jobs.allow:run"
     },
     {
       "name": "pc_repair",

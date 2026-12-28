@@ -9,6 +9,7 @@ import os
 import re
 import socketserver
 import sqlite3
+import sys
 import threading
 import time
 import urllib.parse
@@ -17,7 +18,8 @@ from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from winston_jobs import (JobToolError, RELEASE_TOOLS, device_last_seen, job_status, knowledge_module, submit_call,
+from whatsapp_dialogue import minimize
+from winston_jobs import (JobToolError, RELEASE_TOOLS, State, decide_approval, device_last_seen, job_status, knowledge_module, submit_call,
                           submit_email, request_stop)
 import winston_maintenance as maintenance
 from whatsapp_dialogue import restore
@@ -39,6 +41,15 @@ except ModuleNotFoundError:
     lookup_web = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(lookup_web)
 
+
+try:
+    import permissions
+except ModuleNotFoundError:
+    spec = importlib.util.spec_from_file_location("permissions", Path(__file__).resolve().parents[1] / "Winston" / "winston" / "permissions.py")
+    permissions = sys.modules["permissions"] = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(permissions)
+import winston_fallback  # noqa: E402  (these need the rules above)
+import winston_workshop  # noqa: E402
 
 DESK = "desk"               # what he says to Winston at his desk (winston_talk.py), beside APP and his WhatsApp number
 PC_AWAY_SECONDS = 180        # the PC checks in every 20 seconds or so
@@ -190,6 +201,10 @@ class WhatsappGateway:
         self.last_cycle = None     # set once the message loop runs
         self._lock = threading.Lock()
         self._looking = None       # the thread that is searching the web
+        self._making = self._working = None      # the threads that make a tool and work something out
+        self.workshop = winston_workshop.Workshop(self.private_dir / "workshop.sqlite", self._ask_claude, self._look_at_pc, self._ask_him, self._settled, self._workshop_says)
+        self.fallback = winston_fallback.Fallback(self.private_dir / "workshop.sqlite", self._ask_claude, lambda row, task: self.workshop.make(row["sender"], row["role"], task), self.workshop.made,
+                                                  self._start_job, self._outcome, self._ask_him, self._settled, self._workshop_says, self._suspicious, self._withdraw)
 
     def _install_contacts(self):
         configured = {item["role"]: item for item in self.contacts.get("contacts", [])}
@@ -436,7 +451,8 @@ class WhatsappGateway:
         before = next((r[1] for r in history if r[0] == "user"), "")
         plan = self._local_plan(item, body, before) if self.local_first else None
         try:
-            plan = plan or self.dialogue.plan(item["role"], [(r[0], r[1]) for r in reversed(history)], body, **({"spoken": True} if item["sender"] == DESK else {}))
+            plan = plan or self.dialogue.plan(item["role"], [(r[0], r[1]) for r in reversed(history)], body, **({"spoken": True} if item["sender"] == DESK else {}),
+                                              **({"walk": walk} if (walk := self.fallback.walking(item["sender"])) else {}))
         except (OSError, ValueError, KeyError, TypeError, TimeoutError) as error:
             print("WhatsApp dialogue unavailable:", type(error).__name__, getattr(error, "code", ""), flush=True)
             plan = (None if self.local_first else self._local_plan(item, body, before)) or ("offline", {})
@@ -485,6 +501,8 @@ class WhatsappGateway:
             return f"email to {to}" if to else "email you told me to send"
         if kind == "azores_financials_draft":
             return "Azores Unit 3 draft for " + ", ".join(map(str, params.get("years") or []))
+        if kind in ("pc_check", "print_file"):
+            return "check of your PC" if kind == "pc_check" else f"printing of “{str(params.get('query') or '')[:80]}”"
         return "change you asked for" if kind == "preference_change" else kind.replace("_", " ")
 
     @staticmethod
@@ -525,6 +543,8 @@ class WhatsappGateway:
     def _status_reply(self, db, item, conversation):
         if db.execute("SELECT 1 FROM lookups WHERE sender=? AND state IN ('queued','running')", (item["sender"],)).fetchone():
             return "I’m looking something up on the web for you. " + self._work_reply(db, item, conversation).removeprefix("I’m here. ").removesuffix(" What would you like me to find?")
+        if making := self.fallback.busy(item["sender"]) or self.workshop.busy(item["sender"]):
+            return making + " " + self._work_reply(db, item, conversation).removeprefix("I’m here. ").removesuffix(" What would you like me to find?")
         return self._work_reply(db, item, conversation)
 
     def _work_reply(self, db, item, conversation):
@@ -625,7 +645,14 @@ class WhatsappGateway:
                                    "the conversation service is unavailable") if item["role"] == "operator" else ""
             return ("My conversation service is temporarily unavailable. You can still text status or cancel. "
                     + alert)
-        if item["role"] != "operator" or name not in {"search_files", "prepare_azores_draft", "change_preference", "write_email", "send_last_draft", "look_up_online"}:
+        if name == "check_pc":                    # it only looks, so Nate may ask for it too
+            try:
+                result = submit_call(str(self.state_dir), self.device, "pc_check", {"what": args["what"][:300]}, request_id="whatsapp-" + item["sid"])
+            except JobToolError:
+                return "I couldn’t ask the PC just now."
+            self._track(db, item["sender"], item["role"], result["job_id"])
+            return self._saved_reply("check") if self._pc_away() else "I’m checking the PC now."
+        if item["role"] != "operator" or name not in {"print_document", "work_it_out", "answer_step", "keep_that_tool", "search_files", "prepare_azores_draft", "change_preference", "write_email", "send_last_draft", "look_up_online"}:
             return "That action is unavailable on this WhatsApp channel."
         if name == "send_last_draft":
             return self._send_last(db, item, conversation)
@@ -635,6 +662,14 @@ class WhatsappGateway:
             db.execute("INSERT OR IGNORE INTO lookups(sid,sender,role,question,state,asked) VALUES(?,?,?,?,'queued',?)",
                        (item["sid"], item["sender"], item["role"], args["question"], time.time()))
             return "I’m looking that up now. It can take up to a minute."
+        if name == "work_it_out":
+            if self.workshop.kept(args["task"]):
+                return self.workshop.add(item["sender"], item["role"], args["task"])
+            return self.fallback.add(item["sender"], item["role"], args["task"])
+        if name == "answer_step":
+            return "Thank you, one moment." if self.fallback.answer(item["sender"], minimize(item["body"])) else "We’ve finished with that one. What would you like to do?"
+        if name == "keep_that_tool":
+            return self.workshop.keep(item["sender"])
         if busy := self._still_busy(db, conversation):
             return busy
         root = os.environ.get("WINSTON_WHATSAPP_ROOT", "work-documents")
@@ -647,6 +682,10 @@ class WhatsappGateway:
                 return "My file search route needs setup. " + alert
             params = {"folder": root, "query" if kind == "filepath_search" else "description": args["query"]}
             label = "search for “" + args["query"] + "”"
+        elif name == "print_document":
+            # Only he can say that a long one may be printed whole; the model can't decide that for him.
+            whole = bool(re.search(r"(?i)\bprint (?:all|the whole|every|everything)\b", item["body"]))
+            kind, params, label = "print_file", {"query": args["query"], **({"everything": True} if whole else {})}, "printing"
         elif name == "change_preference":
             # In his own words, not a rewording of them: the PC works out which setting he means.
             said = item["body"].strip()
@@ -845,6 +884,8 @@ class WhatsappGateway:
                 reply = "Your maintenance channel is available for Winston feedback and service reports."
             elif lower == "status":
                 reply = self._status_reply(db, item, conversation)
+            elif lower in CANCELS and any([self.fallback.stop(item["sender"]), self.workshop.stop(item["sender"])]):
+                reply = "Stopped. I’ve left that."
             elif lower in CANCELS and db.execute("UPDATE lookups SET state='stopped' WHERE sender=? AND state IN ('queued','running')",
                                                  (item["sender"],)).rowcount:
                 reply = "I’ve stopped looking that up."
@@ -939,6 +980,91 @@ class WhatsappGateway:
             if db.execute("UPDATE lookups SET state='done' WHERE sid=? AND state='running'", (row["sid"],)).rowcount:      # he may have stopped it
                 self._queue_reply(db, row["sender"], row["role"], reply)
 
+    # ---- tools he makes himself (winston_workshop.py)
+    def _ask_claude(self, payload):
+        if self.dialogue is None:
+            raise winston_workshop.Problem("I can't work that out without the internet.")
+        try:
+            return lookup_web.call_claude(self.dialogue.key, payload, 120)
+        except lookup_web.SearchFailed:
+            raise winston_workshop.Problem("I couldn't reach Claude for that. Please try again in a minute.") from None
+
+    def _look_at_pc(self, check):
+        """For a tool that wants to know something about his PC. It waits for the answer."""
+        if self._pc_away():
+            raise winston_workshop.Problem("The PC looks off or asleep.")
+        job = submit_call(str(self.state_dir), self.device, "pc_check", {"what": check})["job_id"]
+        end = time.time() + 90
+        while time.time() < end:
+            now = job_status(str(self.state_dir), job)
+            if now["state"] in FINISHED:
+                found = ((now.get("result") or {}).get("checks") or {}).get(check)
+                if found is None:
+                    break
+                return found
+            time.sleep(1)
+        raise winston_workshop.Problem("The PC didn't answer in time.")
+
+    def _ask_him(self, **inputs):
+        """The question goes to his PC and his phone page like any other, and only his fingerprint there answers it."""
+        return submit_call(str(self.state_dir), self.device, "workshop_allow", inputs)["approval_id"]
+
+    def _settled(self, approval):
+        found = State(str(self.state_dir)).read("approvals", approval) or {}
+        if found.get("state") in ("pending", "offered"):
+            return "" if time.time() < found.get("expires_at", 0) else "no"
+        if found.get("state") != "approved" or not found.get("job_id"):
+            return "no"
+        job = job_status(str(self.state_dir), found["job_id"])          # his PC checked the yes once more before it finished this
+        if job["state"] not in FINISHED:
+            return "" if time.time() < found.get("approved", 0) + 900 else "no"
+        result = job.get("result") or {}
+        return "yes" if job["state"] == "completed" and result.get("allowed") is True and result.get("version") == found["params"]["version"] else "no"
+
+    strict = staticmethod(permissions.strict)
+
+    def _start_job(self, tool, inputs):
+        return submit_call(str(self.state_dir), self.device, tool, inputs)["approval_id"]
+
+    def _outcome(self, approval):
+        """How a job that needed his yes went. None while it is open."""
+        found = State(str(self.state_dir)).read("approvals", approval) or {}
+        if found.get("state") in ("pending", "offered") and time.time() < found.get("expires_at", 0):
+            return None
+        if found.get("state") != "approved" or not found.get("job_id"):
+            return {"ok": False, "said": "", "declined": True}
+        job = job_status(str(self.state_dir), found["job_id"])
+        if job["state"] not in FINISHED:
+            return None if time.time() < found.get("approved", 0) + 3600 else {"ok": False, "said": "The PC didn't finish it."}
+        result = job.get("result") or {}
+        said = " ".join(str(result.get(k) or "") for k in ("headline", "found", "answer", "left_for_you")).strip()
+        return {"ok": job["state"] in ("completed", "partial"), "said": said or str(job.get("message") or "It gave no result."), "declined": job["state"] == "cancelled"}
+
+    def _withdraw(self, approval):
+        try:
+            decide_approval(str(self.state_dir), approval, self.device, "withdrawn")
+        except JobToolError:
+            pass
+
+    def _suspicious(self, row):
+        """The fallback wanted to say something that could let somebody else in. Nathan hears that it happened."""
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._incident(db, f"unsafe-walkthrough/{row['id']}", row["sender"], "Winston stopped a walk-through that could have let someone else in")
+
+    def _workshop_says(self, task, text):
+        if winston_fallback.unsafe(text) and text != winston_fallback.REFUSED:      # whoever made the tool wrote it, so it is checked too
+            text = winston_fallback.REFUSED
+        with self.store.connect() as db:
+            self._queue_reply(db, task["sender"], task["role"], text)
+
+    def make_tools(self):
+        """One thread makes tools, another works things out, so a tool that takes minutes doesn't hold up the rest."""
+        for name, work in (("_making", self.workshop.step), ("_working", self.fallback.step)):
+            if getattr(self, name) is None or not getattr(self, name).is_alive():
+                setattr(self, name, threading.Thread(target=work, daemon=True))
+                getattr(self, name).start()
+
     def pc_watch(self):
         """Tell him when his PC goes off with something still to do, and again when it is back and starting on it.
         The PC collects its work by itself the moment it connects; this only keeps the list and says so."""
@@ -1001,6 +1127,8 @@ class WhatsappGateway:
                     message = "You stopped that at your desk, so I didn't finish it."
                 elif status["kind"] in ("doc_search", "filepath_search") and status["state"] in ("completed", "partial"):
                     message = self._search_result(status)
+                elif status["kind"] in ("pc_check", "print_file") and status["state"] in ("completed", "partial"):
+                    message = str(result.get("headline") or "That’s done.")[:900]
                 elif status["kind"] == "preference_change" and status["state"] in ("completed", "partial"):
                     message = str(result.get("headline") or "That's changed.")[:600]
                 elif status["kind"] == "email_write" and status["state"] in ("completed", "partial"):
@@ -1030,6 +1158,7 @@ class WhatsappGateway:
                     else:
                         message = f"The request ended {status['state']}. Review the reason in Winston."
                 completed.append((conversation, message, status["state"]))
+        retry = []
         for conversation, message, state in completed:
             with self.store.connect() as db:
                 db.execute("BEGIN IMMEDIATE")
@@ -1041,12 +1170,20 @@ class WhatsappGateway:
                                   (time.time(), conversation["job_id"]))
                 if updated.rowcount or kept.rowcount:
                     message = conversation.get("lead", "") + message
+                    if state == "failed" and conversation["role"] == "operator" and self.dialogue is not None:
+                        # He doesn't have to ask again: the fallback looks for another way, or walks him through it.
+                        failed = self._job(conversation) or {}
+                        if failed.get("kind") in ("doc_search", "filepath_search", "print_file", "pc_check", "azores_financials_draft"):
+                            retry.append((conversation, self._about(failed), str(failed.get("message") or "It failed.")))
+                            message = conversation.get("lead", "") + "That didn’t work, so I’m looking for another way."
                     if state in ("failed", "rejected"):
                         message += " " + self._incident(
                             db, "technical-job/" + conversation["job_id"], conversation["sender"],
                             "a PC job failed or was rejected",
                         )
                     self._queue_reply(db, conversation["sender"], conversation["role"], message, "job_completed")
+        for conversation, asked, wrong in retry:
+            self.fallback.add(conversation["sender"], conversation["role"], minimize("He asked for the " + asked), minimize(wrong))
         return len(completed)
 
     def send_pending(self):
@@ -1118,10 +1255,10 @@ class WhatsappGateway:
         """Each stage stands alone: a fault in one must never stop the others, or end the loop."""
         while not stop.is_set():
             self.last_cycle = time.monotonic()
-            stages = [self.process_one, self.look_up, self.pc_watch, self.complete_jobs, self.incident_followups, self.send_pending]
+            stages = [self.process_one, self.look_up, self.make_tools, self.pc_watch, self.complete_jobs, self.incident_followups, self.send_pending]
             if time.monotonic() >= self._next_maintenance:
                 self._next_maintenance = time.monotonic() + 60
-                stages[5:5] = [lambda: maintenance.accept_desk_notes(self, time.time()),
+                stages[6:6] = [lambda: maintenance.accept_desk_notes(self, time.time()),
                                lambda: maintenance.report_tick(self, time.time())]
             for stage in stages:
                 try:
