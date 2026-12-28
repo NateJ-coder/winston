@@ -96,3 +96,12 @@ laptop shows the answer: the build, whether the desk unit is connected, by which
 desk microphones, the voice and Piper, and for each thing he can be asked for "ready" or "NOT READY" with the reason and the
 setting. It changes nothing, does nothing, reads no email, calendar or screen, and prints no address, number or name. It
 cannot see the desk unit's version or the WhatsApp route; "2 Test the Pi" covers those. It needs build two-c on his PC.
+
+Build three adds signing a PDF. He says "sign" and names the document himself; Winston finds it, checks that it may be signed
+(not password-protected, not already digitally signed or certified, and not a document that asks for ink or a certified
+signature), works out the place from the PDF's own signature field or the words "Signature", "Signed" or "Sign here", and
+opens it on his PC with the place in a box. Nothing is signed until he presses "Sign here" there and gives Windows his
+fingerprint, asked afresh every time. He can click another place, turn the page, tick a date, or say no. The picture of his
+signature goes on a copy saved beside the original as "<name> (signed).pdf"; the original is only read, and the copy is not
+sent anywhere. It is a picture, not a digital certificate, and Winston says so. It needs Windows Hello on his PC and a
+signature saved in Welcome. Not yet proven on his PC with a real fingerprint reader or a real document.
