@@ -26,7 +26,9 @@ class Folders(unittest.TestCase):
             home = Path(home)
             for name in ("Documents", ".ssh", "AppData/Local/Winston", "Windows/System32", "Program Files/App"):
                 (home / name).mkdir(parents=True)
-            with patch.dict(os.environ, {"SystemRoot": str(home / "Windows"), "ProgramFiles": str(home / "Program Files")}):
+            places = {"SystemRoot": "Windows", "ProgramFiles": "Program Files", "ProgramFiles(x86)": "Program Files", "ProgramData": "ProgramData",
+                      "APPDATA": "AppData/Roaming", "LOCALAPPDATA": "AppData/Local"}
+            with patch.dict(os.environ, {name: str(home / place) for name, place in places.items()}):
                 self.assertEqual(reach.refuse(home / "Documents", home), "")
                 for bad in (home, home / ".ssh", home / "AppData" / "Local" / "Winston", home / "Windows" / "System32", home / "Program Files" / "App", home / "missing", Path(home.anchor)):
                     self.assertTrue(reach.refuse(bad, home), bad)
