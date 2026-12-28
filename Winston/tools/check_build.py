@@ -57,7 +57,7 @@ r = api("command", {"text": "quiet for 10 minutes"}); check("one line keeps him 
 check("and lets him talk", "speak" in str(api("command", {"text": "talk"}).get("said")))
 check("his keys are free on this PC", not status()["keys_taken"], ", ".join(status()["keys_taken"]))
 check("a bad Claude key is refused", "error" in api("ai-key", {"key": "nonsense"}))
-pages = ["/", "/Desk/index.html", "/Desk/index.html?page=tasks", "/Desk/index.html?page=find", "/Desk/index.html?page=work", "/Welcome%20UI/welcome.html", "/Welcome%20UI/taps.html", "/Lookup%20UI/lookup.html", "/Practice/practice.html"]
+pages = ["/", "/Desk/index.html", "/Desk/index.html?page=tasks", "/Desk/index.html?page=find", "/Desk/index.html?page=work", "/Welcome%20UI/welcome.html", "/Welcome%20UI/taps.html", "/Welcome%20UI/sign.html", "/Lookup%20UI/lookup.html", "/Practice/practice.html"]
 from playwright.sync_api import sync_playwright
 with sync_playwright() as pw:
     b = pw.chromium.launch(channel="chrome")

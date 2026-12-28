@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 DESK = ROOT.parent / "desk"
 
 from winston.config import Config  # noqa: E402
@@ -124,6 +125,30 @@ def main():
         fresh = App(Config(), Worker())
         fresh.signature = signature.Signature(**locker)
         check("after closing and starting again the signature is still saved", fresh.signature.status()["saved"] is True)
+        # Signing a PDF through the page: only the file he picked, only after his fingerprint, on a copy, and written down.
+        import test_signdoc
+        from winston import signdoc
+        fresh.action("signature-save", {"picture": "data:image/png;base64," + base64.b64encode(test_signdoc.squiggle()).decode()})
+        asked = test_signdoc.Hello()
+        fresh.signer = signdoc.Signer(fresh.signature, asked)
+        paper = test_signdoc.pdf(home / "Minutes.pdf")
+        check("the page can't sign anything before he has chosen a document",
+              "error" in fresh.action("sign-place", {"page": 0, "x": .5, "y": .5, "wide": .28}) and "error" in fresh.action("sign-page", {"page": 0}) and not asked.asked)
+        with patch.dict(os.environ, {"WINSTON_TEST_API": "1"}):
+            chosen = fresh.action("sign-choose", {"path": str(paper)})
+        check("he chooses the document and sees the page", chosen.get("pages") == 2 and chosen.get("ink") == "" and chosen.get("saved") is True
+              and fresh.action("sign-page", {"page": 1}).get("picture", "").startswith("data:image/png;base64,"))
+        check("without the test switch the page can never name a file itself",
+              fresh.action("sign-place", {"path": str(home / "Other.pdf"), "page": 0, "x": .5, "y": .5, "wide": .28}).get("name") == "Minutes (signed).pdf")
+        check("his fingerprint was asked for that one use, the copy sits beside the original, and the use is written down without the signature",
+              asked.asked == [("Winston wants to use your signature: sign Minutes.pdf", True)] and (home / "Minutes (signed).pdf").is_file()
+              and [use["document"] for use in fresh.action("sign-uses", {})["uses"]] == ["Minutes.pdf"] and "Signed a copy" in fresh.worker.events[-1])
+        asked.says = "I didn't get your fingerprint, so I haven't started."
+        check("no fingerprint, no copy", "error" in fresh.action("sign-place", {"page": 0, "x": .5, "y": .5, "wide": .28}) and not (home / "Minutes (signed 2).pdf").exists())
+        with patch.dict(os.environ, {"WINSTON_TEST_API": "1"}):
+            will = fresh.action("sign-choose", {"path": str(test_signdoc.pdf(home / "Last will.pdf", "This is the last will and testament of"))})
+        check("a will is refused and never reaches his fingerprint", will.get("ink") == "a will" and "needs your pen" in fresh.action("sign-place", {"page": 0, "x": .5, "y": .5, "wide": .28}).get("error", "")
+              and len(asked.asked) == 2)
 
         class Finger:
             def __init__(self, there, answer):

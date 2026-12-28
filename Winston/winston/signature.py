@@ -2,8 +2,8 @@
 
 Kept only on this PC, in Winston's own folder, locked by Windows to his Windows account (DPAPI), so the file is useless on
 another PC or under another account. It is never sent to the desk unit, to Claude or anywhere else, and never written to a log.
-It is handed out only straight after Windows Hello has said it is him: one fingerprint, one use. Putting it on a document is
-not built yet; this is the keeping, and the taking out.
+It is handed out only straight after Windows Hello has said it is him: one fingerprint, one use. signdoc.py puts it on a
+copy of a PDF; this is the keeping, and the taking out.
 """
 from __future__ import annotations
 

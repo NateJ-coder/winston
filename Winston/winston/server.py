@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-from . import APP_VERSION, audio, browserai, day, fileindex, hello, itshim, lookup_desk, lookup_walk, navindex, notebook, ocr, paths, practice, preferences, quiet, screenoverlay, signature, sshtools, touch, winutil
+from . import APP_VERSION, audio, browserai, day, fileindex, hello, itshim, lookup_desk, lookup_walk, navindex, notebook, ocr, paths, practice, preferences, quiet, screenoverlay, signature, signdoc, sshtools, touch, winutil
 from .fixtures import create_sample_folder
 from .jobs import azores
 from .outlook import Outlook, ConnectionProblem, MAILBOX
@@ -42,6 +42,7 @@ class App:
         self.appointments = day.Appointments(self.outlook)
         self.hello = hello.Hello()
         self.signature = signature.Signature()
+        self.signer, self._signing = signdoc.Signer(self.signature, self.hello), None       # the PDF he picked in the file window, and nothing else
         self.lookup = lookup_desk.Desk()
         self.walks = lookup_walk.Walks(self.lookup, self._claude_key, lambda do, **more: self.worker.desk_tell(do, **more))
 
@@ -366,6 +367,32 @@ class App:
                 return {"error": str(problem)}
             w.event("Signature saved on this PC, locked to this Windows account")           # never the picture, or anything about it
             return saved
+        elif name in ("sign-choose", "sign-page", "sign-place", "sign-uses"):
+            # Signing a PDF: he picks the file in Windows' own window, points at the spot, and his fingerprint is asked for that one use.
+            # The page never names a file itself, so nothing can point Winston at a document he didn't choose.
+            try:
+                if name == "sign-uses":
+                    return {"uses": [{key: use.get(key) for key in ("at", "document", "copy", "page")} for use in self.signer.uses()]}
+                if name == "sign-choose":
+                    p = body.get("path") if body.get("path") and os.environ.get("WINSTON_TEST_API") else winutil.choose_file("Choose the PDF to sign")
+                    if not p:
+                        return {"cancelled": True}
+                    seen = signdoc.look(p)
+                    self._signing = str(p)
+                    return {**seen, "saved": self.signature.saved()}
+                if not self._signing:
+                    return {"error": "Choose the document first"}
+                page = body.get("page")
+                if name == "sign-page":
+                    if not isinstance(page, int) or isinstance(page, bool):
+                        return {"error": "That page isn't in the document"}
+                    import base64
+                    return {"picture": "data:image/png;base64," + base64.b64encode(signdoc.page_picture(self._signing, page)).decode()}
+                done = self.signer.sign(self._signing, page, body.get("x"), body.get("y"), body.get("wide"))
+                w.event(f"Signed a copy of “{Path(self._signing).name}”: {done['name']}")            # the document, never the signature
+                return done
+            except (signdoc.SignProblem, signature.SignatureProblem) as problem:
+                return {"error": str(problem)}
         elif name == "signature-delete":
             saved = self.signature.delete()
             w.event("Signature deleted from this PC")

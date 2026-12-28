@@ -31,6 +31,7 @@
   $("deleteSignature").onclick = () => confirm("Delete your signature from this PC?") && act("signature-delete", {}, "Deleted. I don't have your signature any more.");
   $("saveAbout").onclick = async () => { await act("welcome-settings", { settings: { about: $("aboutWords").value } }, "Saved. I'll go by that."); delete $("aboutWords").dataset.edited; };
   $("aboutWords").oninput = () => { $("aboutWords").dataset.edited = "1"; };
+  $("signDocument").onclick = () => { location.href = "/Welcome%20UI/sign.html#t=" + encodeURIComponent(token); };
   $("tapSettings").onclick = () => { location.href = "/Welcome%20UI/taps.html#t=" + encodeURIComponent(token); };
   $("meetingConfirm").onclick = async () => {
     try {
@@ -277,8 +278,9 @@
 
     const signed = s.signature?.saved === true;
     now("signatureNow", signed ? "Saved" : "Not saved", signed ? "ok" : "");
-    $("signatureAbout").textContent = signed ? "I have your signature." : "You haven't signed yet. Restart Welcome to sign on the pen pad.";
+    $("signatureAbout").textContent = signed ? "I have your signature. I put it on a copy of a PDF when you ask, and your original stays as it is." : "You haven't signed yet. Restart Welcome to sign on the pen pad.";
     $("deleteSignature").hidden = !signed;
+    $("signDocument").hidden = !signed;
 
     const words = String(s.welcome?.settings?.about || "");
     now("aboutNow", words ? "Saved" : "Nothing yet", words ? "ok" : "");
