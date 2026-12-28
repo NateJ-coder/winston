@@ -245,6 +245,21 @@ class Worker:
             raise RuntimeError(reply.get("error") or "The Pi voice service rejected the request")
         return reply
 
+    def voices(self, do, **fields):
+        """Voices made for him on the desk unit: samples of one he described, or keeping the one he picked. The key stays on the Pi."""
+        if do not in ("describe", "choose"):
+            raise ValueError("Unsupported voice operation")
+        transport = self.transport
+        if transport is None or self.state.get("code") != "connected" or transport.simulated:
+            raise RuntimeError("My voice isn't connected, so I can't make one just now")
+        reply = transport.request({"op": "voices", "do": do, **fields}, timeout=120 if do == "describe" else 70)
+        if not reply.get("ok"):
+            raise RuntimeError(str(reply.get("error") or "That didn't work")[:240])
+        if isinstance(reply.get("voices"), list):                       # the voice he kept is in the list at once
+            with self._lock:
+                self._voice_status = {**self._voice_status, "catalog": [{**v, "playable": True} for v in reply["voices"] if isinstance(v, dict)]}
+        return reply
+
     def _sync_voice(self, transport):
         if transport.simulated or time.monotonic() < self._voice_retry_after:
             return

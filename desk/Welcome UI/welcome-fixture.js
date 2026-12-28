@@ -85,7 +85,7 @@ const WelcomeFixture = (() => {
         welcome: { complete: db.complete },
         camera: { requested: db.cameraRequested, pi_status: db.cameraRequested ? "on" : "off", voiceprint: wired ? "fixture" : "not_installed" },
         welcome_runtime: wired ? {
-          voice: { say: true, preview: true, catalog: [
+          voice: { say: true, preview: true, describe: true, catalog: [
             { id: "fixture-valet", name: "Fixture valet", playable: true },
             { id: "fixture-fireside", name: "Fixture fireside", playable: true },
           ] },
@@ -117,6 +117,14 @@ const WelcomeFixture = (() => {
     async "voice-say"(body) { await wait(Math.max(1200, 55 * String(body.text || "").length)); return { ok: true, simulated: true }; },
     async "voice-stop"() { return { ok: true }; },
     async "voice-preview"() { await wait(1600); return { ok: true, simulated: true }; },
+    async "voice-describe"(body) {
+      await wait(1200);
+      if (!String(body.words || "").trim()) return { error: "Tell me a little about how I should sound" };
+      db.described = (db.described || 0) + 1;
+      if (db.described > 3) return { error: "That's 3 tries today, which is the limit. Choose one of these, or try again tomorrow" };
+      return { samples: [1, 2, 3].map(n => ({ id: "own-" + n, name: "Your description, " + n })), left: 3 - db.described };
+    },
+    async "voice-keep"(body) { await wait(600); return { voice: { id: "kept-" + body.voice, name: "Your own" } }; },
     async "camera-preview-start"() {
       if (!wired) return { error: "Camera preview isn't available" };
       db.preview = { active: true, started: Date.now() };

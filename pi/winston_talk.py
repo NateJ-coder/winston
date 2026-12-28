@@ -250,8 +250,11 @@ class Voice:
             return self._known
         try:
             listed = {m.get("model_id") for m in self._json("models") if isinstance(m, dict)}
+            import winston_voicemaker
             import winston_voices
-            catalog = winston_voices.assign(self._json("voices"))["voices"]
+            account = self._json("voices")
+            catalog = winston_voices.assign(account)["voices"]
+            own = winston_voicemaker.made(account)                # the voices made for him: these are the ones Welcome offers
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             saved = read(self.folder / "voices.json")
             if saved:
@@ -260,12 +263,38 @@ class Voice:
             if getattr(error, "code", 0) in (400, 401):          # ElevenLabs says 400 to a key it no longer knows
                 raise VoiceProblem("ElevenLabs doesn't accept the voice key") from None
             raise VoiceProblem(f"the voice account can't be read ({getattr(error, 'code', type(error).__name__)})") from None
-        if not catalog:
+        if not catalog and not own:
             raise VoiceProblem("the voice account has no English voices in it")
         self._known = {"at": self.clock(), "model": next((m for m in MODELS if m in listed), MODELS[1]),
-                       "voices": {v["slot"]: v["id"] for v in catalog}}
+                       "voices": {**{v["slot"]: v["id"] for v in catalog}, **own}, "made": own}
         write(self.folder / "voices.json", self._known)
         return self._known
+
+    def forget(self):
+        """A voice was made or kept: look at the account again next time."""
+        self._known = None
+
+    def made(self) -> dict:
+        """The voices made for him, {name: ID}. Empty when the account can't be read."""
+        try:
+            return dict(self.known().get("made") or {})
+        except VoiceProblem:
+            return {}
+
+    @property
+    def maker(self):
+        import winston_voicemaker
+        return winston_voicemaker.Maker(self.key, self.folder, opener=self.open, clock=self.clock)
+
+    def play_clip(self, clip) -> bool:
+        """A sample of a voice that isn't kept yet, from its file."""
+        self.cut.clear()
+        try:
+            sound = subprocess.run(["ffmpeg", "-v", "error", "-i", str(clip), "-f", "s16le", "-ac", "1", "-ar", str(RATE), "pipe:1"],
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=30).stdout
+        except (OSError, subprocess.SubprocessError):
+            raise VoiceProblem("the sample can't be played") from None
+        return self._play(sound[at:at + 8192] for at in range(0, len(sound), 8192))
 
     def choose(self, wanted, usual) -> str:
         """His own choice, by name or ID; else the one that suits the manner; else the first."""
@@ -398,6 +427,7 @@ class Mind:
 class Talk:
     def __init__(self, mic, ears, mind, voice, verify=None, jobs=JOBS, packs=Pack, clock=time.time, say_on_pc=None, online=None):
         self.online, self.seen_check = online, None          # a second opinion on what was said, for the test and when it is chosen
+        self.seen_voices, self._voices_work, self._voices_told = None, None, 0.0
         self.mic, self.ears, self.mind, self.voice, self.verify, self.jobs, self.clock = mic, ears, mind, voice, verify, Path(jobs), clock
         self.packs, self.pack, self.judge = packs, None, None
         self.open_until, self.asked_at, self.manner, self.unsure = 0.0, 0.0, None, 0
@@ -594,6 +624,74 @@ class Talk:
             file.unlink(missing_ok=True)
         write(talk / "listened.json", {"id": mark, "seconds": round(self.clock() - began, 2), **out})
 
+    # ---- voices made for him
+    EXAMPLE = "Good morning, Craige. Shall we look at your day?"
+
+    def _voices(self):
+        """Welcome on the PC, or the Pi test, asks for voices to be made, played or kept, through a file. The key never leaves this program."""
+        talk = self.jobs / "talk"
+        if self.clock() - self._voices_told > 300:
+            self._tell_voices()
+        ask = read(talk / "voices-ask.json") or {}
+        mark = str(ask.get("id") or "")
+        if not re.fullmatch(r"[0-9a-f]{32}", mark) or mark == self.seen_voices:
+            return
+        self.seen_voices = mark
+        if self.clock() - ask.get("at", 0) > 30:
+            return
+        if ask.get("do") == "stop":
+            self.voice.stop()
+            return write(talk / "voices-answer.json", {"id": mark, "ok": True})
+        if self._voices_work is not None and self._voices_work.is_alive():
+            return write(talk / "voices-answer.json", {"id": mark, "ok": False, "error": "I'm still busy with voices. Give me a minute."})
+        self._voices_work = threading.Thread(target=self._voices_do, args=(mark, ask), daemon=True)
+        self._voices_work.start()
+
+    def _tell_voices(self):
+        """For the PC: the voices he can choose from, by name. Only ones made for him."""
+        self._voices_told = self.clock()
+        made = self.voice.made() if hasattr(self.voice, "made") else {}
+        if not isinstance(made, dict):
+            made = {}
+        write(self.jobs / "talk" / "voices-list.json", {"at": self.clock(), "voices": [{"id": voice, "name": name} for name, voice in made.items()]})
+
+    def _voices_do(self, mark, ask):
+        import winston_voicemaker
+        answer, do, out = self.jobs / "talk" / "voices-answer.json", ask.get("do"), {}
+        try:
+            maker = self.voice.maker
+            if do == "six":
+                out = maker.six(lambda line: write(answer, {"id": mark, "state": "working", "line": line, "at": self.clock()}))
+            elif do == "describe":
+                out = maker.describe(ask.get("description"))
+            elif do == "choose":
+                out = {"voice": maker.choose(ask.get("voice"), str(ask.get("name") or "Your own")[:40])}
+            elif do == "play":
+                which = str(ask.get("voice") or "")
+                self.mic.deaf.set()
+                try:
+                    if which.startswith("own-"):
+                        self.voice.play_clip(maker.sample(which)["clip"])
+                    elif which in self.voice.made().values():
+                        self.voice.say(self.EXAMPLE, which, keep=True)
+                    else:
+                        raise winston_voicemaker.Problem("I don't have that voice")
+                finally:
+                    time.sleep(.25)
+                    self.mic.forget()
+                    self.mic.deaf.clear()
+            elif do != "list":
+                raise winston_voicemaker.Problem("unknown request")
+            if do in ("six", "choose"):
+                self.voice.forget()
+            self._tell_voices()
+            write(answer, {"id": mark, "ok": True, **out, "voices": read(self.jobs / "talk" / "voices-list.json").get("voices", []), "left": maker.left()})
+        except (winston_voicemaker.Problem, VoiceProblem) as problem:
+            write(answer, {"id": mark, "ok": False, "error": str(problem)[:240]})
+        except Exception as error:
+            log("Voices stumbled:", type(error).__name__)
+            write(answer, {"id": mark, "ok": False, "error": f"that didn't work ({type(error).__name__})"})
+
     # ---- the PC's taps, and what he told the PC
     def _asked_by_tap(self):
         ask = read(self.jobs / "talk" / "ask.json") or {}
@@ -616,6 +714,7 @@ class Talk:
         prefs = self.prefs()
         self._asked_by_tap()
         self._listen_check()
+        self._voices()
         shut = bool(prefs.get("quiet")) or not self.wanted
         if shut != self.mic.closed.is_set():
             self.mic.closed.set() if shut else self.mic.closed.clear()

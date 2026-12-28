@@ -222,12 +222,85 @@ class Gate:
             })
         return approvals
 
+    # ---- voices made for him: asked of the talking program, which holds the key
+    def _talking(self) -> bool:
+        try:
+            state = json.loads((self.dir / "talk" / "state.json").read_text(encoding="utf-8"))
+            return state["state"] != "off" and time.time() - state["at"] < 90
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+
+    def _voices_made(self) -> list:
+        try:
+            found = json.loads((self.dir / "talk" / "voices-list.json").read_text(encoding="utf-8"))["voices"]
+            return [{"id": v["id"], "name": v["name"]} for v in found
+                    if isinstance(v.get("id"), str) and 0 < len(v["id"]) <= 160 and isinstance(v.get("name"), str) and 0 < len(v["name"]) <= 40][:20]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return []
+
+    VOICE_WAITS = {"list": 20, "describe": 110, "choose": 60, "play": 60, "stop": 5, "six": 3, "progress": 0}
+
+    def _voices_ask(self, msg):
+        do, folder = msg.get("do"), self.dir / "talk"
+        fields = {"describe": {"description": 1000}, "choose": {"voice": 160, "name": 40}, "play": {"voice": 160}}.get(do, {})
+        if do not in self.VOICE_WAITS or set(msg) - {"op", "rid", "do", *fields}:
+            return {"ok": False, "error": "unknown request"}
+        ask = {}
+        for name, most in fields.items():
+            value = msg.get(name, "Your own" if name == "name" else None)
+            if not isinstance(value, str) or not value.strip() or len(value) > most:
+                return {"ok": False, "error": "unknown request"}
+            ask[name] = value.strip()
+        answer = folder / "voices-answer.json"
+
+        def read_answer():
+            try:
+                found = json.loads(answer.read_text(encoding="utf-8"))
+                return found if isinstance(found, dict) else {}
+            except (OSError, ValueError):
+                return {}
+        if do == "progress":
+            found = read_answer()
+            return {"ok": True, "state": "working" if found.get("state") == "working" else "done" if "ok" in found else "idle",
+                    "line": str(found.get("line") or "")[:120], "error": str(found.get("error") or "")[:240], "voices": self._voices_made()}
+        if not self._talking():
+            return {"ok": False, "error": "My voice isn't running"}
+        mark = uuid.uuid4().hex
+        self._write(folder / "voices-ask.json", {"id": mark, "do": do, "at": time.time(), **ask})
+        until = time.time() + self.VOICE_WAITS[do]
+        while time.time() < until:
+            found = read_answer()
+            if found.get("id") == mark and "ok" in found:
+                out = {"ok": found["ok"] is True, "voices": self._voices_made()}
+                if found.get("error"):
+                    out["error"] = str(found["error"])[:240]
+                if isinstance(found.get("samples"), list):
+                    out["samples"] = [s for s in found["samples"] if isinstance(s, str) and len(s) <= 8][:3]
+                if isinstance(found.get("left"), int):
+                    out["left"] = found["left"]
+                if isinstance(found.get("voice"), str):
+                    out["voice"] = found["voice"][:160]
+                return out
+            time.sleep(.1)
+        return {"ok": True, "state": "working"} if do == "six" else {"ok": False, "error": "My voice took too long to answer"}
+
     def handle(self, msg: dict) -> dict:
         op = msg.get("op")
         self._checkin()
+        if op == "voices":
+            return self._voices_ask(msg)
+        if op in ("voice_status", "voice_prepare", "voice_preview", "voice_stop") and (not self.voice_socket or self.voice_device != self.device):
+            # No separate preview service: the talking program has the voices made for him, and plays one when asked.
+            if set(msg) - {"op", "rid", "voice"}:
+                return {"ok": False, "error": "Unexpected voice request fields"}
+            if op == "voice_status":
+                found, ready = self._voices_made(), self._talking()
+                return {"ok": True, "catalog": [{**voice, "playable": True} for voice in found], "preview": ready, "say": False,
+                        "reason": None if ready and found else "No voices have been made for me yet" if ready else "My voice isn't running", "pending": []}
+            if op == "voice_prepare":
+                return {"ok": True}
+            return self._voices_ask({"op": "voices", "do": "play" if op == "voice_preview" else "stop", **({"voice": msg.get("voice")} if op == "voice_preview" else {})})
         if op in ("voice_status", "voice_prepare", "voice_preview", "voice_stop"):
-            if not self.voice_socket or self.voice_device != self.device:
-                return {"ok": False, "error": "Voice service is not enabled for this worker"}
             operation = op.removeprefix("voice_")
             request = {"op": operation}
             allowed = {"op", "rid"}

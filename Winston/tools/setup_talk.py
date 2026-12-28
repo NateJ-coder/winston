@@ -15,7 +15,7 @@ from pathlib import Path
 import update_pi
 
 PI = Path(__file__).resolve().parents[2] / "pi"
-FILES = ("install_talk.py", "winston-talk.service", "winston_talk.py", "winston_ears.py", "winston_voiceid.py", "winston_voices.py",
+FILES = ("install_talk.py", "winston-talk.service", "winston_talk.py", "winston_ears.py", "winston_voiceid.py", "winston_voices.py", "winston_voicemaker.py",
          "packs/butler.json", "packs/friendly.json", "packs/brief.json")
 
 

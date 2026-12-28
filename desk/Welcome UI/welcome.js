@@ -25,7 +25,7 @@
   const state = {
     stage: "hello", sub: null, busy: false,
     saved: {},            // settings saved earlier (in Settings or on an earlier visit)
-    name: "", about: "", style: "butler", voice: null, voicePreviewTicket: 0, voiceStop: Promise.resolve(), choices: {},
+    name: "", about: "", described: [], style: "butler", voice: null, voicePreviewTicket: 0, voiceStop: Promise.resolve(), choices: {},
     voiceTrouble: false,  // the voice was slow or failed: captions from now on
     previewAgreed: false, // this visit only. Never saved.
     jotted: [],           // what he put on his list in this visit
@@ -160,7 +160,7 @@
     captionNode.classList.toggle("off", !ui.captions);
     const replay = $("voiceReplay");
     if (replay) replay.disabled = ui.muted || !R.caps.voicePreview ||
-      !R.caps.voices.some(voice => voice.id === state.voice?.id);
+      !(R.caps.voices.some(voice => voice.id === state.voice?.id) || state.described.includes(state.voice?.id));
   }
   /** Saves where Welcome is. A failure is shown but never blocks the next step. */
   async function remember(stage, settings = {}) {
@@ -193,7 +193,7 @@
           return make("label", {}, input, make("strong", {}, personality?.name || s.name), make("small", {}, s.about));       // the names from toolbox.js, one line each
         }));
       const sample = make("p", { className: "example", id: "example" });
-      const selectedAvailable = () => R.caps.voices.some(voice => voice.id === state.voice?.id);
+      const selectedAvailable = () => R.caps.voices.some(voice => voice.id === state.voice?.id) || state.described.includes(state.voice?.id);
       const select = make("select", { id: "speakingVoice" });
       const savedUnavailable = state.voice && !selectedAvailable();
       if (savedUnavailable) {
@@ -211,10 +211,40 @@
         replay.disabled = !R.caps.voicePreview || !selectedAvailable() || ui.muted;
         example(true);
       };
-      const voiceControls = R.caps.voices.length
-        ? make("div", { className: "voice-picker" }, make("label", { htmlFor: "speakingVoice" }, "Speaking voice"), select, replay)
-        : note(savedUnavailable ? "Your saved voice is unavailable now; I’ll keep it. Captions are available."
-          : "");
+      const picker = make("div", { className: "voice-picker" }, make("label", { htmlFor: "speakingVoice" }, "Speaking voice"), select, replay);
+      picker.hidden = !R.caps.voices.length;
+      // His own voice: he says what he'd like in plain words, I have a few made, and he picks one. Nothing is kept until he continues.
+      const wish = make("input", { type: "text", maxLength: 300, placeholder: "Or describe a voice: older, dry, slow, a little gravel" });
+      wish.setAttribute("aria-label", "Describe how you would like Winston to sound");
+      const told = make("p", { className: "note describe-note" });
+      const describe = make("form", { className: "jot describe" }, wish, make("button", { type: "submit", className: "primary" }, "Make it"));
+      describe.hidden = !R.caps.voiceDescribe;
+      describe.onsubmit = async event => {
+        event.preventDefault();
+        const words = wish.value.trim();
+        if (!words || describe.dataset.busy) return wish.focus();
+        describe.dataset.busy = "1";
+        describe.querySelector("button").disabled = true;
+        told.textContent = "Making a few voices from that. It takes about half a minute…";
+        try {
+          const made = await R.voice.describe(words);
+          for (const old of [...select.options]) if (old.value.startsWith("own-")) old.remove();
+          for (const one of made.samples || []) select.append(make("option", { value: one.id, textContent: one.name }));
+          if (!(made.samples || []).length) throw new Error("No voices came back. Please try once more.");
+          picker.hidden = false;
+          state.described = (made.samples || []).map(one => one.id);
+          select.value = made.samples[0].id;
+          state.voice = { id: select.value, library: "" };
+          told.textContent = curly(`Here they are, at the end of the list. Listen, and keep the one you like.${made.left === 0 ? " That was the last try for today." : ""}`);
+          example(true);
+        } catch (error) {
+          told.textContent = curly(error.message || "I couldn’t make a voice just now.");
+        }
+        delete describe.dataset.busy;
+        describe.querySelector("button").disabled = false;
+      };
+      const voiceControls = make("div", {}, picker, describe, told,
+        !R.caps.voices.length && savedUnavailable ? note("Your saved voice is unavailable now; I’ll keep it. Captions are available.") : "");
       async function example(play) {
         const ticket = ++state.voicePreviewTicket;
         const line = "“" + curly(F.EXAMPLE) + "”";
@@ -240,7 +270,7 @@
         eyebrow: "my manner",
         title: "How should I speak to you?",
         small: true,
-        body: [options, voiceControls.textContent && voiceControls, sample],
+        body: [options, voiceControls, sample],
         answers: [primary("Continue", usePreferences)],
       });
     },
@@ -483,6 +513,19 @@
     steps.preparing();
     await stopVoicePreview();
     if (state.stage !== "preparing") return;
+    if (String(state.voice?.id || "").startsWith("own-")) {          // a sample he described: keep it as his voice now, and forget the others
+      try {
+        const kept = await R.voice.keep(state.voice.id);
+        state.voice = { id: kept.voice.id, library: "" };
+        state.described = [];
+        await R.refresh();
+      } catch (error) {
+        state.voice = null;
+        state.described = [];
+        statusNode.textContent = curly("I couldn’t keep that voice just now. You can choose one in Settings later.");
+      }
+      if (state.stage !== "preparing") return;
+    }
     const settings = { personality: { id: personality.id, prompt: personality.prompt },
       ...(state.voice ? { voice: state.voice } : {}) };
     const saving = remember("intro", settings);

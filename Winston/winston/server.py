@@ -101,7 +101,7 @@ class App:
                 "touch_practice": w.touch_practice_active(),
             },
             "welcome_runtime": {
-                "voice": w.voice_status(),
+                "voice": {**w.voice_status(), "describe": w.state.get("code") == "connected" and w.transport is not None and not w.transport.simulated},
                 "speaker_verification": w.voiceid_status()["available"],
             },
             "camera": {
@@ -208,6 +208,17 @@ class App:
             return commands.email(self, text) or {"handled": False}
         if name in ("voice-prepare", "voice-preview", "voice-stop"):
             return w.voice_request(name.removeprefix("voice-"), body.get("voice"))
+        if name == "voice-describe":
+            from . import helper
+            found = w.voices("describe", description=helper.voice_description(cfg, body.get("words")))
+            return {"samples": [{"id": mark, "name": f"Your description, {n}"} for n, mark in enumerate(found.get("samples") or [], 1)],
+                    "left": found.get("left")}
+        if name == "voice-keep":
+            voice = body.get("voice")
+            if not isinstance(voice, str) or not voice.startswith("own-") or len(voice) > 8:
+                raise ValueError("Choose one of the samples first")
+            kept = w.voices("choose", voice=voice, name="Your own")
+            return {"voice": {"id": kept.get("voice"), "name": "Your own"}}
         if name == "voice-say":
             raise RuntimeError("Pi voice narration is not available; captions remain available")
         if name == "capability-help":

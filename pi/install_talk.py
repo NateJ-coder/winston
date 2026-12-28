@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-FILES = ("winston_talk.py", "winston_ears.py", "winston_voiceid.py", "winston_voices.py")
+FILES = ("winston_talk.py", "winston_ears.py", "winston_voiceid.py", "winston_voices.py", "winston_voicemaker.py")
 PACKS = ("butler.json", "friendly.json", "brief.json")
 USER, WORKER, GROUP, UNIT = "winstonadmin", "winston-worker", "winston-jobs", "winston-talk.service"
 

@@ -29,7 +29,7 @@ const WelcomeRuntime = (() => {
     }
   }
 
-  let caps = { narration: false, voicePreview: false, voices: [], cameraPreview: false, previewTransport: null,
+  let caps = { narration: false, voicePreview: false, voiceDescribe: false, voices: [], cameraPreview: false, previewTransport: null,
     faceEnroll: false, faceVerify: false, speakerVerification: false };
   let status = null;
 
@@ -53,6 +53,7 @@ const WelcomeRuntime = (() => {
     caps = {
       narration: rt.voice?.say === true,
       voicePreview: rt.voice?.preview === true,
+      voiceDescribe: rt.voice?.describe === true,
       voices,
       cameraPreview: rt.camera?.preview === true && ["pi_screen", "private_link"].includes(rt.camera?.preview_transport),
       previewTransport: rt.camera?.preview_transport || null,
@@ -101,6 +102,10 @@ const WelcomeRuntime = (() => {
     say(line, choice) { return api("voice-say", { text: line, ...choice }, { timeout: Math.max(6000, line.length * 140) }); },
     stop() { return caps.narration || caps.voicePreview ? api("voice-stop").catch(() => {}) : Promise.resolve(); },
     preview(choice, line) { return api("voice-preview", { text: line, ...choice }, { timeout: 70000 }); },
+    /** Samples of a voice he described in his own words. Slow: the desk unit asks for them to be made. */
+    describe(words) { return api("voice-describe", { words }, { timeout: 130000 }); },
+    /** Keeps the sample he picked as his voice. Resolves with { voice: { id, name } }. */
+    keep(voice) { return api("voice-keep", { voice }, { timeout: 80000 }); },
   };
 
   // ------------------------------------------------------------ the Pi camera. Preview, enroll and verify are separate.

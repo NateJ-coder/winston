@@ -57,6 +57,30 @@ def _ask(cfg, system: str, content: str, call=None) -> str:
     return " ".join(b.get("text", "") for b in reply.get("content") or [] if b.get("type") == "text").strip()
 
 
+VOICE = """You write one description of a speaking voice for a voice-design tool, from what a man said he would like his desk \
+assistant to sound like. The assistant is Winston: an English butler type, male.
+
+Write 40 to 90 words of plain prose, in English: the speaker's apparent age, accent, pitch and texture, pace, and manner. End with \
+"Studio quality." Keep to what he asked for; where he said nothing, choose an older, dry, unhurried Englishman.
+
+Never name or point to a real person, an actor, a presenter, a politician, a film, a series or a character, and never say "like" \
+somebody: if he asked for somebody's voice, describe only its general qualities (age, accent, pitch, pace, manner). No instructions, \
+no quotation marks, no list. Answer with the description and nothing else."""
+
+
+def voice_description(cfg, words: str, call=None) -> str:
+    """His wish for a voice, as one description a voice-design tool can use. Only these words go to Claude: nothing from his files or mail."""
+    words = " ".join(str(words or "").split())[:400]
+    if len(words) < 3:
+        raise ValueError("Tell me a little about how I should sound")
+    try:
+        written = _ask(cfg, VOICE, "What he said: " + words, call)
+    except BrowserProblem:
+        written = ""
+    written = " ".join(written.replace('"', "").split())[:900]
+    return written if len(written) >= 40 else f"An English man in his sixties, a butler of long service: {words}. Clear, unhurried speech. Studio quality."[:900]
+
+
 def next_step(cfg, about: str, message: str, steps=(), told=(), call=None) -> str:
     """What he can do about a task that didn't work. Empty when nobody could help."""
     text = scrub(f"He asked for: {about}\nWhat Winston did: {'; '.join(steps) or 'nothing yet'}\nWhat went wrong: {message}"

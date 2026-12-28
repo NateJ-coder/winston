@@ -187,6 +187,47 @@ def elevenlabs(sound) -> dict:
         file.unlink(missing_ok=True)
 
 
+def voices_ask(do, wait, **more) -> dict:
+    """Asks the running service, which holds the ElevenLabs key, about the voices made for him. Says how it is going while it waits."""
+    talk, mark, began, last = JOBS / "talk", uuid.uuid4().hex, time.time(), ""
+    write(talk / "voices-ask.json", {"id": mark, "do": do, "at": time.time(), **more})
+    while time.time() - began < wait:
+        found = read(talk / "voices-answer.json")
+        if found.get("id") == mark:
+            if "ok" in found:
+                return found
+            if found.get("line") and found["line"] != last:
+                last = found["line"]
+                say("   ", last)
+        time.sleep(.2)
+    return {"ok": False, "error": "no answer in time; the talking part may be busy or not running"}
+
+
+def make_voices():
+    """The six voices he chooses from in Welcome, made once with ElevenLabs. Running it again makes only the ones that are missing."""
+    state = read(JOBS / "talk" / "state.json")
+    if not state or time.time() - state.get("at", 0) > 90:
+        say("  PROBLEM: the talking part isn't running.")
+        return False
+    say("  This makes up to six voices in the ElevenLabs account. Each one costs credit, once. It takes a few minutes.")
+    if not ask("  Type y to make them, then Enter. Anything else leaves it.").lower().startswith("y"):
+        return False
+    found = voices_ask("six", 600)
+    if not found.get("ok"):
+        say("  PROBLEM:", found.get("error"))
+        return False
+    names = [v["name"] for v in found.get("voices", [])]
+    say(f"  He has {len(names)} voice{'s' * (len(names) != 1)} to choose from: {', '.join(names) or 'none'}.")
+    while names:
+        which = ask("  Type a number to hear one (1 is the first), or just Enter to finish.")
+        if not which.strip().isdigit() or not 1 <= int(which) <= len(names):
+            break
+        heard = voices_ask("play", 60, voice=found["voices"][int(which) - 1]["id"])
+        if not heard.get("ok"):
+            say("  PROBLEM:", heard.get("error"))
+    return len(names) >= 6
+
+
 def compare():
     """Whisper on the Pi and ElevenLabs online, on the same sentences, and then the choice."""
     import numpy as np
@@ -449,6 +490,7 @@ TESTS = {"1": ("Is everything running, and is there a speaker", health), "2": ("
          "6": ("Claude and the web search", mind), "7": ("Watch him live while you use him", live),
          "8": ("Whisper against ElevenLabs, on the same sentences", compare),
          "9": ("The touch pad", lambda: hardware("touch")), "0": ("The webcam", lambda: hardware("camera")),
+         "v": ("Make the six voices he chooses from (ElevenLabs)", make_voices),
          "b": ("Everything that needs nobody, in the background", background)}
 
 

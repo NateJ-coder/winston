@@ -82,6 +82,12 @@ h1, p, dl, dd, figure { margin: 0; }
 
 /* Voice and personality: three answers, one example line */
 .voice-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+.jot.describe { margin-top: 12px; }
+.jot.describe input { min-height: 40px; padding: 0 14px; font-size: max(15px, 20 * var(--u)); }
+.surface .jot.describe button { min-height: 40px; padding: 0 18px; font-size: max(15px, 20 * var(--u)); }
+.describe-note { margin-top: 8px; font-size: max(14px, 20 * var(--u)); }
+.describe-note:empty { display: none; }
+.voice-picker[hidden], .jot.describe[hidden] { display: none; }
 .voice-picker select { min-width: 180px; padding: 8px; color: #39271f; background: #f5ecdc; border-radius: 6px; }
 .styles { display: grid; gap: calc(8 * var(--u)); margin: calc(14 * var(--u)) 0 0; border: 0; padding: 0; }
 .styles legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
