@@ -9,6 +9,8 @@
   <link rel="stylesheet" href="styles.css">
   <style>
     .sign-wrap { max-width: 980px; margin: 0 auto; padding: 24px; }
+    .sign-card { display: block; padding: 24px 28px; }
+    .sign-card h1 { margin: 0 0 8px; color: inherit; }
     .sign-page { position: relative; display: inline-block; max-width: 100%; background: #fff; box-shadow: 0 6px 24px rgba(0,0,0,.35); cursor: crosshair; }
     .sign-page img { display: block; max-width: 100%; height: auto; }
     .sign-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 14px 0; }
@@ -17,7 +19,7 @@
 </head>
 <body>
   <!-- Where his signature would go, for him to see before anything is signed. Signing needs his fingerprint, every time. -->
-  <main class="sign-wrap">
+  <div class="sign-wrap"><div class="card sign-card">
     <h1 id="signTitle">Your signature</h1>
     <p id="signAbout" class="detail">One moment…</p>
     <div class="sign-row">
@@ -30,7 +32,7 @@
     <p id="signSaid" role="status"></p>
     <div class="sign-page" id="signPage"><img id="signImage" alt="The page, with a box where your signature would go"></div>
     <p class="muted">This puts a picture of your signature on a copy. It is not a digital certificate. The original is not changed, and I don’t send the copy anywhere.</p>
-  </main>
+  </div></div>
   <script src="sign.js"></script>
 </body>
 </html>
