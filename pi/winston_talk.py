@@ -482,6 +482,8 @@ class Talk:
         # While Winston is hearing, thinking or speaking, a second small thread (pulse) keeps the PC told and acts on a tap.
         self.busy, self._tap_lock = False, threading.RLock()
         self.cut_at = float("-inf")                # when a tap last ended an explanation
+        self.test_until = 0.0                      # "Listen to me now" in Settings: ten seconds of hearing, answering nothing
+        self.seen_typed = (read(self.jobs / "talk" / "typed.json") or {}).get("id")
         self.telling, self.seen_walk = None, (read(self.jobs / "talk" / "tell.json") or {}).get("walk")
 
     # ---- what he chose on the PC
@@ -600,11 +602,17 @@ class Talk:
     # ---- one spoken line
     def heard(self, both, seconds):
         words = self.ears(both)
-        if not self.wanted:
+        testing = self.clock() < self.test_until
+        if testing and words.get("status") == "nothing":
+            return                               # a noise, not a voice: the test goes on
+        if not self.wanted and not testing:
             return                               # he tapped the microphones closed while this was being worked out: unheard
         said, awake = words.get("text", "").strip(), self.clock() < self.open_until
         # when he last heard something and whether it was his name, for checking the microphones; never the words
         self.last, self._told = {"at": self.clock(), "name": bool(NAME.search(said)), "clear": words.get("status") not in ("nothing", "unsure")}, None
+        if testing:
+            self.test_until = 0.0                # one line is enough for the test, and it is not a request
+            return
         if words.get("status") == "nothing" or not said:
             return
         called = NAME.search(said)
@@ -830,6 +838,13 @@ class Talk:
             self.seen_ask = ask["id"]
             if self.clock() - ask.get("at", 0) > 15:
                 return
+            if ask.get("do") == "hear":
+                # The listening test in Settings. For ten seconds the microphones hear, whatever they were doing, and nothing
+                # said is acted on; the PC is told only that something was heard and whether it was clear, never the words.
+                self.test_until = self.clock() + 10
+                self.mic.closed.clear()
+                self.mic.forget()
+                return
             # In the middle of an answer the microphones count as open, whatever the clock says.
             # The tap that ended an explanation reaches the PC too, and comes back as a toggle. It closes the microphones, as when he is cut off.
             if ask.get("do") == "close" or (ask.get("do") == "toggle" and self.clock() - self.cut_at < 5) or (
@@ -845,6 +860,22 @@ class Talk:
         if not busy:
             self.phrase(self._greeting())
             self.stay()
+
+    def _typed(self):
+        """A line he typed in Ask Winston on his PC that the PC has no short command for. It goes to the same conversation
+        as a spoken one; only his paired, signed-in PC can leave it here."""
+        asked = read(self.jobs / "talk" / "typed.json") or {}
+        if asked.get("id") in (None, self.seen_typed):
+            return
+        self.seen_typed = asked["id"]
+        text = str(asked.get("text") or "").strip()
+        if not text or len(text) > 600 or self.clock() - asked.get("at", 0) > 30:
+            return
+        self.busy = True
+        try:
+            self.ask(text, True)
+        finally:
+            self.busy = False
 
     def resting(self) -> bool:
         """Nobody has needed him for the time chosen on the PC (winston_touch.py keeps count): the microphones are closed and nothing
@@ -890,9 +921,11 @@ class Talk:
         prefs = self.prefs()
         self._asked_by_tap()
         self._listen_check()
+        self._typed()
         self._voices()
         self._explain()
-        shut = bool(prefs.get("quiet")) or not self.wanted or self.resting()
+        testing = self.clock() < self.test_until
+        shut = not testing and (bool(prefs.get("quiet")) or not self.wanted or self.resting())
         if shut != self.mic.closed.is_set():
             self.mic.closed.set() if shut else self.mic.closed.clear()
             self.mic.forget()
@@ -904,7 +937,8 @@ class Talk:
             items = []
         if not items and not (line and not shut):
             return
-        self._used()
+        if not testing:
+            self._used()
         self.busy = True                                     # from here until he has his answer, the pulse answers taps and keeps the PC told
         try:
             if items:

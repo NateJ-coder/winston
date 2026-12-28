@@ -231,6 +231,38 @@ class Worker:
             return ""
         return str(reply.get("state") or "") if reply.get("ok") and reply.get("available") else ""
 
+    def desk_type(self, text) -> bool:
+        """A typed line this PC has no short command for, handed to the conversation on the desk unit. False when it can't be."""
+        transport = self.transport
+        if transport is None or transport.simulated or self.state.get("code") != "connected" or not 0 < len(text.strip()) <= 600:
+            return False
+        try:
+            reply = transport.request({"op": "talk", "do": "type", "text": text.strip()}, timeout=8)
+        except TransportError:
+            return False
+        return bool(reply.get("ok") and reply.get("available"))
+
+    def desk_hear(self, seconds=11, pause=time.sleep) -> str:
+        """The listening test: the desk unit hears for ten seconds and says whether a voice reached it. "clear", "unclear",
+        "nothing", "old" for a desk unit from before the test, or "" when it can't be asked. The words never come here."""
+        transport = self.transport
+        if transport is None or transport.simulated or self.state.get("code") != "connected":
+            return ""
+        try:
+            began = transport.request({"op": "talk", "do": "hear"}, timeout=8)
+            if not began.get("ok"):
+                return "old"
+            if not began.get("available") or "now" not in began:
+                return "" if "now" in began else "old"
+            for _ in range(int(seconds)):
+                pause(1)
+                heard = transport.request({"op": "talk", "do": "status"}, timeout=8).get("heard") or {}
+                if float(heard.get("at") or 0) >= float(began["now"]) - 0.5:
+                    return "clear" if heard.get("clear") else "unclear"
+        except (TransportError, TypeError, ValueError):
+            return ""
+        return "nothing"
+
     def desk_tell(self, do, **more) -> dict:
         """Have the desk unit say something line by line ("tell"), stop it ("hush"), or say where it is ("status").
         {} when it can't: not connected, an older one, not listening, or he wants quiet. Quiet evenings are for what he

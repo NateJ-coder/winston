@@ -472,11 +472,14 @@ class Gate:
         if op == "talk":
             # A tap, or a word typed on the PC, for the microphones on the desk.
             do, folder = msg.get("do"), self.dir / "talk"
-            if do not in ("status", "toggle", "wake", "close", "tell", "hush"):
+            if do not in ("status", "toggle", "wake", "close", "tell", "hush", "hear", "type"):
                 return {"ok": False, "error": "unknown request"}
             walk, lines = msg.get("walk"), msg.get("lines")
             if do == "tell" and not (isinstance(walk, str) and re.fullmatch(r"[0-9a-f]{32}", walk) and isinstance(lines, list) and 0 < len(lines) <= 8
                                      and all(isinstance(line, str) and 0 < len(line.strip()) <= 700 for line in lines) and sum(map(len, lines)) <= 2000):
+                return {"ok": False, "error": "nothing to say"}
+            typed = msg.get("text")
+            if do == "type" and not (isinstance(typed, str) and 0 < len(typed.strip()) <= 600):
                 return {"ok": False, "error": "nothing to say"}
             try:
                 state = json.loads((folder / "state.json").read_text(encoding="utf-8"))
@@ -486,11 +489,25 @@ class Gate:
             now = state.get("state")
             if available and do in ("tell", "hush"):      # an explanation of what is on his screen, line by line; "hush" ends it
                 self._write(folder / "tell.json", {"walk": walk, "lines": lines, "anyway": msg.get("anyway") is True, "at": time.time()} if do == "tell" else {"walk": None, "at": time.time()})
+            elif available and do == "type":              # typed in Ask Winston on his PC: the same conversation as a spoken line
+                self._write(folder / "typed.json", {"id": uuid.uuid4().hex, "text": typed.strip(), "at": time.time()})
             elif available and do != "status":
                 self._write(folder / "ask.json", {"id": uuid.uuid4().hex, "do": do, "at": time.time()})
-                now = "closed" if do == "close" or do == "toggle" and now == "open" else "open"
+                now = now if do == "hear" else "closed" if do == "close" or do == "toggle" and now == "open" else "open"
             return {"ok": True, "available": available, "state": now if available else "off", "voice": str(state.get("voice") or "")[:200],
-                    "telling": state.get("telling") if available else None, "resting": state.get("state") == "resting"}
+                    "telling": state.get("telling") if available else None, "resting": state.get("state") == "resting",
+                    # for the listening test: when a voice was last heard and whether it was clear. Never the words.
+                    "heard": {k: state["heard"].get(k) for k in ("at", "clear")} if isinstance(state.get("heard"), dict) else None, "now": time.time()}
+        if op == "maintainer_number":
+            # Typed by a person in Settings on his paired PC, under "For Nate". The WhatsApp service reads it, checks it again and
+            # only then uses it; nothing a message, an email or the desk voice says can reach this.
+            number = msg.get("number")
+            if not isinstance(number, str) or not re.fullmatch(r"\+[1-9][0-9]{7,14}", number):
+                return {"ok": False, "error": "invalid number"}
+            directory = self.dir / "maintenance-feedback" / self.device
+            directory.mkdir(parents=True, exist_ok=True)
+            self._write(directory / "maintainer-number.set", {"number": number, "at": time.time()})
+            return {"ok": True}
         if op == "maintenance_feedback":
             try:
                 key = uuid.UUID(str(msg.get("id")))

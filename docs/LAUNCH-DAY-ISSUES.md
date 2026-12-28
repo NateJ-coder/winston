@@ -28,7 +28,11 @@ not been seen working on the Pi or his dad's PC.
 Also in build two: Winston rests when nobody has needed him for the time chosen in Settings (microphones closed, nothing listened to
 or sent), one touch on his case wakes him and does nothing else, his PC says so once, and his window shows him having tea. WhatsApp
 still reaches him while he rests. After a power cut he starts awake. Notes to Nate (a limit reached, a fault, "tell Nate ...") use
-wording WhatsApp approved in advance when Nate has not written for a day.
+wording sent to WhatsApp for approval on 28 December when Nate has not written for a day. Whether WhatsApp has approved
+it is not known to the code: each note tries it once, and a note it fails for is kept and goes as plain words the next time
+Nate writes to Winston. Build two-b adds: a "Listen to me now" test for the microphones on the desk, the face check at a
+waking touch when the camera check is on, a line under For Nate for the number his alerts go to, and typed questions in Ask
+Winston going to the same conversation as spoken ones.
 
 Not bugs, but found the same day: Winston runs on Nate's own Anthropic key; reading an email sends its text to
 Anthropic and what is spoken to ElevenLabs, and his dad is to be told so plainly.

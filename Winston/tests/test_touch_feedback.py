@@ -92,7 +92,7 @@ class TouchFeedbackTests(unittest.TestCase):
         reader.join(2)
         self.assertFalse(reader.is_alive())
         # A tap now belongs to the microphones on the desk: it closes this PC's own, if an older version left it open.
-        self.assertEqual(self.notices, [("Winston", "Active")])
+        self.assertEqual(self.notices, [("Winston", "Mic on")])
         self.assertFalse(self.helper.voice.active())
         self.assertFalse(self.app.cfg.get("listening_available"))
 
@@ -115,7 +115,7 @@ class TouchFeedbackTests(unittest.TestCase):
         self.helper._execute(self.store.desktop_requests()[0])
         self.assertEqual(
             self.notices,
-            [("Winston", "Microphone unavailable. Check your input and meeting settings.")],
+            [("Winston", "My microphones can't be reached just now.")],
         )
 
 

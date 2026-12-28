@@ -259,11 +259,37 @@ def camera_asked(state: Path, device: str) -> bool:
         return False
 
 
+WELCOME_FACE = Path(os.environ.get("WINSTON_FACE_ROOT", "/var/lib/winston/face"))
+FACE_ANSWERS = ("match", "no_match", "no_face", "inconclusive")
+
+
+def _welcome_face(root: Path = None, run=subprocess.run) -> dict:
+    """One look for the face he taught in Welcome, when his PC has the face check switched on. A real answer from the
+    camera decides; anything that stops the check from running at all (no template, a file this account can't read, no
+    camera) lets the tap through and is written in the log, so a face learned in Welcome never stops his taps working."""
+    root = Path(root or WELCOME_FACE)
+    profile = os.environ.get("WINSTON_FACE_PROFILE", "craig")
+    python = os.environ.get("WINSTON_FACE_PYTHON") or str(root / ".venv" / "bin" / "python")
+    try:
+        ran = run([python, str(root / "verify.py"), "verify", "--profile", profile, "--purpose", "touch_wake",
+                   "--models", str(root / "models"), "--private-dir", str(root / "private"), "--timeout", "8"],
+                  stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=25)
+        status = json.loads(ran.stdout).get("status")
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError) as error:
+        status = f"not run ({type(error).__name__})"
+    if status not in FACE_ANSWERS:
+        print(f"FACE CHECK SKIPPED: {str(status)[:60]}", flush=True)
+        return {"enabled": False, "status": "disabled", "wake_allowed": True}
+    return {"enabled": True, "status": status, "wake_allowed": status == "match"}
+
+
 def _presence(provider_path: Path, *, profile: str, root: Path, asked: bool = True) -> dict:
     # Until his PC asks for the face check, a tap is never held back by the camera: not by a missing one, and not by a
     # choice left on this Pi by an earlier test. His PC applies the same rule, so the two always agree.
-    if not profile or not asked:
+    if not asked:
         return {"enabled": False, "status": "disabled", "wake_allowed": True}
+    if not profile:
+        return _welcome_face()
     verifier_file = provider_path / "verify.py"
     if not verifier_file.is_file():
         return {"enabled": True, "status": "camera_unavailable", "wake_allowed": False}
@@ -296,7 +322,7 @@ def main():
     parser.add_argument("--double-tap-seconds", type=float, default=DEFAULT_BETWEEN_SECONDS,
                         help="Maximum quiet interval between taps (default: 0.5; tune after the hardware check)")
     parser.add_argument("--hold-seconds", type=float, default=DEFAULT_HOLD_SECONDS,
-                        help="Time before a held touch is recognised (default: 0.8)")
+                        help="Time before a held touch is recognised (default: 2.5)")
     parser.add_argument("--idle-after", type=float, default=15 * 60,
                         help="Seconds without a deliberate touch before the next gesture is a wake")
     parser.add_argument("--voice-socket", type=Path,

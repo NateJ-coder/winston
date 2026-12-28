@@ -206,6 +206,9 @@ def say(app, text: str) -> dict:
     if SHOW_ME.match(text.strip()):
         result = app.action("show-me", {"question": text.strip()})
         return {"handled": True, "said": result.get("error", ""), "command": "show-me"}
+    worker = getattr(app, "worker", None)
+    if worker is not None and getattr(worker, "desk_type", None) and worker.desk_type(text):
+        return {"handled": True, "command": "ask", "said": "I’m on it. My answer will come up on your screen."}
     return {"handled": False, "said": "I don't know that one in this box. Try quiet, stop, today or look, or “draft an email to ...”. For anything else, ask me aloud or on WhatsApp."}
 
 

@@ -129,6 +129,18 @@ class Gate(unittest.TestCase):
             next(c for c in vars(gate).values() if isinstance(c, type) and hasattr(c, "_tap_to_stop")))
         self.gate.dir, self.gate.device, self.gate.voice_socket, self.gate.voice_device = Path(tmp.name), "win", None, None
 
+    def test_the_listening_test_is_passed_on_and_only_whether_it_was_clear_comes_back(self):
+        import time
+        began = self.gate.handle({"op": "talk", "do": "hear"})
+        self.assertTrue(began["ok"] and began["available"] and began["state"] == "waiting" and began["now"] > 0)
+        self.assertEqual(json.loads((self.talk / "ask.json").read_text())["do"], "hear")
+        self.assertFalse(self.gate.handle({"op": "talk", "do": "type", "text": " "})["ok"])
+        self.assertTrue(self.gate.handle({"op": "talk", "do": "type", "text": "what's on today?"})["available"])
+        self.assertEqual(json.loads((self.talk / "typed.json").read_text())["text"], "what's on today?")
+        self.assertEqual(json.loads((self.talk / "ask.json").read_text())["do"], "hear", "typing leaves the microphones as they are")
+        (self.talk / "state.json").write_text(json.dumps({"state": "closed", "at": time.time(), "heard": {"at": 5.0, "clear": True, "name": True, "text": "secret"}}))
+        self.assertEqual(self.gate.handle({"op": "talk", "do": "status"})["heard"], {"at": 5.0, "clear": True})
+
     def test_lines_are_passed_on_and_hush_takes_them_away(self):
         reply = self.gate.handle({"op": "talk", "do": "tell", "walk": "a" * 32, "lines": ["One.", "Two."]})
         self.assertTrue(reply["ok"] and reply["available"])

@@ -162,7 +162,7 @@ class MicTests(unittest.TestCase):
         with patch.object(screenoverlay, "mic", return_value=False):
             self.cfg["listening_available"] = False
             self.helper._execute({"kind": "listening_notification", "payload": {"active": False}})
-        self.assertEqual(self.toasts, [("Inactive", "Winston")])
+        self.assertEqual(self.toasts, [("Mic off", "Winston")])
 
     # ---- the face check
     def wake(self, name, checks, listening=False, **payload):

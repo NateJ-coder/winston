@@ -226,6 +226,7 @@ class WhatsappGateway:
                        events=excluded.events""",
                     (role, item["name"], item["e164"], json.dumps(item.get("events", []))),
                 )
+            maintenance.kept_number(self, db)
             db.commit()
 
     def validate_signature(self, raw_params, signature):
@@ -298,6 +299,11 @@ class WhatsappGateway:
                 "UPDATE outbox SET state=?, provider_sid=?, updated=? WHERE provider_sid=?",
                 (status, sid, time.time(), sid),
             )
+            if status in ("failed", "undelivered"):
+                # A note to Nate that WhatsApp took and then could not deliver (wording not approved yet, or he hasn't written
+                # for a day) is kept, and goes as plain words the next time he writes to Winston.
+                db.execute("""UPDATE outbox SET state='blocked_service_window', provider_sid=NULL, attempts=attempts+1
+                              WHERE provider_sid=? AND kind='maintenance' AND attempts < 3""", (sid,))
             db.commit()
         return {"ok": True, "sid": sid, "status": status}
 
@@ -1362,7 +1368,8 @@ class WhatsappGateway:
             stages = [self.process_one, self.look_up, self.make_tools, self.pc_watch, self.complete_jobs, self.incident_followups, self.send_pending]
             if time.monotonic() >= self._next_maintenance:
                 self._next_maintenance = time.monotonic() + 60
-                stages[6:6] = [lambda: maintenance.accept_desk_notes(self, time.time()),
+                stages[6:6] = [lambda: maintenance.accept_number(self, time.time()),
+                               lambda: maintenance.accept_desk_notes(self, time.time()),
                                lambda: maintenance.report_tick(self, time.time())]
             for stage in stages:
                 try:

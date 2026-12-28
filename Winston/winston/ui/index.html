@@ -100,8 +100,8 @@
       <summary>My microphones<span class="now" id="micNow"></span></summary>
       <p>My microphones are on Winston, on your desk. This PC’s own microphone isn’t used.</p>
       <p id="deskMicSaid" role="status"></p>
-      <div class="row"><button class="button secondary" id="deskMicCheck" type="button">Check them now</button><button class="button secondary" id="deskMicToggle" type="button">Switch them on or off</button></div>
-      <p class="muted">One tap on my head does the same as the second button.</p>
+      <div class="row"><button class="button secondary" id="deskMicCheck" type="button">Check them now</button><button class="button secondary" id="deskMicHear" type="button">Listen to me now</button><button class="button secondary" id="deskMicToggle" type="button">Switch them on or off</button></div>
+      <p class="muted">One tap on my head does the same as the last button.</p>
     </details>
     <details class="card" id="taps">
       <summary>Tapping my head<span class="now">What each tap does</span></summary>
@@ -233,6 +233,16 @@
           <button class="text-button danger" type="button" id="aiForget" hidden>Remove key</button>
         </form>
         <p class="muted">The same key lets Lookup search the whole web. Only the question is sent, never files or emails.</p>
+      </section>
+
+      <section>
+        <h3>Where my alerts for Nate go</h3>
+        <p class="muted" id="nateNumberNow"></p>
+        <form id="nateNumberForm" class="row" autocomplete="off">
+          <input type="tel" id="nateNumber" placeholder="+27 82 123 4567" aria-label="Nate's WhatsApp number" autocomplete="off">
+          <button class="button secondary" type="submit">Save number</button>
+        </form>
+        <p class="muted" id="nateNumberSaid" role="status"></p>
       </section>
 
       <section>

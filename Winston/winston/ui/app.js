@@ -47,6 +47,11 @@
   $("helperOn").onchange = (e) => act("helper", { enabled: e.target.checked }, e.target.checked ? "Claude will step in when I'm stuck." : "I'll stop when I'm stuck, and tell you.");
   $("learnDay").onchange = async (e) => { await act("notebook-learn", { enabled: e.target.checked }, e.target.checked ? "I'll start today. Give me a few days." : "I've stopped. What I already know is still here."); notebook(); };
   $("forgetAll").onclick = async () => { if (confirm("Forget everything in my notebook?\n\nThat's what you asked for, what you told me and what I know about your day. I can't bring it back.")) { await act("notebook-forget", { all: true }, "Forgotten."); notebook(); } };
+  $("nateNumberForm").onsubmit = async (e) => {
+    e.preventDefault();
+    try { const d = await api("nate-number", { number: $("nateNumber").value }); $("nateNumberSaid").textContent = d.error || d.message || ""; if (!d.error) $("nateNumber").value = ""; }
+    catch (error) { $("nateNumberSaid").textContent = error.message || "I couldn’t save that just now."; }
+  };
   $("aiForm").onsubmit = async (e) => { e.preventDefault(); const key = $("aiKey").value.trim(); if (!key) return; $("aiKey").value = ""; await act("ai-key", { key }, "Key saved"); };
   $("aiForget").onclick = () => confirm("Remove the Claude key from this PC?") && act("ai-key", {}, "Key removed");
   $("tubeForm").onsubmit = async (e) => { e.preventDefault(); const key = $("tubeKey").value.trim(); if (!key) return; $("tubeKey").value = ""; await act("youtube-key", { key }, "Key saved"); };
@@ -121,8 +126,8 @@
     if (result.undo) add("Undo", async () => { const d = await act("preference-undo"); if (d) said(d); likes(); });
   }
   // The microphones on his desk: ask how they stand, or switch them as a tap would.
-  for (const [id, body] of [["deskMicCheck", {}], ["deskMicToggle", { do: "toggle" }]]) $(id).onclick = async () => {
-    $("deskMicSaid").textContent = "Asking my desk unit…";
+  for (const [id, body] of [["deskMicCheck", {}], ["deskMicToggle", { do: "toggle" }], ["deskMicHear", { do: "hear" }]]) $(id).onclick = async () => {
+    $("deskMicSaid").textContent = body.do === "hear" ? "Say a few words now. I’m listening for ten seconds, and nothing you say is kept." : "Asking my desk unit…";
     try { const d = await api("desk-microphones", body); $("deskMicSaid").textContent = d.said; }
     catch { $("deskMicSaid").textContent = "I can’t reach my microphones on the desk just now."; }
     refresh();
@@ -297,6 +302,9 @@
     $("draftsInfo").innerHTML = `<span class="k">Drafts go to</span><span class="v">${esc(s.drafts_dir)}</span>`;
 
     $("startAtSignIn").checked = s.start_at_sign_in;
+    $("nateNumberNow").textContent = s.nate_alert_number
+      ? "WhatsApp alerts about limits and faults go to " + s.nate_alert_number + ", set here."
+      : "WhatsApp alerts about limits and faults go to the number Nate gave when my desk unit was first set up. Type another here to change it.";
     $("screenAnalysis").checked = !!s.capabilities.screen_analysis_enabled;
     $("screenAi").checked = !!s.capabilities.screen_ai_enabled;
     $("screenAiNote").textContent = !s.capabilities.ai_key_saved ? "This needs a Claude key first. Nate can add it below."

@@ -235,8 +235,8 @@ class DesktopHelper:
             if tray is None or icon is None or not icon.visible:
                 raise DesktopUnavailable("signed-in desktop notification UI is not ready")
             message = (
-                "Microphone unavailable. Check your input and meeting settings."
-                if unavailable else "Active" if active else "Inactive"
+                "My microphones can't be reached just now."
+                if unavailable else "Mic on" if active else "Mic off"
             )
             tray.notify(message, "Winston")
             return

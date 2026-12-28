@@ -5,6 +5,7 @@ import json
 import logging
 import mimetypes
 import os
+import re
 import secrets
 import threading
 import time
@@ -183,6 +184,7 @@ class App:
             "quiet": quiet.reason(self.cfg),
             "keys_taken": list(getattr(getattr(self, "keys", None), "taken", [])),
             "start_at_sign_in": winutil.start_at_sign_in_healthy(),
+            "nate_alert_number": str(cfg.get("nate_alert_number", "") or ""),
             "roots": roots,
             "drafts_dir": cfg["drafts_dir"],
             "sender": cfg["sender"],
@@ -313,6 +315,25 @@ class App:
             if not result.get("ok"):
                 return {"error": "The Pi couldn’t accept the note. You can retry."}
             return {"message": "Your note is with Winston, ready for WhatsApp delivery to Nate."}
+        if name == "nate-number":
+            # Where Winston's alerts for Nate go. Typed here by a person; Winston has no tool that can change it.
+            number = re.sub(r"[\s()-]", "", str(body.get("number") or ""))
+            if number.startswith("0") and len(number) == 10:
+                number = "+27" + number[1:]                  # a South African cellphone number as it is usually written
+            if not re.fullmatch(r"\+[1-9][0-9]{7,14}", number):
+                return {"error": "That doesn’t look like a cellphone number. Write it like +27 82 123 4567."}
+            if cfg.get("mode") == "demo" or getattr(self, "practice_mode", False):
+                return {"message": "Practice only. Nothing was changed."}
+            transport = w.transport
+            try:
+                result = transport.request({"op": "maintainer_number", "number": number}, timeout=10) if transport is not None else {}
+            except Exception:
+                result = {}
+            if not result.get("ok"):
+                return {"error": "My desk unit couldn’t take the number just now. It may need its update, or it isn’t connected."}
+            cfg.set("nate_alert_number", number)
+            w.event("Nate's alert number was changed in Settings")
+            return {"message": "Saved. Nate must send me one WhatsApp message from that number before my alerts can reach it."}
         if name == "practice-status":
             return self.practice.status()
         if name == "practice-select":
@@ -326,8 +347,14 @@ class App:
         if name == "desk-microphones":
             # The microphones on his desk are the only ones. "toggle" is the same as one tap on Winston's head.
             do = body.get("do") or "status"
-            if do not in ("status", "toggle"):
+            if do not in ("status", "toggle", "hear"):
                 raise ValueError("Unsupported request")
+            if do == "hear":
+                heard = w.desk_hear()
+                return {"reached": bool(heard), "heard": heard,
+                        "said": {"clear": "I heard you clearly.", "unclear": "I heard a voice, but not clearly enough to make out the words. Try a little closer to me.",
+                                 "nothing": "I heard nothing in ten seconds. Speak towards me, and if it stays like this tell Nate.",
+                                 "old": "My desk unit needs its update before I can do this."}.get(heard, "I can’t reach my microphones on the desk just now.")}
             now = w.desk_talk(do)
             if do == "toggle":
                 cfg.set("listening_available", now == "open")

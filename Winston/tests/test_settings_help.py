@@ -97,6 +97,23 @@ class DeskMicrophones(unittest.TestCase):
         self.assertTrue(app.cfg.get("listening_available"))
         with self.assertRaises(ValueError):
             app.action("desk-microphones", {"do": "record"})
+        for heard, words in (("clear", "heard you clearly"), ("unclear", "not clearly enough"), ("nothing", "heard nothing"), ("old", "needs its update"), ("", "can’t reach")):
+            with patch.object(app.worker, "desk_hear", lambda heard=heard: heard):
+                self.assertIn(words, app.action("desk-microphones", {"do": "hear"})["said"])
+        from winston import commands
+        typed = []
+        with patch.object(app.worker, "desk_type", lambda text: typed.append(text) or True):
+            said = commands.say(app, "what did the trustees say about the gate motor?")
+        self.assertEqual((said["handled"], typed), (True, ["what did the trustees say about the gate motor?"]), "the Ask box hands what it has no command for to the conversation")
+        self.assertFalse(commands.say(app, "what did the trustees say about the gate motor?")["handled"], "and says so plainly when the desk unit can't be reached")
+        from types import SimpleNamespace
+        replies = [{"ok": True, "available": True, "now": 100.0}, {"ok": True, "heard": {"at": 90.0, "clear": True}}, {"ok": True, "heard": {"at": 104.0, "clear": False}}]
+        line = SimpleNamespace(simulated=False, request=lambda msg, timeout=8: replies.pop(0))
+        with patch.object(app.worker, "transport", line), patch.dict(app.worker.state, {"code": "connected"}):
+            self.assertEqual(app.worker.desk_hear(pause=lambda s: None), "unclear", "a line heard before the test began doesn't count")
+        line.request = lambda msg, timeout=8: {"ok": False, "error": "unknown request"}
+        with patch.object(app.worker, "transport", line), patch.dict(app.worker.state, {"code": "connected"}):
+            self.assertEqual(app.worker.desk_hear(pause=lambda s: None), "old")
 
     def test_a_meeting_question_is_at_the_top_and_goes_away_by_itself(self):
         taps = PAGE[PAGE.index('id="taps"'):PAGE.index('id="typed"')]

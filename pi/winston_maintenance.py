@@ -10,7 +10,7 @@ import time
 LOCAL = timezone(timedelta(hours=2), "SAST")
 PREFIX = re.compile(r"^(?:please )?(?:just )?(?:let nate know|tell nate|(?:send|give) nate a (?:message|note)|message nate)\b(?: (?:saying|that|to say))?[\s,:-]*", re.I)
 NAME = os.environ.get("WINSTON_HIS_NAME", "Craige")
-# Wording WhatsApp approved in advance (Twilio content templates, submitted 28 December 2026). Winston may only write to Nate first,
+# Wording sent to WhatsApp for approval (Twilio content templates, submitted 28 December 2026; approval is not known here). Winston may only write to Nate first,
 # more than a day after Nate last wrote, in one of these. Each has two blanks: his name, and one line.
 TEMPLATES = {"limit": "HX8f3439bb83708365bf35f612baceab15", "bug": "HX9f8271c503a6b1d6a1397bc437ca040c", "message": "HXd81b05f4e5384e73e7f6bc369b7941ea"}
 ALERTS_A_DAY = 8                 # more than this in a day and the rest wait for his daily report
@@ -119,6 +119,55 @@ def record_feedback(db, key, note, now):
     return "Your note is recorded for Nate. WhatsApp delivery is pending."
 
 
+NUMBER = re.compile(r"\+[1-9][0-9]{7,14}")
+
+
+def use_number(db, number) -> bool:
+    """Send Nate's alerts to this number. False when it isn't a number, or is his dad's own. A new number has not written
+    to Winston yet, so until it does only an approved template can reach it."""
+    if not isinstance(number, str) or not NUMBER.fullmatch(number):
+        return False
+    operator = db.execute("SELECT e164 FROM contacts WHERE role='operator'").fetchone()
+    contact = db.execute("SELECT * FROM contacts WHERE role='maintainer'").fetchone()
+    if not contact or (operator and operator["e164"] == number):
+        return False
+    events = json.loads(contact["events"])
+    if "maintenance_incident" not in events:
+        events.append("maintenance_incident")        # the alerts this line is for
+    db.execute("UPDATE contacts SET e164=?, events=?, last_inbound=CASE WHEN e164=? THEN last_inbound ELSE 0 END WHERE role='maintainer'",
+               (number, json.dumps(events), number))
+    return True
+
+
+def accept_number(gateway, now):
+    """The number typed in Settings on his PC (the job gate left it here). Kept in this service's own folder so that it
+    outlives a restart, when the contacts file from the first pairing is read again."""
+    path = gateway.state_dir / "maintenance-feedback" / gateway.device / "maintainer-number.set"
+    if not path.is_file():
+        return
+    try:
+        number = json.loads(path.read_text(encoding="utf-8")).get("number")
+    except (OSError, ValueError, AttributeError):
+        number = None
+    with gateway.store.connect() as db:
+        used = use_number(db, number)
+        db.commit()
+    if used:
+        kept = gateway.private_dir / "maintainer-number.json"
+        kept.write_text(json.dumps({"number": number, "at": now}), encoding="utf-8")
+        os.chmod(kept, 0o600)
+    print("Nate's alert number was changed from Settings" if used else "A number from Settings was not usable", flush=True)
+    path.unlink(missing_ok=True)
+
+
+def kept_number(gateway, db):
+    """After a restart: the number from Settings again, over the one in the contacts file."""
+    try:
+        use_number(db, json.loads((gateway.private_dir / "maintainer-number.json").read_text(encoding="utf-8")).get("number"))
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
 def accept_desk_notes(gateway, now):
     directory = gateway.state_dir / "maintenance-feedback" / gateway.device
     for path in sorted(directory.glob("*.json"))[:30]:
@@ -215,7 +264,9 @@ def claim_delivery(gateway, row):
         elif c["last_inbound"] > now - 86400:
             return True
         else:
-            if found := template(row):
+            # The wording for Nate may not be approved by WhatsApp yet. It is tried once for each note; a note it failed for
+            # waits, and goes as plain words when he next writes.
+            if not row["attempts"] and (found := template(row)):
                 row["content_sid"], row["content_variables"] = found
                 return True
             state = "blocked_service_window"

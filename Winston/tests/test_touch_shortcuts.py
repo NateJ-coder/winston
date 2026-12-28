@@ -250,6 +250,30 @@ def main():
           worker.store.desktop_request("pi-event:wake-single")["kind"] == "touch_listen_wake"
           and worker.store.desktop_request("pi-event:wake-practice")["kind"] == "touch_practice")
 
+    # ---- the face he taught in Welcome, looked for at a wake only when his PC has the face check on
+    from types import SimpleNamespace
+    asked = []
+
+    def camera(answer):
+        def run(command, **kw):
+            asked.append(command)
+            if isinstance(answer, Exception):
+                raise answer
+            return SimpleNamespace(stdout=answer)
+        return run
+    face = Path(tempfile.mkdtemp(prefix="winston-face-"))
+    yes = winston_touch._welcome_face(face, camera(json.dumps({"status": "match"})))
+    no = winston_touch._welcome_face(face, camera(json.dumps({"status": "no_match"})))
+    check("a match wakes him and another face does not, and the camera is asked for a touch wake only",
+          yes == {"enabled": True, "status": "match", "wake_allowed": True} and no["wake_allowed"] is False
+          and asked[0][1] == str(face / "verify.py") and "touch_wake" in asked[0] and "craig" in asked[0])
+    broken = [winston_touch._welcome_face(face, camera(answer)) for answer in
+              (FileNotFoundError("no venv"), "not json", json.dumps({"status": "camera_unavailable"}), PermissionError("private"))]
+    check("a check that cannot run at all never stops his taps", all(b == {"enabled": False, "status": "disabled", "wake_allowed": True} for b in broken))
+    before = len(asked)
+    check("with the face check off on his PC the camera is not opened",
+          winston_touch._presence(face, profile="", root=face, asked=False)["status"] == "disabled" and len(asked) == before)
+
     # ---- resting when nobody needs him
     boundary = winston_touch.WakeBoundary(600)
     boundary.last_deliberate = 1000.0

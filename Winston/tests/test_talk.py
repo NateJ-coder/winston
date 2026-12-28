@@ -194,6 +194,34 @@ class Desk(unittest.TestCase):
         self.tap("toggle")
         self.assertFalse(self.mic.closed.is_set())
 
+    def test_the_listening_test_hears_one_line_and_answers_nothing(self):
+        self.answers = ["One."]
+        self.tap("toggle"); self.tap("toggle")                          # the microphones are closed
+        self.assertTrue(self.mic.closed.is_set())
+        self.tap("hear")
+        self.assertFalse(self.mic.closed.is_set(), "they hear for the test, though he had closed them")
+        before = len(self.said)
+        self.hear("Winston, what's on today?")
+        self.mind.say.assert_not_called()
+        self.assertEqual(len(self.said), before, "nothing is said back during the test")
+        self.mic.next.return_value = None
+        self.talk.step(0)
+        state = json.loads((self.jobs / "talk" / "state.json").read_text())
+        self.assertEqual((state["heard"]["clear"], state["state"]), (True, "closed"))
+        self.assertNotIn("what's on", json.dumps(state), "the words stay on the desk")
+        self.assertTrue(self.mic.closed.is_set(), "and they are closed again afterwards")
+
+    def test_a_line_typed_on_his_pc_joins_the_same_conversation_once(self):
+        self.answers = ["Two things today."]
+        t.write(self.jobs / "talk" / "typed.json", {"id": "typed-1", "text": "what's on today?", "at": self.clock()})
+        self.mic.next.return_value = None
+        self.talk.step(0)
+        self.talk.step(0)
+        self.mind.say.assert_called_once_with("what's on today?", True)
+        t.write(self.jobs / "talk" / "typed.json", {"id": "typed-2", "text": "old", "at": self.clock() - 100})
+        self.talk.step(0)
+        self.mind.say.assert_called_once()
+
     def test_touching_him_while_he_speaks_stops_him(self):
         with patch.object(t.threading.Event, "wait", side_effect=[False, False, True]):
             before = {"touch-1.json"}
