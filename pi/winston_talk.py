@@ -60,7 +60,13 @@ def write(path, data):
     part = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.new")
     part.write_text(json.dumps(data), encoding="utf-8")
     os.chmod(part, 0o660)
-    os.replace(part, path)
+    for attempt in range(20):
+        try:
+            return os.replace(part, path)
+        except PermissionError:          # Windows test hosts only: the file is briefly open by a reader. Never on the Pi.
+            if attempt == 19:
+                raise
+            time.sleep(0.05)
 
 
 def log(*what):
