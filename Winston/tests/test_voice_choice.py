@@ -81,6 +81,8 @@ class Camera(unittest.TestCase):
         root = Path(tempfile.mkdtemp(prefix="winston-face-"))
         self.assertEqual(gate.camera_ready([root]), (False, "the face program was never installed on this Pi"))
         (root / "verify.py").write_text("")
+        self.assertEqual(gate.camera_ready([root])[1], "the face program on this Pi is the old one, from before Welcome could use it")
+        (root / "session.py").write_text("")
         self.assertEqual(gate.camera_ready([root])[1], "the two face models are missing on this Pi")
         (root / "models").mkdir()
         for name in ("yunet.onnx", "sface.onnx"):
@@ -95,7 +97,7 @@ class Camera(unittest.TestCase):
         (state / "devices" / "pc.json").write_text('{"device": "pc", "roots": []}')
         answer = gate.Gate(state, "pc").handle({"op": "camera_status"})
         self.assertEqual((answer["ok"], answer["preview"], answer["enroll"]), (True, False, False))
-        self.assertTrue(answer["why"])                    # always a reason; today that is at least "isn't built yet"
+        self.assertTrue(answer["why"])                    # always a reason when it can't
 
     def test_welcome_says_why_the_face_step_is_missing_and_settings_can_reopen_it(self):
         page = (ROOT / "desk" / "Welcome UI" / "welcome.js").read_text(encoding="utf-8")

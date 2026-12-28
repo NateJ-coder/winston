@@ -164,9 +164,11 @@ class MicTests(unittest.TestCase):
 
     def test_with_the_face_check_on_a_refused_tap_says_why(self):
         self.assertEqual(self.wake("match", True, status="match", wake_allowed=True, wake_gesture="one")["kind"], "touch_listen_toggle")
-        for status, words in (("no_match", "couldn’t see that it was you"), ("camera_unavailable", "camera isn’t working"), ("disabled", "hasn’t picked that up yet"),
+        # The desk unit isn't checking faces at taps (that part isn't set up there): a face learned in Welcome never stops his taps.
+        self.assertEqual(self.wake("unchecked", True, status="disabled", wake_allowed=True, wake_gesture="one")["kind"], "touch_listen_toggle")
+        for status, words in (("no_match", "couldn’t see that it was you"), ("camera_unavailable", "camera isn’t working"),
                               ("something new", "couldn’t see that it was you")):
-            request = self.wake(f"on-{status}", True, status=status, wake_allowed=status == "disabled", wake_gesture="one")
+            request = self.wake(f"on-{status}", True, status=status, wake_allowed=False, wake_gesture="one")
             self.assertEqual((request["kind"], request["payload"]["presence"]), ("touch_refused", status))
             self.helper._execute(request)
             self.assertIn(words, self.notes[-1])

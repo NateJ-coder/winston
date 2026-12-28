@@ -668,11 +668,16 @@
         feedImage.src = started.url;
         feedImage.hidden = false;
         feedNote.textContent = "";
+      } else if (started.frames) {
+        feedNote.textContent = "Waiting for the picture…";
+        pumpFrames(mine);                       // the picture comes frame by frame from Winston, and the mesh follows each one
       } else {
         feedNote.textContent = "The preview is on Winston’s own screen.";
       }
-      mine.poll = setInterval(() => watchPreview(mine), 500);
-      watchPreview(mine);
+      if (!started.frames) {
+        mine.poll = setInterval(() => watchPreview(mine), 500);
+        watchPreview(mine);
+      }
       narrator.say(F.FACE_LINE);
     } catch (error) {
       console.error("camera-preview-start", error);
@@ -681,10 +686,37 @@
       trouble("preview", "I couldn’t open Winston’s camera just now. Check that it’s plugged in, then try again.");
     }
   }
+  /** Shows each frame Winston sends until the preview closes. A few missed frames are nothing; a long silence closes it. */
+  async function pumpFrames(mine) {
+    let missed = 0;
+    while (state.preview === mine) {
+      let now = null;
+      try { now = await R.camera.frame(); } catch { missed += 1; }
+      if (state.preview !== mine) return;
+      if (now) {
+        missed = 0;
+        if (now.jpeg) {
+          feedImage.src = "data:image/jpeg;base64," + now.jpeg;
+          feedImage.hidden = false;
+          feedNote.textContent = "";
+        }
+        showPreview(mine, now);
+        if (state.preview !== mine) return;
+      } else if (missed > 12) {
+        showPreview(mine, { active: false });
+        return;
+      }
+      await new Promise(done => setTimeout(done, now ? 120 : 400));
+    }
+  }
   async function watchPreview(mine) {
     let now;
     try { now = await R.camera.previewState(); } catch { return; }
     if (state.preview !== mine) return;
+    showPreview(mine, now);
+  }
+  /** What the preview reports, shown on the page: whether it is still open, how many faces, and where the mesh goes. */
+  function showPreview(mine, now) {
     if ((now.exclusive || now.active === false) && !state.posing) {         // while a pose is being taken, the camera is ours
       stopPreview(now.exclusive ? "Winston needed the camera for something else, so I’ve closed the preview." : "The preview has stopped.");
       if (state.sub === "position") {

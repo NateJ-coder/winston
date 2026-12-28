@@ -32,6 +32,7 @@ import importlib.util
 import json
 import os
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -52,6 +53,8 @@ def camera_ready(roots, cameras=None):
     root = next((Path(r) for r in roots if (Path(r) / "verify.py").is_file()), None)
     if root is None:
         return False, "the face program was never installed on this Pi"
+    if not (root / "session.py").is_file():
+        return False, "the face program on this Pi is the old one, from before Welcome could use it"
     if not all((root / "models" / name).is_file() for name in ("yunet.onnx", "sface.onnx")):
         return False, "the two face models are missing on this Pi"
     if not (root / ".venv" / "bin" / "python").is_file():
@@ -61,9 +64,10 @@ def camera_ready(roots, cameras=None):
     return True, ""
 
 
-FACE_ROOTS = ("/var/lib/winston/face", "/home/winstonadmin/winston-acceptance-20261207/face")
-# Even on a Pi that is ready, Welcome can't use the camera yet: nothing carries the picture to the PC or saves a face from there.
-NOT_BUILT = "the part that shows the camera picture on the PC and saves a face from Welcome isn't built yet"
+# Where Welcome's face step lives: beside the job folder, in a place this gate's own account may write his template.
+# The folder from the 7 December trial belongs to another account, so it is only a source for the installer.
+FACE_ROOTS = ("/var/lib/winston/face",)
+FACE_POSES = ("front", "left", "right", "up")
 
 
 class Gate:
@@ -77,6 +81,106 @@ class Gate:
         self._finished = {}        # done job file -> when it was written, so a waiting poll reads it once
         for d in ("queue", "results", "checkins", "events", "replies"):
             (self.dir / d).mkdir(parents=True, exist_ok=True)
+
+    # ---- Welcome's face step. Only this gate can ask: it speaks to his paired PC and to nothing else, so no message from
+    # WhatsApp, an email or the desk voice can open the camera or save a face.
+    def _face_root(self):
+        return Path(os.environ.get("WINSTON_FACE_ROOT", str(Path(self.dir).parent / "face")))
+
+    def _face_python(self, root):
+        return os.environ.get("WINSTON_FACE_PYTHON") or str(root / ".venv" / "bin" / "python")
+
+    def _ticket(self, root):
+        return root / "private" / "session.json"
+
+    def _session(self, root, msg, timeout=4.0):
+        """One question to the program that holds the camera for the preview. None when there is no such program."""
+        try:
+            ticket = json.loads(self._ticket(root).read_text(encoding="utf-8"))
+            with socket.create_connection(("127.0.0.1", int(ticket["port"])), timeout=timeout) as line:
+                line.settimeout(timeout)
+                line.sendall((json.dumps({**msg, "token": ticket["token"]}) + "\n").encode())
+                data = b""
+                while not data.endswith(b"\n"):
+                    part = line.recv(262144)
+                    if not part:
+                        break
+                    data += part
+            reply = json.loads(data)
+            return reply if isinstance(reply, dict) and "error" not in reply else None
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def _stop_session(self, root):
+        """The camera has one owner at a time: the preview lets go before a check, and when the page closes."""
+        self._session(root, {"do": "stop"})
+        end = time.time() + 4
+        while self._ticket(root).exists() and time.time() < end:
+            time.sleep(0.1)
+        if self._ticket(root).exists() and self._session(root, {"do": "state"}, timeout=1) is None:
+            self._ticket(root).unlink(missing_ok=True)       # left behind by a session that died
+        child = getattr(self, "_face_child", None)
+        if child is not None:
+            try:
+                child.wait(timeout=3)                        # it has let go of the camera; nothing of it is left behind
+            except subprocess.TimeoutExpired:
+                pass
+
+    def _camera(self, op, msg):
+        root = self._face_root()
+        ready, why = camera_ready([root])
+        if not ready:
+            return {"ok": False, "error": ("My camera can't be used yet: " + why)[:200]}
+        profile = os.environ.get("WINSTON_FACE_PROFILE", "craig")
+        if op == "camera_preview_start":
+            if self._session(root, {"do": "state"}) is None:
+                self._ticket(root).unlink(missing_ok=True)
+                (root / "private").mkdir(mode=0o700, exist_ok=True)
+                command = [self._face_python(root), str(root / "session.py"), "--root", str(root), "--profile", profile, "--ticket", str(self._ticket(root))]
+                if os.environ.get("WINSTON_FACE_ENGINE"):         # tests only: a pretend camera
+                    command += ["--engine", os.environ["WINSTON_FACE_ENGINE"]]
+                self._face_child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                end = time.time() + 12
+                while not self._ticket(root).exists() and time.time() < end:
+                    time.sleep(0.1)
+                try:
+                    ticket = json.loads(self._ticket(root).read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    ticket = {"error": "the camera didn't start in time"}
+                if "error" in ticket:
+                    self._ticket(root).unlink(missing_ok=True)
+                    return {"ok": True, "active": False, "status": "camera_unavailable", "reason": str(ticket["error"])[:200]}
+            return {"ok": True, "active": True, "transport": "private_link"}
+        if op == "camera_preview_stop":
+            self._stop_session(root)
+            return {"ok": True, "active": False}
+        if op in ("camera_preview_state", "camera_preview_frame"):
+            now = self._session(root, {"do": "frame" if op.endswith("frame") else "state"})
+            return {"ok": True, **(now or {"active": False})}
+        if op == "face_enroll":
+            # Only with his own yes on his PC, one of Welcome's poses, and the preview open: he is looking at himself when it happens.
+            if msg.get("consent") is not True or msg.get("pose") not in FACE_POSES:
+                return {"ok": False, "error": "learning a face needs his yes and one of the poses"}
+            done = self._session(root, {"do": "pose", "pose": msg["pose"], "final": msg["pose"] == FACE_POSES[-1]}, timeout=15)
+            if done is None:
+                return {"ok": True, "status": "camera_unavailable", "operation": "enroll", "reason": "The preview isn't open."}
+            return {"ok": True, **{k: done[k] for k in ("status", "operation", "pose", "saved", "reason") if k in done}}
+        # face_verify: one fresh check, by the proven verifier, with the camera to itself
+        self._stop_session(root)
+        result = self._verify(root, profile)
+        return {"ok": True, **{k: result[k] for k in ("status", "operation", "reason", "duration_ms") if k in result}}
+
+    def _verify(self, root, profile):
+        try:
+            ran = subprocess.run([self._face_python(root), str(root / "verify.py"), "verify", "--profile", profile, "--purpose", "authorized_retest",
+                                  "--models", str(root / "models"), "--private-dir", str(root / "private"), "--timeout", "8"],
+                                 stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=25)
+            result = json.loads(ran.stdout)
+            if not isinstance(result, dict) or not isinstance(result.get("status"), str):
+                raise ValueError
+            return result
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return {"status": "camera_unavailable", "operation": "verify", "reason": "The check didn't finish."}
 
     def _write(self, path: Path, data):
         tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
@@ -409,8 +513,11 @@ class Gate:
             return {"ok": True, "server": "winston-pi"}
         if op == "camera_status":
             # For Welcome's face step and Settings: plainly, whether a face can be learned here, and why not.
-            ready, why = camera_ready([os.environ.get("WINSTON_FACE_ROOT", str(Path(self.dir).parent / "face")), *FACE_ROOTS])
-            return {"ok": True, "pi_ready": ready, "preview": False, "enroll": False, "verify": False, "why": (why or NOT_BUILT)[:200]}
+            ready, why = camera_ready([self._face_root()])
+            return {"ok": True, "pi_ready": ready, "preview": ready, "preview_transport": "private_link" if ready else None,
+                    "enroll": ready, "verify": ready, "why": why[:200]}
+        if op in ("camera_preview_start", "camera_preview_state", "camera_preview_frame", "camera_preview_stop", "face_enroll", "face_verify"):
+            return self._camera(op, msg)
         if op == "camera_sync":
             revision = msg.get("revision")
             enabled = msg.get("enabled")

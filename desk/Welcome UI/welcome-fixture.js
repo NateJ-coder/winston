@@ -91,7 +91,7 @@ const WelcomeFixture = (() => {
           ] },
           camera: { preview: true, preview_transport: "private_link", enroll: true, verify: true },
           speaker_verification: true,
-        } : { camera: { reached: true, pi_ready: false, why: "the part that shows the camera picture on the PC and saves a face from Welcome isn't built yet" } },
+        } : { camera: { reached: true, pi_ready: false, why: "no camera is plugged into this Pi" } },
         microsoft365: m365Status(),
       };
     },

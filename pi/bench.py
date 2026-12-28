@@ -79,6 +79,8 @@ def camera_ready(roots, cameras=None):
     root = next((Path(r) for r in roots if (Path(r) / "verify.py").is_file()), None)
     if root is None:
         return False, "the face program was never installed on this Pi"
+    if not (root / "session.py").is_file():
+        return False, "the face program on this Pi is the old one, from before Welcome could use it"
     if not all((root / "models" / name).is_file() for name in ("yunet.onnx", "sface.onnx")):
         return False, "the two face models are missing on this Pi"
     if not (root / ".venv" / "bin" / "python").is_file():
@@ -88,9 +90,7 @@ def camera_ready(roots, cameras=None):
     return True, ""
 
 
-FACE_ROOTS = ("/var/lib/winston/face", "/home/winstonadmin/winston-acceptance-20261207/face")
-# Even on a Pi that is ready, Welcome can't use the camera yet: nothing carries the picture to the PC or saves a face from there.
-NOT_BUILT = "the part that shows the camera picture on the PC and saves a face from Welcome isn't built yet"
+FACE_ROOTS = ("/var/lib/winston/face",)
 
 
 # ------------------------------------------------------------------ 1
@@ -102,8 +102,8 @@ def health():
         say(f"  {name}: {now}")
     say("  temperature:", shell("vcgencmd", "measure_temp") or "unknown")
     say("  heat and power:", warnings(shell("vcgencmd", "get_throttled")))
-    ready, why = camera_ready([os.environ.get("WINSTON_FACE_ROOT", ""), *FACE_ROOTS] if os.environ.get("WINSTON_FACE_ROOT") else FACE_ROOTS)
-    say("  Camera for Welcome: not ready, because", (why + "; and " if why else "this Pi itself is ready, but ") + NOT_BUILT + ".")
+    ready, why = camera_ready([os.environ["WINSTON_FACE_ROOT"]] if os.environ.get("WINSTON_FACE_ROOT") else FACE_ROOTS)
+    say("  Camera for Welcome:", "ready (the face program, both models, OpenCV and a camera are here)" if ready else f"not ready, because {why}.")
     say("  memory:", next((" of ".join((p[6] + " MB free", p[1] + " MB")) for line in shell("free", "-m").splitlines() if (p := line.split()) and p[0] == "Mem:"), "unknown"))
     out = shell("wpctl", "status")
     sinks = [line.strip(" │├└─") for line in out[out.find("Sinks:"):out.find("Sources:")].splitlines()[1:] if line.strip(" │├└─")] if "Sinks:" in out else []

@@ -52,9 +52,32 @@ class Laptop(unittest.TestCase):
 
     def test_check_never_installs(self):
         with patch.object(update_pi, "find_pi", return_value="pi"), patch.object(update_pi, "ssh", return_value=0) as ssh, \
-                patch.object(update_pi, "bundle", return_value=("ab" * 20, b"")):
+                patch.object(update_pi, "bundle", return_value=("ab" * 20, b"")), patch.object(update_pi, "voice_files", return_value={}), \
+                patch.object(update_pi, "face_files", return_value={}):
             self.assertEqual(update_pi.main(["--check"]), 0)
         self.assertFalse([c for c in ssh.call_args_list if "sudo" in c.args[1]])
+
+    def test_the_face_models_only_go_when_they_are_the_proven_files(self):
+        import hashlib
+        kept = Path(tempfile.mkdtemp(prefix="winston-face-kept-"))
+        good = {"face-yunet.onnx": b"yunet", "face-sface.onnx": b"sface"}
+        named = {name: ("https://example.invalid/" + name, hashlib.sha256(data).hexdigest()) for name, data in good.items()}
+        fetched = []
+
+        def fetch(url, timeout=None):
+            fetched.append(url)
+            return io.BytesIO(good[url.rsplit("/", 1)[1]])
+        with patch.object(update_pi, "FACE", named), patch.object(update_pi.urllib.request, "urlopen", fetch):
+            self.assertEqual(update_pi.face_files(kept), good)
+            self.assertEqual(update_pi.face_files(kept), good)
+            self.assertEqual(len(fetched), 2, "fetched once, then kept on the laptop")
+            (kept / "face-sface.onnx").write_bytes(b"tampered")
+            with patch.object(update_pi.urllib.request, "urlopen", lambda url, timeout=None: io.BytesIO(b"not the model")):
+                self.assertEqual(update_pi.face_files(kept), {}, "a file with the wrong fingerprint is never sent")
+        self.assertEqual({d for _u, d in update_pi.FACE.values()}, {
+            "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4", "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79"},
+            "the fingerprints recorded when the face check was proven on 7 December")
+        self.assertTrue({"face_verify.py", "face_session.py", "requirements-face.txt"} <= set(update_pi.FILES))
 
 
 @unittest.skipUnless(os.name == "posix", "the Pi's half needs Linux")
@@ -219,6 +242,47 @@ class Pi(unittest.TestCase):
             self.updater.apply()
         self.assertIn("doesn't load", str(told.exception))
         self.assertEqual(self.state(), before)
+
+    def test_the_face_step_is_put_in_place_and_his_template_is_kept(self):
+        import hashlib
+        face = self.root / "var/lib/winston/face"
+        self.updater.apply()
+        self.assertFalse(face.exists())
+        self.assertTrue(any("face models didn't come along" in line for line in self.said), "without the models it waits, and says so")
+        self.assertTrue((self.tools / "winston-job-gate").read_text() != "old winston-job-gate", "and the rest of the update still went on")
+        # the models arrive (here: stand-ins with their own fingerprints), and the camera tools start
+        models = {"face-yunet.onnx": b"yunet stand-in", "face-sface.onnx": b"sface stand-in"}
+        for name, data in models.items():
+            (self.stage / name).write_bytes(data)
+        named = {staged: (name, hashlib.sha256(models[staged]).hexdigest()) for staged, (name, _digest) in self.module.FACE_MODELS.items()}
+        time.sleep(1.1)                                             # each update keeps its backup under the second it ran
+        (face / "private").mkdir(parents=True)                      # he had learned his face before this update
+        (face / "private" / "craig.npy").write_text("his template")
+        with patch.object(self.module, "FACE_MODELS", named), patch.object(self.updater, "_face_tools", lambda python, where: True):
+            self.updater.apply()
+            self.assertIn("Installed the face step", self.said)
+            self.assertEqual({p.name for p in face.iterdir()}, {"verify.py", "session.py", "models", ".venv", "private", "version"})
+            self.assertEqual((face / "session.py").read_bytes(), (self.stage / "face_session.py").read_bytes())
+            self.assertEqual(sorted(p.name for p in (face / "models").iterdir()), ["sface.onnx", "yunet.onnx"])
+            self.assertTrue((face / ".venv" / "bin" / "python").exists())
+            self.assertEqual((face / "private" / "craig.npy").read_text(), "his template")
+            self.assertEqual((face / "private").stat().st_mode & 0o777, 0o700)
+            self.assertEqual((face.stat().st_mode & 0o777, (face / "verify.py").stat().st_mode & 0o777), (0o755, 0o644))
+            time.sleep(1.1)
+            self.updater.apply()
+            self.assertIn("already has this version", self.said[-1])
+            sys.path.insert(0, str(ROOT / "pi"))
+            import winston_job_gate as gate
+            self.assertEqual(gate.camera_ready([face], cameras=["/dev/video0"]), (True, ""), "and the gate finds it ready")
+        # camera tools that don't start leave Welcome waiting, and nothing else undone
+        (face / "version").write_text("older")
+        time.sleep(1.1)
+        with patch.object(self.module, "FACE_MODELS", named), patch.object(self.updater, "_face_tools", lambda python, where: False), \
+                patch.object(self.module.subprocess, "run", wraps=self.module.subprocess.run) as ran:
+            self.updater.apply()
+        self.assertTrue(any("camera tools (OpenCV) don't start" in line for line in self.said))
+        self.assertEqual((face / "private" / "craig.npy").read_text(), "his template")
+        self.assertTrue(any("pip" in str(call) and "requirements-face.txt" in str(call) for call in ran.call_args_list), "it tried to fetch the proven versions")
 
     def test_an_unapproved_search_folder_is_not_set(self):
         self.updater.apply("somewhere-else")

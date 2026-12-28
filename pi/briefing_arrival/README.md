@@ -155,6 +155,23 @@ and `nathan-test.json` were deleted and the next check returned
 were mode `0600`. It is outside Git, mail archives, normal project backups and
 diagnostic logs.
 
+## Welcome's face step (28 December 2026)
+
+`session.py` is what Welcome on his PC uses. The camera has one owner at a time, so while the preview is open this one
+program holds it: it sends the picture frame by frame, reports how many faces it sees and where (the page draws its mesh
+there), and takes the four poses (front, left, right, chin up) from its own frames. Nothing is saved until the last pose;
+then one averaged template is written in the same two files `verify.py` reads, and his consent is recorded, since he chose
+"Learn my face". A turned pose is only blended in when it still looks like the front shot. The fresh check afterwards is
+`verify.py verify --purpose authorized_retest`, run alone after the preview has let go of the camera.
+
+Only the job gate starts it (`camera_preview_start` from his paired PC), it listens on 127.0.0.1 only, and it stops when
+told, when nobody has asked it anything for 40 seconds, or after five minutes. On the Pi it lives in
+`/var/lib/winston/face` (programs, `models/`, `.venv/` owned by root; `private/` open only to the gate's account), put
+there by `update_winston.py`. Proven so far with a pretend camera only; the first run on the real webcam is still to do.
+
+The tap-time check in `winston_touch.py` still reads its own `--face-root`. Until that points at the same folder and
+account, a face learned in Welcome is used for Welcome's own check only.
+
 ## Existing arrival prototype
 
 `arrival.py` remains a separate future background arrival experiment. Prompt 2

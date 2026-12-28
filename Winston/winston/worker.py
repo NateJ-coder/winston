@@ -287,6 +287,17 @@ class Worker:
                         "preview_transport": reply.get("preview_transport") if reply.get("preview") is True else None,
                         "enroll": reply.get("enroll") is True, "verify": reply.get("verify") is True}
 
+    def camera(self, op, timeout=15, **fields):
+        """One camera request to the desk unit, for Welcome's face step. Raises in plain words when it can't be asked."""
+        transport = self.transport
+        if transport is None or self.state.get("code") != "connected" or transport.simulated:
+            raise RuntimeError("I can’t reach my camera just now.")
+        try:
+            return transport.request({"op": op, **fields}, timeout=timeout)
+        except TransportError as exc:
+            raise RuntimeError("My desk unit needs its update before I can use my camera here." if "unsupported operation" in str(exc)
+                               else str(exc)[:200] or "I can’t reach my camera just now.") from None
+
     def refresh_voices(self):
         """He pressed "Try again" where the voices are chosen: ask the desk unit for them now. Never raises; the page shows what came back."""
         transport = self.transport
@@ -683,7 +694,10 @@ class Worker:
             # His face decides only when he switched the face check on for this PC. Whatever the desk unit made of its
             # camera otherwise (none fitted, nothing set up yet, a choice left over from another PC) never blocks a tap.
             camera_requested = bool(self.cfg.get("camera_checks_enabled", False))
-            presence_ok = not camera_requested or (payload.get("wake_allowed") is True and payload.get("status") == "match")
+            # And when the desk unit says it isn't checking faces at taps at all ("disabled": that part isn't set up there),
+            # a tap goes through: a face learned in Welcome must never be the reason his taps stop working.
+            presence_ok = (not camera_requested or payload.get("status") == "disabled"
+                           or (payload.get("wake_allowed") is True and payload.get("status") == "match"))
             if self.touch_practice_active():
                 desktop_kind = "touch_practice"
             elif not presence_ok:

@@ -80,6 +80,38 @@ class App:
     def show_today(self):
         return self.show_window()
 
+    # ---------------------------------------------------------------- Welcome's face step
+    FACE_POSES = ("front", "left", "right", "up")          # the same four as desk/Welcome UI/welcome-flow.js and the desk unit
+
+    def face_step(self, name, body):
+        """The camera on the desk unit, for Welcome and Settings only. The picture passes through here to the page and is kept nowhere."""
+        w = self.worker
+        keep = lambda reply, *keys: {k: reply[k] for k in keys if k in reply}
+        if name == "camera-preview-start":
+            reply = w.camera("camera_preview_start", timeout=20)
+            if reply.get("active") is not True:
+                raise RuntimeError("I couldn’t open my camera just now.")
+            w.event("The camera preview was opened")
+            return {"frames": True, "transport": "private_link"}
+        if name == "camera-preview-stop":
+            try:
+                w.camera("camera_preview_stop", timeout=10)
+            except RuntimeError:
+                pass                                      # it closes itself when nobody is asking
+            return {"active": False}
+        if name in ("camera-preview-state", "camera-preview-frame"):
+            reply = w.camera(name.replace("-", "_"), timeout=6)
+            return keep(reply, "active", "faces", "exclusive", "box", *(["jpeg"] if name.endswith("frame") else []))
+        if name == "face-enroll":
+            if body.get("consent") is not True or body.get("purpose") != "enrollment" or body.get("pose") not in self.FACE_POSES:
+                raise ValueError("Learning a face needs your yes and one of the poses")
+            reply = w.camera("face_enroll", timeout=25, consent=True, pose=body["pose"])
+            if reply.get("saved") is True:
+                w.event("His face was learned on the desk unit")
+            return keep(reply, "status", "operation", "pose", "saved", "reason")
+        reply = w.camera("face_verify", timeout=35)
+        return keep(reply, "status", "operation", "reason")
+
     # ---------------------------------------------------------------- status
     def status(self):
         self.window_seen = time.time()
@@ -213,6 +245,8 @@ class App:
             return w.voice_request(name.removeprefix("voice-"), body.get("voice"))
         if name == "camera-refresh":
             return w.camera_status(ask=True)
+        if name in ("camera-preview-start", "camera-preview-state", "camera-preview-frame", "camera-preview-stop", "face-enroll", "face-verify"):
+            return self.face_step(name, body)
         if name == "voice-refresh":
             found = w.refresh_voices()
             voices = [{"id": v["id"], "name": v["name"]} for v in found.get("catalog") or [] if isinstance(v, dict) and v.get("id") and v.get("name")]

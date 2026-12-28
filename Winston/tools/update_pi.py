@@ -35,6 +35,16 @@ FILES = {name: f"pi/{name}" for name in (
     "capabilityguide.py": "Winston/winston/capabilityguide.py", "coverage.json": "Winston/winston/ui/Practice/coverage.json",
     "mailwords.py": "Winston/winston/mailwords.py", "lookup_web.py": "Winston/winston/lookup_web.py", "passkey.py": "Winston/winston/passkey.py", "asks.py": "Winston/winston/asks.py"} | {
     name: f"pi/phone/{name}" for name in ("phone.html", "phone.css", "phone.js", "phone.webmanifest", "phone-192.png", "phone-512.png")}
+# Welcome's face step: the verifier proven on the Pi's webcam on 7 December, and the program that shows the preview and takes the poses.
+FILES |= {"face_verify.py": "pi/briefing_arrival/verify.py", "face_session.py": "pi/briefing_arrival/session.py",
+          "requirements-face.txt": "pi/briefing_arrival/requirements-face.txt"}
+# The two face models (OpenCV Zoo: YuNet, MIT; SFace, Apache 2.0), with the fingerprints recorded when they were proven.
+FACE = {
+    "face-yunet.onnx": ("https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
+                        "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"),
+    "face-sface.onnx": ("https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx",
+                        "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79"),
+}
 # What knows voices: sherpa-onnx (Apache 2.0) and WeSpeaker's model (CC BY 4.0). Fetched once to this laptop, and only these exact files.
 VOICE = {
     "sherpa_onnx.whl": ("sherpa-onnx==2.0.4", "e6d37cbc0c68f944e22dd920b26dcabf7a83c395ed05d99165c06ab8c1fc83e8"),
@@ -71,6 +81,28 @@ def voice_files(kept=KEPT) -> dict:
             out[name] = path.read_bytes()
     except (OSError, ValueError, StopIteration, subprocess.SubprocessError) as exc:
         print(f"Note: Winston can't learn voices yet, because a part couldn't be fetched ({exc}).", file=sys.stderr)
+        return {}
+    return out
+
+
+def face_files(kept=None) -> dict:
+    """The two face models, checked against their fingerprints every time. Nothing when they can't be fetched: the Pi then
+    uses the copies from its own 7 December trial, if they are still there and still the same."""
+    kept = kept or KEPT.with_name("face")
+    kept.mkdir(parents=True, exist_ok=True)
+    out = {}
+    try:
+        for name, (source, digest) in FACE.items():
+            path = kept / name
+            if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+                print(f"Fetching {name}. This happens once.", flush=True)
+                data = urllib.request.urlopen(source, timeout=180).read()
+                if hashlib.sha256(data).hexdigest() != digest:
+                    raise ValueError(f"{name} isn't the file it should be")
+                path.write_bytes(data)
+            out[name] = path.read_bytes()
+    except (OSError, ValueError) as exc:
+        print(f"Note: the face models couldn't be fetched ({exc}), so the Pi will look for its own copies.", file=sys.stderr)
         return {}
     return out
 
@@ -143,7 +175,7 @@ def main(argv=None) -> int:
     if not host:
         print("I can't reach Winston's Pi. Is it switched on?", file=sys.stderr)
         return 1
-    version, data = bundle(extra=voice_files())
+    version, data = bundle(extra=voice_files() | face_files())
     folder = f"winston-updates/{re.sub('[^0-9a-f]', '', version)[:12]}"
     print(f"Found the Pi at {host}. Sending version {version[:12]}…", flush=True)
     if ssh(host, f"umask 077 && mkdir -p ~/{folder} && tar xzf - -C ~/{folder}", data):

@@ -120,6 +120,8 @@ const WelcomeRuntime = (() => {
     previewStart() { return api("camera-preview-start"); },
     /** { active, faces, exclusive }. `faces` is only what the Pi's detector reports. */
     previewState() { return api("camera-preview-state"); },
+    /** One frame of the live picture, { jpeg, faces, box }, when the preview comes as frames instead of a link. */
+    frame() { return api("camera-preview-frame", {}, { timeout: 5000 }); },
     previewStop() { return connected ? api("camera-preview-stop").catch(() => {}) : Promise.resolve(); },
     /** Saves a face profile on the Pi. Only called after Craige chose "Learn my face". */
     /** One pose of his face, taken from the live preview's own frames: "front" first, then the rest. */

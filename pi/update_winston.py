@@ -34,6 +34,11 @@ WHATSAPP = ("winston_whatsapp.py", "whatsapp_dialogue.py", "winston_maintenance.
             "capabilityguide.py", "coverage.json", "mailwords.py", "lookup_web.py", "winston_brain.py", "winston_phone.py", "passkey.py", "asks.py",
             "phone.html", "phone.css", "phone.js", "phone.webmanifest", "phone-192.png", "phone-512.png")
 VOICE = ("sherpa_onnx.whl", "sherpa_onnx_core.whl", "voice-model.onnx")       # sent when the laptop has them
+# Welcome's face step. The program files come with every update; the models come along when the laptop has them.
+FACE = {"face_verify.py": "verify.py", "face_session.py": "session.py"}
+FACE_MODELS = {"face-yunet.onnx": ("yunet.onnx", "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"),
+               "face-sface.onnx": ("sface.onnx", "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79")}
+FACE_TRIAL = "home/winstonadmin/winston-acceptance-20261207/face"      # where it was proven on 7 December
 GATE_USER, GROUP = "winston-worker", "winston-jobs"
 UNITS = {"touch": "winston-touch.service", "whatsapp": "winston-whatsapp.service"}
 
@@ -70,6 +75,8 @@ class Updater:
         self.jobs = self.root / "var/lib/winston/jobs"
         self.backups = self.root / "var/backups/winston"
         self.voice = self.root / "opt/winston/voiceid"
+        self.face = self.root / "var/lib/winston/face"
+        self.trial = self.root / FACE_TRIAL
         self.drop_in = self.root / "etc/systemd/system/winston-whatsapp.service.d/phone.conf"
 
     # ---- looking
@@ -187,8 +194,8 @@ class Updater:
         self.say(f"Backed up to {backup}")
         try:
             for part, install in around.items():
-                install()
-                self.say(f"Installed the {part}")
+                if install() is not False:
+                    self.say(f"Installed the {part}")
             for kind, what, where in changes:
                 if kind == "tool":
                     self.replace(self.stage / what, where)
@@ -231,6 +238,14 @@ ReadWritePaths=/var/lib/winston/jobs/phone /var/lib/winston/jobs/approvals
                 out["voice learning"] = lambda: self._voice_place(mark)
         else:
             self.say("Note: the voice files didn't come along, so Winston can't learn voices yet.")
+        if all((self.stage / n).is_file() for n in (*FACE, "requirements-face.txt")):
+            mark = hashlib.sha256("".join([sha(self.stage / n) for n in (*FACE, "requirements-face.txt")] + [d for _n, d in FACE_MODELS.values()]).encode()).hexdigest()
+            if not ((self.face / "private").is_dir() and right(self.face, self.face / "version", mark)):
+                if all(self._face_model(staged, name, digest) for staged, (name, digest) in FACE_MODELS.items()):
+                    out["face step"] = lambda: self._face_place(mark)
+                else:
+                    self.say("Note: the two face models didn't come along and aren't on this Pi, so Welcome can't learn a face yet. "
+                             "Run the update again while the laptop is online.")
         return out
 
     def _phone_place(self):
@@ -271,6 +286,68 @@ ReadWritePaths=/var/lib/winston/jobs/phone /var/lib/winston/jobs/approvals
             # audio for the microphones; video for the camera; gpio for the touch pad (a group that may not exist yet)
             groups = ",".join(g for g in ("audio", "video", "gpio") if subprocess.run(["getent", "group", g], capture_output=True).returncode == 0)
             subprocess.run(["usermod", "-aG", groups, GATE_USER], check=True)
+
+    def _face_model(self, staged, name, digest):
+        """A model with the fingerprint it was proven with: the one sent along, else the Pi's own copy from the trial. None if neither."""
+        for path in (self.stage / staged, self.trial / "models" / name, self.face / "models" / name):
+            if path.is_file() and sha(path) == digest:
+                return path
+        return None
+
+    def _face_tools(self, python, models):
+        """Whether OpenCV starts here and loads both models."""
+        return subprocess.run([str(python), "-c", "import sys, cv2, numpy; cv2.FaceDetectorYN.create(sys.argv[1] + '/yunet.onnx', '', (640, 480)); "
+                               "cv2.FaceRecognizerSF.create(sys.argv[1] + '/sface.onnx', '')", str(models)],
+                              capture_output=True, text=True, timeout=180, env=os.environ | {"PYTHONDONTWRITEBYTECODE": "1"}).returncode == 0
+
+    def _face_place(self, mark):
+        """What Welcome's face step needs, beside the job folder: the two programs, the two models and OpenCV, owned by root;
+        and a private folder only the account that listens for the PC can open. His template, if there is one, is kept."""
+        fresh = self.face.with_name("face.new")
+        shutil.rmtree(fresh, ignore_errors=True)
+        (fresh / "models").mkdir(parents=True)
+        for staged, name in FACE.items():
+            shutil.copyfile(self.stage / staged, fresh / name)
+        for staged, (name, digest) in FACE_MODELS.items():
+            shutil.copyfile(self._face_model(staged, name, digest), fresh / "models" / name)
+        made = subprocess.run([sys.executable, "-m", "venv", "--system-site-packages", str(fresh / ".venv")], capture_output=True, text=True, timeout=180)
+        python = fresh / ".venv" / "bin" / "python"
+        works = lambda: python.exists() and self._face_tools(python, fresh / "models")
+        if not made.returncode and not works():
+            # The camera tools from the 7 December trial are the proven ones: copy them. Only if they are gone, fetch the same versions.
+            packages = next(iter(sorted((fresh / ".venv" / "lib").glob("python*/site-packages"))), None)
+            proven = next(iter(sorted((self.trial / ".venv" / "lib").glob("python*/site-packages"))), None)
+            if packages and proven and (proven / "cv2").is_dir():
+                shutil.copytree(proven, packages, dirs_exist_ok=True, symlinks=True)
+            if not works():
+                subprocess.run([str(python), "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-r", str(self.stage / "requirements-face.txt")],
+                               capture_output=True, text=True, timeout=900)
+        if made.returncode or not works():
+            # Welcome's face step waits; everything else in this update still goes on.
+            shutil.rmtree(fresh, ignore_errors=True)
+            self.say("Note: the camera tools (OpenCV) don't start on this Pi, so Welcome can't learn a face yet.")
+            return False
+        (fresh / "version").write_text(mark, encoding="utf-8")
+        for path in (fresh, *(p for p in fresh.rglob("*") if not p.is_symlink())):          # whatever the umask was
+            os.chmod(path, 0o755 if path.is_dir() or os.access(path, os.X_OK) else 0o644)
+        private = self.face / "private"
+        if private.is_dir():
+            shutil.move(str(private), str(fresh / "private"))        # his template and his choice stay exactly as they were
+        else:
+            (fresh / "private").mkdir()
+        os.chmod(fresh / "private", 0o700)
+        old = self.face.with_name("face.old")
+        shutil.rmtree(old, ignore_errors=True)
+        if self.face.exists():
+            self.face.rename(old)
+        fresh.rename(self.face)
+        shutil.rmtree(old, ignore_errors=True)
+        if os.geteuid() == 0 and self.root == Path("/"):
+            shutil.chown(self.face / "private", GATE_USER, GROUP)
+            for path in (self.face / "private").iterdir():
+                shutil.chown(path, GATE_USER, GROUP)
+            if subprocess.run(["getent", "group", "video"], capture_output=True).returncode == 0:
+                subprocess.run(["usermod", "-aG", "video", GATE_USER], check=True)
 
     def replace_text(self, path, text):
         with tempfile.TemporaryDirectory() as folder:
