@@ -143,7 +143,7 @@ class SelfCheck(unittest.TestCase):
         with patch("builtins.print"):
             silent = send_to_pc.check("pc", run=lambda c, **k: SimpleNamespace(returncode=0, stdout="asked" if "echo asked" in c[-1] else "waiting"), pause=lambda s: None, tries=3)
             none = send_to_pc.check("pc", run=lambda c, **k: SimpleNamespace(returncode=0, stdout="nofolder"), pause=lambda s: None)
-        self.assertEqual((silent, none), (1, 1))
+        self.assertEqual((silent, none), (1, 3))                                     # 3: the build on his PC is from before this check, so it was not tested
 
 
 if __name__ == "__main__":
