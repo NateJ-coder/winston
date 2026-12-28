@@ -14,11 +14,23 @@ if (-not (Test-Path $venvPy)) {
 $req = if ($Dev) { "requirements-dev.txt" } else { "requirements.txt" }
 & $venvPy -m pip install --disable-pip-version-check -q -r (Join-Path $PSScriptRoot $req)
 if ($LASTEXITCODE -ne 0) { throw "pip install -r $req failed" }
+# Only what the pages load goes into the app: no notes, tests, screenshots, Blender files or prototypes.
+$desk = Join-Path $PSScriptRoot "build\desk"
+if (Test-Path $desk) { Remove-Item $desk -Recurse -Force }
+$from = (Resolve-Path (Join-Path $PSScriptRoot "..\desk")).Path
+Get-ChildItem $from -Recurse -File | Where-Object {
+    $part = $_.FullName.Substring($from.Length)
+    $part -notmatch "\\(screenshots|Videos|Briefing UI)\\" -and $_.Extension -notmatch "^\.(md|py|blend.*)$" -and $_.Name -notlike "*.test.js" -and
+    ($_.Extension -ne ".glb" -or $_.Name -eq "Winston_animated_v2.glb")
+} | ForEach-Object {
+    $to = $desk + $_.FullName.Substring($from.Length)
+    New-Item -ItemType Directory -Force (Split-Path $to) | Out-Null
+    Copy-Item -LiteralPath $_.FullName $to
+}
 $ui = Join-Path $PSScriptRoot "winston\ui"
-$welcome = Join-Path $PSScriptRoot "..\desk\Welcome UI"
-$lookup = Join-Path $PSScriptRoot "..\desk\Lookup UI"
-$deskAssets = Join-Path $PSScriptRoot "..\desk\assets"
-$desk = Join-Path $PSScriptRoot "..\desk"
+$welcome = Join-Path $desk "Welcome UI"
+$lookup = Join-Path $desk "Lookup UI"
+$deskAssets = Join-Path $desk "assets"
 $core = Join-Path $PSScriptRoot "..\core"
 $ico = Join-Path $PSScriptRoot "winston.ico"
 & (Join-Path $PSScriptRoot "tools\build-desk-voice.ps1")
