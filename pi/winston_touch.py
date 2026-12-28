@@ -273,7 +273,7 @@ def _welcome_face(root: Path = None, run=subprocess.run) -> dict:
     try:
         ran = run([python, str(root / "verify.py"), "verify", "--profile", profile, "--purpose", "touch_wake",
                    "--models", str(root / "models"), "--private-dir", str(root / "private"), "--timeout", "8"],
-                  stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=25)
+                  stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
         status = json.loads(ran.stdout).get("status")
     except (OSError, ValueError, AttributeError, subprocess.SubprocessError) as error:
         status = f"not run ({type(error).__name__})"

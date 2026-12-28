@@ -90,7 +90,7 @@ def table():
         voice, whatsapp, box, by_tap = cells(row)
         note = lambda cell, away: "yes" if cell == "yes" else away
         lines.append(f"| {row[0]} | {note(voice, row[5] or 'no')} | {note(whatsapp, row[5] or 'no')} | "
-                     f"{note(box, 'says to ask aloud or on WhatsApp' if voice == 'yes' else row[5] or 'no')} | {note(by_tap, 'not a tap')} |")
+                     f"{note(box, 'handed to the same conversation' if voice == 'yes' else row[5] or 'no')} | {note(by_tap, 'not a tap')} |")
     return "\n".join(lines)
 
 
@@ -117,6 +117,9 @@ def main():
     said = Path(commands.__file__).read_text(encoding="utf-8")
     check("the Ask box cannot place “what came in from Antonio today”, and says where else to ask",
           not typed("what came in from Antonio today") and "ask me aloud or on WhatsApp" in said)
+    desk_page = (Path(commands.__file__).parent / "ui").parent.parent.parent / "desk" / "Today UI" / "today.js"
+    check("what the Ask box cannot place is handed to the same conversation as a spoken question, in the window and on the typed line",
+          "desk_type" in said and (not desk_page.is_file() or '"ask-desk"' in desk_page.read_text(encoding="utf-8")))
     # the sentence he got on launch day must be gone: looking at the screen now has a tool, and its 'off' names the setting
     from winston import preferences
     off = preferences.switched_off(type("C", (), {"get": lambda self, key, default=None: False})(), "screen_observe")

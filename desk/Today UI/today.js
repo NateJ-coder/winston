@@ -619,6 +619,13 @@ async function answerHim() {
     } finally { question.readOnly = false; }
   }
   if (LIVE) {
+    // Anything else goes to the same conversation as a spoken question, when my desk unit can take it.
+    try {
+      const result = await api("ask-desk", { text: question.value.trim() });
+      if (result.handled) { question.value = ""; return tell(result.said); }
+    } catch { /* not reachable: the choices below still help */ }
+  }
+  if (LIVE) {
     const said = question.value.trim();
     question.value = "";
     if (page !== "today" || opened) go("today");

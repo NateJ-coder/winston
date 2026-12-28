@@ -106,7 +106,20 @@ class DeskMicrophones(unittest.TestCase):
             said = commands.say(app, "what did the trustees say about the gate motor?")
         self.assertEqual((said["handled"], typed), (True, ["what did the trustees say about the gate motor?"]), "the Ask box hands what it has no command for to the conversation")
         self.assertFalse(commands.say(app, "what did the trustees say about the gate motor?")["handled"], "and says so plainly when the desk unit can't be reached")
-        from types import SimpleNamespace
+        self.assertIn("Practice only", app.action("nate-number", {"number": "082 123 4567"})["message"])
+        with patch.dict(app.cfg._data, {"mode": "pi"}):
+            with patch.object(app.worker, "desk_type", lambda text: typed.append(text) or True):
+                self.assertTrue(app.action("ask-desk", {"text": "what is on tomorrow?"})["handled"])
+                self.assertFalse(app.action("ask-desk", {"text": "x" * 601})["handled"])
+            self.assertFalse(app.action("ask-desk", {"text": "what is on tomorrow?"})["handled"])
+            self.assertEqual(typed[-1], "what is on tomorrow?")
+            sent = []
+            desk = SimpleNamespace(simulated=False, request=lambda msg, timeout=10: sent.append(msg) or {"ok": True})
+            with patch.object(app.worker, "transport", desk), patch.object(app.cfg, "set", lambda key, value: sent.append((key, value))):
+                self.assertIn("doesn’t look like", app.action("nate-number", {"number": "call me"})["error"])
+                self.assertIn("Saved", app.action("nate-number", {"number": "082 123 4567"})["message"])
+            self.assertEqual(sent[0], {"op": "maintainer_number", "number": "+27821234567"})
+            self.assertIn(("nate_alert_number", "+27821234567"), sent)
         replies = [{"ok": True, "available": True, "now": 100.0}, {"ok": True, "heard": {"at": 90.0, "clear": True}}, {"ok": True, "heard": {"at": 104.0, "clear": False}}]
         line = SimpleNamespace(simulated=False, request=lambda msg, timeout=8: replies.pop(0))
         with patch.object(app.worker, "transport", line), patch.dict(app.worker.state, {"code": "connected"}):

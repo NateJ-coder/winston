@@ -269,6 +269,14 @@ class App:
             if found:
                 return {"handled": True, "said": commands.run(self, *found)}
             return commands.email(self, text) or {"handled": False}
+        if name == "ask-desk":
+            # What he typed in Ask Winston and this PC has no short command for: the same conversation as a spoken question.
+            text = body.get("text")
+            if not isinstance(text, str) or not 0 < len(text.strip()) <= 600 or cfg.get("mode") == "demo" or getattr(self, "practice_mode", False):
+                return {"handled": False}
+            if not w.desk_type(text):
+                return {"handled": False}
+            return {"handled": True, "said": "I’m on it. My answer will come up on your screen."}
         if name in ("voice-prepare", "voice-preview", "voice-stop"):
             return w.voice_request(name.removeprefix("voice-"), body.get("voice"))
         if name == "camera-refresh":

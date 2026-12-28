@@ -45,18 +45,18 @@ where it is done instead.
 
 | What | Aloud at the desk | WhatsApp | Typed in the Ask box | A tap |
 |---|---|---|---|---|
-| Read an email | yes | yes | says to ask aloud or on WhatsApp | not a tap |
+| Read an email | yes | yes | handed to the same conversation | not a tap |
 | Draft or send an email | yes | yes | yes | not a tap |
-| Send the draft he has | yes | yes | says to ask aloud or on WhatsApp | not a tap |
-| Read the calendar | yes | yes | says to ask aloud or on WhatsApp | not a tap |
-| Open a meeting link | yes | yes | says to ask aloud or on WhatsApp | not a tap |
-| Look something up, spoken | yes | yes | says to ask aloud or on WhatsApp | not a tap |
+| Send the draft he has | yes | yes | handed to the same conversation | not a tap |
+| Read the calendar | yes | yes | handed to the same conversation | not a tap |
+| Open a meeting link | yes | yes | handed to the same conversation | not a tap |
+| Look something up, spoken | yes | yes | handed to the same conversation | not a tap |
 | Lookup page on his screen | yes (new) | yes | yes | not a tap |
 | Look at his screen | yes (new) | yes (new) | yes | yes |
 | Show me where | yes | yes | yes | not a tap |
-| Find a file | yes | yes | says to ask aloud or on WhatsApp | not a tap |
-| Print a document | yes | yes | says to ask aloud or on WhatsApp | not a tap |
-| Check the PC | yes | yes | says to ask aloud or on WhatsApp | not a tap |
+| Find a file | yes | yes | handed to the same conversation | not a tap |
+| Print a document | yes | yes | handed to the same conversation | not a tap |
+| Check the PC | yes | yes | handed to the same conversation | not a tap |
 | Change how Winston behaves | yes | yes | yes | not a tap |
 | Open a setting | yes | yes | yes | not a tap |
 | Microphones on or off | "be quiet" aloud; a tap or the box opens them | same | yes | yes |
@@ -64,11 +64,19 @@ where it is done instead.
 | Quiet | yes | yes | yes | yes |
 | Stop what he is doing | "stop" is heard before the dialogue | same | yes | yes |
 | Meeting recording question | asked on his PC | asked on his PC | yes | yes |
-| A tool made in the workshop | yes | yes | says to ask aloud or on WhatsApp | not a tap |
-| Anything else (the fallback) | yes | yes | says to ask aloud or on WhatsApp | not a tap |
+| A tool made in the workshop | yes | yes | handed to the same conversation | not a tap |
+| Anything else (the fallback) | yes | yes | handed to the same conversation | not a tap |
 | His signature | Settings only: needs his own hands | same | same | not a tap |
 | Teach his face | Settings only: needs his own hands | same | same | not a tap |
-| Choose or hear a voice | yes | yes | says to ask aloud or on WhatsApp | not a tap |
+| Choose or hear a voice | yes | yes | handed to the same conversation | not a tap |
 
-The Ask box is the narrow one. It knows its own short commands and sends everything else to "ask me aloud or on WhatsApp";
-putting it on the same dialogue as the other two is the "one mind" work that is still to do.
+The Ask box knows its own short commands and, from build two-b, hands everything else to the same conversation as a spoken
+question when the desk unit is connected; the answer comes up on his screen and is said aloud. When the desk unit can't be
+reached it offers to look the question up, put it on his list or look for a file.
+
+Pop-up cards, all of them. Winston's own, in one style, in the corner chosen in Settings: working, waiting for his OK, done,
+stopped, a problem, his spoken words, a notice, choosing part of the screen, watching, the microphone tag ("Mic on", "Mic off"),
+the box drawn round something he is shown, and the "Winston is asleep" page in his window. Windows' own style appears in three
+places only: a Windows notification instead of a card while a full-screen program or a presentation is in front, or while
+Winston is looking at the screen (build two-b makes that one say "Mic on" or "Mic off" too, where it said "Active" or
+"Inactive"); and two Windows message boxes, "Quit Winston?" and "Winston is already running but did not respond".
