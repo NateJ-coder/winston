@@ -136,7 +136,7 @@ class MicTests(unittest.TestCase):
         # As on his PC on 28 December: a question left pending from days before made every tap fail.
         for left in ({"meeting_prompt_pending": True}, {"meeting_prompt_pending": True, "meeting_prompt_at": time.time() - 61},
                      {"meeting_recording": True}, {"meeting_recording": True, "meeting_prompt_pending": True, "meeting_prompt_at": 5}):
-            self.cfg.update(meeting_prompt_pending=False, meeting_recording=False, meeting_prompt_at=0, **left)
+            self.cfg.update({"meeting_prompt_pending": False, "meeting_recording": False, "meeting_prompt_at": 0, **left})
             self.asked.clear(), self.tags.clear(), self.notes.clear()
             self.desk = "waiting"
             self.do("touch_listen_toggle")
