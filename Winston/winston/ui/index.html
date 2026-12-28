@@ -36,6 +36,21 @@
       <p id="meetingStatus"></p>
       <div class="row"><button class="button primary" id="meetingConfirm">Begin recording</button><button class="button secondary" id="meetingDecline">Not now</button></div>
     </div>
+    <details class="card" id="people">
+      <summary>People I know<span class="now" id="peopleNow"></span></summary>
+      <p>Whose email address I know, so a name is enough when you ask me to write to someone.</p>
+      <div id="peopleProposed" hidden>
+        <h3>Nate suggests adding these</h3>
+        <ul id="peopleProposedRows"></ul>
+        <div class="row"><button class="button primary" type="button" id="peopleYes">Add them</button><button class="button secondary" type="button" id="peopleNo">No</button></div>
+      </div>
+      <ul id="peopleRows"></ul>
+      <form id="peopleForm" class="row" autocomplete="off">
+        <input type="text" id="personName" placeholder="Name" aria-label="Name" autocomplete="off">
+        <input type="email" id="personAddress" placeholder="name@example.com" aria-label="Email address" autocomplete="off">
+        <button class="button secondary" type="submit">Add</button>
+      </form>
+    </details>
     <details class="card" id="microsoft">
       <summary>Email and calendar<span class="now" id="m365Now"></span></summary>
       <div data-m365>
@@ -264,6 +279,18 @@
           <button class="text-button danger" type="button" id="aiForget" hidden>Remove key</button>
         </form>
         <p class="muted">The same key lets Lookup search the whole web. Only the question is sent, never files or emails.</p>
+      </section>
+
+      <section>
+        <h3>Updates from Nate</h3>
+        <p class="muted">I look once a day for a build Nate has signed, and never install one without a yes. The GitHub key here can only read that one repository.</p>
+        <p class="muted" id="updateNow" role="status"></p>
+        <form id="updateForm" class="row" autocomplete="off">
+          <input type="password" id="updateKey" placeholder="Read-only GitHub key" aria-label="Read-only GitHub key" autocomplete="off">
+          <button class="button secondary" type="submit">Save key</button>
+          <button class="text-button danger" type="button" id="updateForget" hidden>Remove key</button>
+        </form>
+        <button class="button secondary" type="button" id="updateCheck">Check now</button>
       </section>
 
       <section>

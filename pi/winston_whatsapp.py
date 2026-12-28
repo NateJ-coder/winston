@@ -1383,7 +1383,8 @@ class WhatsappGateway:
             stages = [self.process_one, self.look_up, self.make_tools, self.pc_watch, self.complete_jobs, self.incident_followups, self.send_pending]
             if time.monotonic() >= self._next_maintenance:
                 self._next_maintenance = time.monotonic() + 60
-                stages[6:6] = [lambda: maintenance.accept_number(self, time.time()),
+                stages[6:6] = [lambda: maintenance.accept_reach(self, time.time()),
+                               lambda: maintenance.accept_number(self, time.time()),
                                lambda: maintenance.accept_desk_notes(self, time.time()),
                                lambda: maintenance.report_tick(self, time.time())]
             for stage in stages:

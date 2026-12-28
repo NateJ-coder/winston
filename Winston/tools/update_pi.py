@@ -36,6 +36,9 @@ FILES = {name: f"pi/{name}" for name in (
     "mailwords.py": "Winston/winston/mailwords.py", "lookup_web.py": "Winston/winston/lookup_web.py", "passkey.py": "Winston/winston/passkey.py", "asks.py": "Winston/winston/asks.py", "permissions.py": "Winston/winston/permissions.py"} | {
     name: f"pi/phone/{name}" for name in ("phone.html", "phone.css", "phone.js", "phone.webmanifest", "phone-192.png", "phone-512.png")}
 # Welcome's face step: the verifier proven on the Pi's webcam on 7 December, and the program that shows the preview and takes the poses.
+# What fetches a signed update when his PC asks for one.
+FILES |= {name: f"pi/{name}" for name in ("winston_update.py", "winston-update.service", "winston-update.path", "winston-update.timer")} | {
+    "release.py": "Winston/winston/release.py", "release.json": "Winston/winston/release.json"}
 FILES |= {"face_verify.py": "pi/briefing_arrival/verify.py", "face_session.py": "pi/briefing_arrival/session.py",
           "requirements-face.txt": "pi/briefing_arrival/requirements-face.txt"}
 # The two face models (OpenCV Zoo: YuNet, MIT; SFace, Apache 2.0), with the fingerprints recorded when they were proven.
@@ -139,13 +142,18 @@ def piper_files(kept=None, fetch=None) -> dict:
     return out
 
 
+def number(version) -> int:
+    """When it was committed, in seconds. A later build has a higher one, which is how "newer" is decided."""
+    return int(git("show", "-s", "--format=%ct", version).decode().strip())
+
+
 def bundle(ref=None, extra=None) -> tuple[str, bytes]:
     """The committed files, never half-finished edits, with a fingerprint of each. The main branch, unless WINSTON_PI_REF
     names another one: that is how a build that isn't merged yet is tried on the Pi."""
     version = git("rev-parse", ref or os.environ.get("WINSTON_PI_REF") or "main").decode().strip()
     files = {name: data if name.endswith(".png") else data.replace(b"\r\n", b"\n") for name, path in FILES.items() for data in [git("show", f"{version}:{path}")]}
     files |= extra or {}
-    files["manifest.json"] = json.dumps({"version": version, "files": {
+    files["manifest.json"] = json.dumps({"version": version, "number": number(version), "files": {
         n: hashlib.sha256(d).hexdigest() for n, d in files.items()}}, indent=1).encode()
     out = io.BytesIO()
     with tarfile.open(fileobj=out, mode="w:gz") as tar:

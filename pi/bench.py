@@ -513,7 +513,43 @@ def piper_sound(line=PRACTICE_LINE, root=None, run=subprocess.run):
     return made.stdout, rate
 
 
-def exercise():
+class Heat:
+    """The tests themselves must not overheat him: on 29 December Piper, Whisper and Qwen one after the other did. The heat is read
+    first, a heavy test waits until he has cooled down, and above 75 C the rest is left out."""
+    COOL, HOT = 62.0, 75.0
+
+    def __init__(self, reader=None, sleep=time.sleep, wait=150):
+        self.reader, self.sleep, self.wait = reader or (lambda: shell("vcgencmd", "measure_temp")), sleep, wait
+        self.highest, self.over = 0.0, threading.Event()
+
+    def now(self):
+        found = re.search(r"([\d.]+)", self.reader() or "")
+        value = float(found[1]) if found else None
+        self.highest = max(self.highest, value or 0.0)
+        return value
+
+    def watch(self):
+        """Also while a test runs, for the highest figure."""
+        def run():
+            while not self.over.wait(2):
+                self.now()
+        threading.Thread(target=run, daemon=True).start()
+        return self
+
+    def may(self, tool, route) -> bool:
+        """Before a heavy test. False, and said so, when he stays too warm."""
+        waited, value = 0, self.now()
+        while value is not None and value > self.COOL and waited < self.wait:
+            self.sleep(5)
+            waited += 5
+            value = self.now()
+        if value is not None and value > self.HOT:
+            result(tool, route, "SKIPPED", f"{value:.0f} C after waiting {waited} s: too warm to test this now")
+            return False
+        return True
+
+
+def exercise(warm=None):
     """Every part that can be tried with nobody there and no sound, changing nothing. Asking him a question is left out on
     purpose: he would answer out loud and act on it."""
     good = True
@@ -521,8 +557,9 @@ def exercise():
         now = shell("systemctl", "is-active", name) or "unknown"
         result("service " + name, "desk unit", "PASS" if now == "active" else "FAIL", now)
         good = good and now == "active"
-    heat = re.search(r"([\d.]+)", shell("vcgencmd", "measure_temp") or "")
-    result("heat", "desk unit", "PASS" if heat and float(heat[1]) < 65 else "NOT READY", (heat[1] + " C") if heat else "unknown")
+    warm = warm or Heat().watch()
+    before = warm.now()
+    result("heat before the tests", "desk unit", "PASS" if before is not None and before < 65 else "NOT READY", f"{before} C" if before is not None else "unknown")
     state = read(JOBS / "talk" / "state.json") or {}
     age = time.time() - state.get("at", 0)
     result("desk microphones", "tap and voice", "PASS" if state and age < 90 and state.get("state") != "off" and not state.get("mic") else "FAIL",
@@ -562,7 +599,7 @@ def exercise():
     try:
         if not (PIPER_ROOT / "voice.onnx").is_file():
             result("Piper, the stand-in voice", "voice", "NOT READY", "her voice file is not on this desk unit (the update installs it)")
-        else:
+        elif warm.may("Piper, the stand-in voice", "voice"):
             began = time.time()
             sound = piper_sound()
             result("Piper, the stand-in voice", "voice", "PASS", f"{len(sound[0]) / 2 / sound[1]:.1f} s of speech made in {time.time() - began:.1f} s, not played")
@@ -570,7 +607,9 @@ def exercise():
         result("Piper, the stand-in voice", "voice", "SKIPPED", "this account may not read her folder")
     except Exception as error:
         result("Piper, the stand-in voice", "voice", "FAIL", f"{type(error).__name__}: {error}")
-    if sound:
+    if sound and not warm.may("speech to words (Whisper)", "voice"):
+        pass
+    elif sound:
         try:
             import numpy as np
             import winston_ears
@@ -586,8 +625,9 @@ def exercise():
     else:
         result("speech to words (Whisper)", "voice", "SKIPPED", "needs Piper's practice sentence")
     try:
-        fine = local_model()
-        result("local model (Qwen)", "all routes", "PASS" if fine else "FAIL", "see the lines above")
+        if warm.may("local model (Qwen)", "all routes"):
+            fine = local_model()
+            result("local model (Qwen)", "all routes", "PASS" if fine else "FAIL", "see the lines above")
     except Exception as error:
         result("local model (Qwen)", "all routes", "FAIL", f"{type(error).__name__}: {error}")
     try:
@@ -596,6 +636,10 @@ def exercise():
     except Exception as error:
         result("newest version and no failed services", "desk unit", "FAIL", type(error).__name__)
     rehearsal()
+    warm.now()
+    warm.over.set()
+    result("highest heat during the tests", "desk unit", "PASS" if warm.highest <= warm.HOT else "NOT READY",
+           (f"{warm.highest:.0f} C" if warm.highest else "unknown") + "; " + warnings(shell("vcgencmd", "get_throttled")))
     return good
 
 

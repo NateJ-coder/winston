@@ -43,6 +43,13 @@ ANSWER_SECONDS = 75         # the gateway tries Claude, then the model on the Pi
 FILLER_SECONDS = 3.0        # silence longer than this gets a "one moment"
 NAME = re.compile(r"\b(?:hey |hello |hi |okay |ok |excuse me,? )?(?:winston|winstan|winsten|winstone)\b[\s,.!?:]*", re.I)
 ENOUGH = re.compile(r"\W*(?:that'?s? (?:is )?(?:all|enough)|that will be all|that'?ll be all|nothing(?: else)?|never ?mind|no,? thank(?:s| you)|thank(?:s| you)(?: very much)?|good ?(?:bye|night)|bye)\W*(?:winston)?\W*", re.I)
+# The one question an update may ask, and what counts as its answer. The words are here, so nothing that reaches the Pi can change them.
+UPDATE_ASK = "Nate has an update for me. It takes about two minutes. Shall I install it now?"
+UPDATE_SECONDS = 30
+_YES = r"(?:yes|yeah|yep|ja|sure|ok(?:ay)?|please|go ahead|do it|install (?:it|that|the update)|you (?:can|may)|now|thanks?|thank you|winston)"
+UPDATE_YES = re.compile(rf"\W*(?=.*\b(?:yes|yeah|yep|ja|sure|ok(?:ay)?|go ahead|do it|install|you (?:can|may))\b){_YES}(?:\W+{_YES})*\W*", re.I)
+UPDATE_TONIGHT = re.compile(r"\W*(?:(?:no|yes|ok(?:ay)?|do it|install it|rather|please|maybe)\W+)*(?:tonight|this evening)(?:\W+(?:please|rather|winston|instead))*\W*", re.I)
+UPDATE_NO = re.compile(r"\W*(?:no|nope|nee|not (?:now|yet|today)|later|another time|don'?t|leave it)\b.{0,40}", re.I)
 HUSH = re.compile(r"\W*(?:stop(?: talking| it)?|quiet|be quiet|hush|shush|shh+|shut up)\W*(?:winston)?\W*", re.I)
 MIC_OFF = re.compile(r"\W*(?:(?:turn |switch )?(?:the |your )?(?:mic|microphone) off|(?:turn|switch) off (?:the |your )?(?:mic|microphone)|stop listening)\W*(?:winston)?\W*", re.I)
 
@@ -484,6 +491,8 @@ class Talk:
         self.cut_at = float("-inf")                # when a tap last ended an explanation
         self.test_until = 0.0                      # "Listen to me now" in Settings: ten seconds of hearing, answering nothing
         self.seen_typed = (read(self.jobs / "talk" / "typed.json") or {}).get("id")
+        self.seen_update, self.update_ask, self.update_until = (read(self.jobs / "talk" / "update.json") or {}).get("id"), None, 0.0
+        self.who = {}                              # when he, and when somebody else, was last heard
         self.telling, self.seen_walk = None, (read(self.jobs / "talk" / "tell.json") or {}).get("walk")
 
     # ---- what he chose on the PC
@@ -509,7 +518,7 @@ class Talk:
         """For the PC: whether the microphones are on, why the voice is silent if it is, and which line of an explanation he is on."""
         try:
             write(self.jobs / "talk" / "state.json", {"state": name, "at": self.clock(), "voice": self.trouble, "mic": self.mic.problem,
-                                                          "heard": getattr(self, "last", None), "telling": self.telling})
+                                                          "heard": getattr(self, "last", None), "telling": self.telling, "who": self.who})
         except OSError:
             pass
 
@@ -638,6 +647,8 @@ class Talk:
             self.stay()
             self.phrase(self._greeting())
             return
+        if self._update_answer(rest, both, seconds):
+            return
         if HUSH.fullmatch(rest):
             self.open_until = 0
             self.phrase("hush")
@@ -652,6 +663,7 @@ class Talk:
             return
         self.stay()
         him = bool(self.verify and self.verify(both, seconds))
+        self.who["him" if him else "other"], self._told = self.clock(), None
         if scene := self.judge.scene(rest):
             self.phrase(scene)
         self.ask(rest, him)
@@ -827,6 +839,45 @@ class Talk:
         if self.wanted:
             self.stay()                          # "and what about flats?" needs no name
 
+    # ---- an update Nate published
+    def _update_question(self):
+        """Ask him, once, when his PC says there is one and he is at his desk. Silence, or anything else he says, installs nothing."""
+        ask = read(self.jobs / "talk" / "update.json") or {}
+        key = ask.get("id")
+        if key in (None, self.seen_update):
+            return
+        self.seen_update, self.update_ask = key, None
+        if not re.fullmatch(r"[0-9a-f]{32}", str(key)) or not 0 <= self.clock() - ask.get("at", 0) <= 15:
+            return
+        if self.prefs().get("quiet") or not self.wanted or self.resting() or self.clock() < self.open_until:
+            return                                           # quiet, or in the middle of a conversation: the card on his screen is enough
+        if not self.speak(UPDATE_ASK, show=False) or self.trouble:
+            return
+        self.update_ask, self.update_until = key, self.clock() + UPDATE_SECONDS
+        self.open_until = self.update_until
+
+    def _update_answer(self, rest, both, seconds) -> bool:
+        """The very next thing he says, and only that, can be the answer. A yes counts only in his own voice."""
+        key, self.update_ask = self.update_ask, None
+        if key is None or self.clock() - (seconds or 0) > self.update_until:
+            return False
+        answer = "tonight" if UPDATE_TONIGHT.fullmatch(rest) else "yes" if UPDATE_YES.fullmatch(rest) else "no" if UPDATE_NO.fullmatch(rest) else ""
+        if not answer:
+            return False                                     # he said something else: that is an ordinary request, and the card stays
+        if answer != "no" and not (self.verify and self.verify(both, seconds)):
+            answer = "unsure"
+        event = f"update-{uuid.uuid4().hex}"
+        try:
+            write(self.jobs / "events" / f"{event}.json", {"id": event, "kind": "update_answer", "at": self.clock(), "device": None, "state": "pending",
+                                                           "acked_by": [], "payload": {"ask": key, "answer": answer}})
+        except OSError as error:
+            log("His PC can't be told:", type(error).__name__)
+            answer = "unsure"
+        self.open_until = 0
+        self.speak({"yes": "Thank you. I'm installing it now. I'll be back in about two minutes.", "tonight": "All right. I'll do it this evening.",
+                    "no": "All right, not now.", "unsure": "I'm not certain that was you, so please press Install on the card."}[answer])
+        return True
+
     # ---- the PC's taps, and what he told the PC
     def _asked_by_tap(self, busy=False):
         """A tap from the PC. `busy` is when the pulse sees it while Winston is in the middle of something: it then closes
@@ -924,6 +975,7 @@ class Talk:
         self._typed()
         self._voices()
         self._explain()
+        self._update_question()
         testing = self.clock() < self.test_until
         shut = not testing and (bool(prefs.get("quiet")) or not self.wanted or self.resting())
         if shut != self.mic.closed.is_set():

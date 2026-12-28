@@ -58,6 +58,79 @@ class Desk(unittest.TestCase):
     def prefs(self, **chosen):
         (self.jobs / "preferences" / "pc.json").write_text(json.dumps({"name": "Craige", "manner": "butler", "voice": "", "quiet": False, "at": 1, **chosen}))
 
+    # ---- the one question an update asks
+    def offer(self, key="a" * 32, age=0):
+        (self.jobs / "talk" / "update.json").write_text(json.dumps({"id": key, "at": self.clock() - age}))
+        self.talk._update_question()
+
+    def told_pc(self):
+        rows = [json.loads(p.read_text()) for p in (self.jobs / "events").glob("*.json")]
+        for path in (self.jobs / "events").glob("*.json"):
+            path.unlink()
+        return [r["payload"] for r in rows if r["kind"] == "update_answer"]
+
+    def test_an_update_is_asked_in_fixed_words_and_a_yes_counts_only_in_his_voice(self):
+        self.offer()
+        self.assertEqual(self.said, ["Nate has an update for me. It takes about two minutes. Shall I install it now?"])
+        self.hear("Yes please.")                                 # no name needed: he was just asked
+        self.assertEqual(self.told_pc(), [{"ask": "a" * 32, "answer": "yes"}])
+        self.assertIn("installing it now", self.said[-1])
+        self.mind.say.assert_not_called()
+        self.offer()                                             # the same question isn't asked twice
+        self.assertEqual(len([x for x in self.said if "Shall I" in x]), 1)
+        for him in (Mock(return_value=False), None):             # somebody else, or no voice learned yet
+            self.talk.verify = him
+            self.offer(key=os.urandom(16).hex())
+            self.hear("Yes, go ahead")
+            self.assertEqual(self.told_pc()[0]["answer"], "unsure")
+            self.assertIn("press Install on the card", self.said[-1])
+
+    def test_an_update_yes_is_only_the_very_next_thing_and_only_for_half_a_minute(self):
+        self.offer()
+        self.answers[:] = ["It is noon."]
+        self.hear("What time is it?")                            # something else: an ordinary question, and the update's is over
+        self.assertEqual(self.told_pc(), [])
+        self.mind.say.assert_called_once()
+        self.hear("Yes")
+        self.assertEqual(self.told_pc(), [])
+        self.offer(key="b" * 32)
+        self.clock.now += 40
+        self.talk.open_until = self.clock.now + 5
+        self.hear("Yes")
+        self.assertEqual(self.told_pc(), [])
+        for n, (words, answer) in enumerate((("No thank you", "no"), ("Not now", "no"), ("Do it tonight", "tonight"))):
+            self.talk.open_until = 0
+            self.offer(key=f"{n}" * 32)
+            self.hear(words)
+            self.assertEqual(self.told_pc()[0]["answer"], answer, words)
+
+    def test_an_update_is_not_asked_when_quiet_closed_resting_talking_or_late(self):
+        self.prefs(quiet=True)
+        self.offer("1" * 32)
+        self.prefs()
+        self.talk.wanted = False
+        self.offer("2" * 32)
+        self.talk.wanted = True
+        self.talk.stay()
+        self.offer("3" * 32)
+        self.talk.open_until = 0
+        self.offer("4" * 32, age=60)
+        with patch.object(self.talk, "resting", return_value=True):
+            self.offer("5" * 32)
+        self.offer("../../x")
+        self.assertEqual(self.said, [])
+
+    def test_the_pc_learns_when_he_or_somebody_else_was_heard_and_never_the_words(self):
+        self.hear("Winston, what time is it?")
+        self.talk._tell()
+        state = json.loads((self.jobs / "talk" / "state.json").read_text())
+        self.assertEqual(set(state["who"]), {"him"})
+        self.him.return_value = False
+        self.hear("Winston, and tomorrow?")
+        self.talk._tell()
+        self.assertEqual(set(json.loads((self.jobs / "talk" / "state.json").read_text())["who"]), {"him", "other"})
+        self.assertNotIn("tomorrow", json.dumps(json.loads((self.jobs / "talk" / "state.json").read_text())))
+
     def test_online_listening_only_when_chosen_and_only_for_him(self):
         asked = []
 

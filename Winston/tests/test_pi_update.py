@@ -162,6 +162,22 @@ class Pi(unittest.TestCase):
                 "jobs": (self.tools / "winston_jobs.py").exists(), "current": (self.app / "current").resolve().name,
                 "env": self.env.read_text()}
 
+    def test_the_fetcher_is_put_in_place_and_the_version_is_known(self):
+        installed = self.root / "var/lib/winston-update/installed.json"
+        self.updater.apply("local-disk-c")
+        place = self.root / "usr/local/lib/winston-update"
+        self.assertEqual({p.name for p in place.iterdir()}, set(self.module.FETCHER))
+        for unit in self.module.FETCHER_UNITS:
+            self.assertTrue((self.root / "etc/systemd/system" / unit).is_file())
+        self.assertIn("enable --now winston-update.path", self.log.read_text())
+        command = self.root / "usr/local/sbin/winston-update"
+        self.assertEqual(command.stat().st_mode & 0o777, 0o755)
+        self.assertTrue((self.root / "var/lib/winston/jobs/release").is_dir())
+        self.assertEqual(json.loads(installed.read_text())["version"], "f" * 12)
+        self.assertNotIn("signed updates", self.updater._around())
+        self.updater.rollback()
+        self.assertEqual(json.loads(installed.read_text()), {})
+
     def test_update_then_nothing_left_to_do_then_back(self):
         before = self.state()
         self.updater.apply("local-disk-c")

@@ -235,6 +235,7 @@ def view(app) -> dict:
         "brief": {"date": today.isoformat(), "first": [t | {"kind": "task"} for t in ranked if t["status"] != "to_confirm"], "more": [],
                   "to_confirm": [t for t in ranked if t["status"] == "to_confirm"], "sources_behind": [], "sources_missing": []},
         "later": list(later), "done": done, "calendar": app.appointments.view(),
+        "update": app.updates.card() if getattr(app, "updates", None) is not None and not demo else None,
         "approvals": [a for a in approvals if a["state"] in ("pending", "confirming")],
         "unsure": [a for a in approvals if a["state"] in ("unresolved", "unresolved_decline")],
         "missed": [a for a in approvals if a["state"] == "expired" and a["at"] >= midnight.timestamp()],

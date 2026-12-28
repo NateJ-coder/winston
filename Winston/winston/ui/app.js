@@ -107,6 +107,26 @@
       $("mailboxSaid").textContent = d.message; $("mailboxAdd").open = false;
     } catch (error) { $("mailboxSaid").textContent = error.message; }
   };
+  // ---------------------------------------------------------------- people I know
+  let suggested = [];
+  function drawPeople(d) {
+    if (!d || !d.people) return;
+    const row = (p, more) => { const li = document.createElement("li"); li.append(p.name + "  "); const a = document.createElement("span"); a.className = "muted"; a.textContent = p.address + (more || ""); li.append(a); return li; };
+    $("peopleNow").textContent = d.proposed.length ? "Nate has a suggestion" : d.people.length ? `${d.people.length} ${d.people.length === 1 ? "person" : "people"}` : "Nobody yet";
+    $("peopleRows").replaceChildren(...d.people.map(p => { const li = row(p), b = document.createElement("button"); b.type = "button"; b.className = "text-button danger"; b.textContent = "Remove"; b.setAttribute("aria-label", "Remove " + p.name);
+      b.onclick = async () => { if (confirm(`Forget ${p.name}'s address?`)) drawPeople(await act("people-remove", { name: p.name }, "Forgotten")); }; li.append(" ", b); return li; }));
+    suggested = d.proposed.map(p => [p.name, p.address]);
+    $("peopleProposed").hidden = !suggested.length;
+    $("peopleProposedRows").replaceChildren(...d.proposed.map(p => row(p, p.now ? ` (now ${p.now})` : "")));
+  }
+  $("peopleForm").onsubmit = async (e) => { e.preventDefault(); const d = await act("people-add", { name: $("personName").value, address: $("personAddress").value }, "Added"); if (d) { $("personName").value = $("personAddress").value = ""; drawPeople(d); } };
+  $("peopleYes").onclick = async () => drawPeople(await act("people-proposed", { yes: true, rows: suggested }, "Added"));
+  $("peopleNo").onclick = async () => drawPeople(await act("people-proposed", { yes: false, rows: suggested }, "All right. Nobody was added."));
+  api("people").then(drawPeople).catch(() => {});
+  $("people").addEventListener("toggle", () => { if ($("people").open) api("people").then(drawPeople).catch(() => {}); });
+  $("updateForm").onsubmit = async (e) => { e.preventDefault(); const key = $("updateKey").value.trim(); if (!key) return; $("updateKey").value = ""; await act("update-key", { key }, "Key saved"); };
+  $("updateForget").onclick = () => confirm("Remove the update key from this PC?") && act("update-key", {}, "Key removed");
+  $("updateCheck").onclick = async () => { $("updateCheck").disabled = true; try { const d = await act("update-check", {}, ""); if (d && d.message) toast(d.message); } finally { $("updateCheck").disabled = false; } };
   $("nateNumberForm").onsubmit = async (e) => {
     e.preventDefault();
     try { const d = await api("nate-number", { number: $("nateNumber").value }); $("nateNumberSaid").textContent = d.error || d.message || ""; if (!d.error) $("nateNumber").value = ""; }
@@ -366,6 +386,13 @@
 
     $("startAtSignIn").checked = s.start_at_sign_in;
     if (s.mailboxes) drawMail(s.mailboxes);
+    if (s.updates) {
+      const u = s.updates;
+      $("updateNow").textContent = [u.version ? `This is ${u.version}.` : "", !u.on ? "Updates aren't set up in this build yet." : !u.key_saved ? "Save the key first." : u.ready ? `${u.ready} is ready and waits for a yes in Today.` : "",
+        u.outcome ? `Last: ${u.outcome}` : ""].filter(Boolean).join(" ");
+      $("updateForget").hidden = !u.key_saved;
+      $("updateCheck").disabled = !u.on || !u.key_saved || u.busy;
+    }
     $("nateNumberNow").textContent = s.nate_alert_number
       ? "WhatsApp alerts about limits and faults go to " + s.nate_alert_number + ", set here."
       : "WhatsApp alerts about limits and faults go to the number Nate gave when my desk unit was first set up. Type another here to change it.";

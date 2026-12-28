@@ -748,11 +748,24 @@ class Worker:
         if kind == "winston_resting":
             # Nobody has needed him for the time he chose. One small note that goes by itself, and his window shows him at rest.
             self.resting = True
-            screenoverlay.notice("", "I'm having a rest. Touch my case when you need me.")
+            reach = getattr(self, "reach", None)
+            if reach is None:
+                screenoverlay.notice("", "I'm having a rest. Touch my case when you need me.")
+            else:                                             # only worth a card while he is there; never spoken, he is closing his microphones
+                reach.tell("rest", "I'm having a rest. Touch my case when you need me.", speak=False, minor=True)
             self.event("Winston is resting")
             if event_id:
                 transport.request({"op": "event_ack", "id": event_id}, timeout=10)
             return
+        if kind == "update_answer":
+            updates = getattr(self, "updates", None)          # his spoken answer to the one question an update asks
+            if event_id:
+                transport.request({"op": "event_ack", "id": event_id}, timeout=10)
+            if updates is not None:
+                updates.heard(event.get("payload") or {})
+            return
+        if getattr(self, "reach", None) is not None and kind in touch.EVENT_GESTURES | {"winston_wake": 1}:
+            self.reach.seen()                                 # a tap on Winston's head: somebody is at the desk
         if kind == "winston_wake":
             self.resting = False
             payload = event.get("payload") or {}

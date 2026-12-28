@@ -42,6 +42,9 @@ FACE_MODELS = {"face-yunet.onnx": ("yunet.onnx", "8f2383e4dd3cfbb4553ea8718107fc
 FACE_TRIAL = "home/winstonadmin/winston-acceptance-20261207/face"      # where it was proven on 7 December
 # Piper, who stands in when Winston's own voice can't be used (winston_talk.py): one voice file and its description, sent when the laptop has them.
 PIPER = {"piper-voice.onnx": "voice.onnx", "piper-voice.onnx.json": "voice.onnx.json"}
+# What fetches a signed update when his PC asks (winston_update.py). Installed with every update, for root only to change.
+FETCHER = ("winston_update.py", "update_winston.py", "release.py", "release.json")
+FETCHER_UNITS = ("winston-update.service", "winston-update.path", "winston-update.timer")
 GATE_USER, GROUP = "winston-worker", "winston-jobs"
 UNITS = {"touch": "winston-touch.service", "whatsapp": "winston-whatsapp.service"}
 
@@ -176,12 +179,13 @@ class Updater:
         around = self._around()
         if not changes and env_text is None and not around:
             self.say("The Pi already has this version.")
+            self._note_version(json.dumps({"version": manifest["version"][:12], "number": manifest.get("number", 0)}))
             return
         self.rehearse(changes)
         running = {part: self.active(unit) for part, unit in UNITS.items()}
         backup = self.backups / time.strftime("%Y%m%d-%H%M%S")
         backup.mkdir(parents=True, mode=0o700)
-        record = {"version": manifest["version"], "tools": [], "current": "", "env": False, "running": running}
+        record = {"version": manifest["version"], "tools": [], "current": "", "env": False, "running": running, "installed": self._version_now()}
         for kind, what, where in changes:
             if kind == "tool":
                 existed = where.exists()
@@ -215,6 +219,7 @@ class Updater:
             self.say(f"That didn't work ({exc or type(exc).__name__}), so I'm putting the old version back.")
             self.restore(backup)
             raise UpdateProblem("The update was undone. Winston is running the version he had before.") from None
+        self._note_version(json.dumps({"version": manifest["version"][:12], "number": manifest.get("number", 0)}))
         self._refresh_gate()
         self.say(f"Done. The Pi is on version {manifest['version'][:12]}.")
 
@@ -254,7 +259,50 @@ ReadWritePaths=/var/lib/winston/jobs/phone /var/lib/winston/jobs/approvals
             mark = hashlib.sha256("".join(sha(self.stage / n) for n in PIPER).encode()).hexdigest()
             if not right(self.piper, self.piper / "version", mark):
                 out["Piper, the stand-in voice"] = lambda: self._piper_place(mark)
+        if all((self.stage / n).is_file() for n in (*FETCHER, *FETCHER_UNITS)):
+            place, units = self.root / "usr/local/lib/winston-update", self.root / "etc/systemd/system"
+            if not all((folder / n).is_file() and sha(folder / n) == sha(self.stage / n) for folder, names in ((place, FETCHER), (units, FETCHER_UNITS)) for n in names):
+                out["signed updates"] = self._fetcher_place
         return out
+
+    def _fetcher_place(self):
+        """The fetcher and its three units. Nothing listens: it runs when his PC leaves a request, after a start, and to look."""
+        place, units, command = self.root / "usr/local/lib/winston-update", self.root / "etc/systemd/system", self.root / "usr/local/sbin/winston-update"
+        for folder in (place, units, command.parent):
+            folder.mkdir(parents=True, exist_ok=True)
+        os.chmod(place, 0o755)
+        for folder, names in ((place, FETCHER), (units, FETCHER_UNITS)):
+            for name in names:
+                self.replace(self.stage / name, folder / name)
+                os.chmod(folder / name, 0o644)
+                if os.geteuid() == 0:
+                    os.chown(folder / name, 0, 0)
+        command.write_text('#!/bin/sh\nexec /usr/bin/python3 /usr/local/lib/winston-update/winston_update.py "$@"\n', encoding="ascii")
+        os.chmod(command, 0o755)
+        asked = self.jobs / "release"
+        asked.mkdir(exist_ok=True)
+        if os.geteuid() == 0:
+            os.chown(asked, 0, self.jobs.stat().st_gid)
+            os.chmod(asked, 0o2770)
+        subprocess.run([self.systemctl, "daemon-reload"], check=True)
+        for unit in FETCHER_UNITS[1:]:
+            subprocess.run([self.systemctl, "enable", "--now", unit], check=True)
+
+    def _note_version(self, text):
+        """What runs here, for the next update to be newer than."""
+        place = self.root / "var/lib/winston-update"
+        place.mkdir(parents=True, exist_ok=True)
+        os.chmod(place, 0o755)
+        fresh = place / "installed.new"
+        fresh.write_text(text, encoding="utf-8")
+        os.chmod(fresh, 0o644)
+        os.replace(fresh, place / "installed.json")
+
+    def _version_now(self) -> str:
+        try:
+            return (self.root / "var/lib/winston-update/installed.json").read_text(encoding="utf-8")
+        except OSError:
+            return "{}"
 
     def _piper_place(self, mark):
         """Piper's voice file and a small Python of her own with the piper-tts package (MIT), owned by root. She is tried once here:
@@ -476,6 +524,8 @@ ReadWritePaths=/var/lib/winston/jobs/phone /var/lib/winston/jobs/approvals
             self.point(Path(record["current"]))
         if record["env"]:
             self.replace(backup / "whatsapp.env", self.env)
+        if "installed" in record:
+            self._note_version(record["installed"])
         if record.get("drop_in"):
             self.drop_in.unlink(missing_ok=True)
             subprocess.run([self.systemctl, "daemon-reload"], check=False)

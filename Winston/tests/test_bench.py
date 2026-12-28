@@ -119,6 +119,17 @@ class Parts(unittest.TestCase):
             self.assertFalse(bench.hardware("touch"))
         self.assertIn("check pin 11", " ".join(self.said))
 
+    def test_heavy_tests_wait_for_him_to_cool_and_are_left_out_when_he_does_not(self):
+        temps, slept, said = iter([70, 66, 61, 80] + [78] * 50), [], []
+        heat = bench.Heat(lambda: f"temp={next(temps)}'C", slept.append, wait=20)
+        with patch.object(bench, "say", said.append):
+            self.assertTrue(heat.may("Piper", "voice"))
+            self.assertEqual(slept, [5, 5])
+            self.assertFalse(heat.may("Qwen", "all routes"))
+        self.assertIn("SKIPPED|78 C after waiting 20 s", said[0])
+        self.assertEqual(heat.highest, 80)
+        self.assertTrue(bench.Heat(lambda: "").may("Piper", "voice"), "a Pi that doesn't say is tested as before")
+
     def test_a_broken_part_does_not_stop_the_others(self):
         with patch.dict(bench.TESTS, {"5": ("x", lambda: 1 / 0)}):
             self.assertFalse(bench.run("5"))

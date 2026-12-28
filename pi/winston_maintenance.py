@@ -160,6 +160,39 @@ def accept_number(gateway, now):
     path.unlink(missing_ok=True)
 
 
+# All that his PC can have sent to him when he is away. It names one of these; it can't write one.
+REACH_HIM = {"update": "Nate has an update for me. It waits for your yes on your PC, in Today.",
+             "limit": "I've reached one of my limits for today. Nothing is lost, and I'll tell you more at your desk.",
+             "waiting": "Something is waiting for you at your desk. I'll tell you when you're back."}
+
+
+def accept_reach(gateway, now):
+    """He is away from his desk and his PC has something for him (winston/reaching.py). The same line goes once in twelve hours at
+    most. Outside WhatsApp's 24 hours nothing can go without an approved template: the log says so, and his PC tells him when he is back."""
+    path = gateway.state_dir / "maintenance-feedback" / gateway.device / "reach-him.set"
+    if not path.is_file():
+        return
+    try:
+        asked = json.loads(path.read_text(encoding="utf-8"))
+        text = REACH_HIM.get(asked.get("what")) if 0 <= now - float(asked.get("at") or 0) < 900 else None
+    except (OSError, ValueError, AttributeError, TypeError):
+        text = None
+    path.unlink(missing_ok=True)
+    if text is None:
+        return
+    with gateway.store.connect() as db:
+        him = db.execute("SELECT * FROM contacts WHERE role='operator'").fetchone()
+        if not him:
+            return
+        if db.execute("SELECT 1 FROM outbox WHERE recipient=? AND body=? AND state NOT LIKE 'blocked%' AND created>?", (him["e164"], text, now - 43200)).fetchone():
+            return
+        if him["opted_out"] or now - him["last_inbound"] >= 86400:
+            print("Not sent to him: " + ("he has paused messages" if him["opted_out"] else "he hasn't written in 24 hours and no template fits") + ". His PC tells him when he is back.", flush=True)
+            return
+        gateway._queue_reply(db, him["e164"], "operator", text, "job_completed")
+        db.commit()
+
+
 def kept_number(gateway, db):
     """After a restart: the number from Settings again, over the one in the contacts file."""
     try:

@@ -44,7 +44,7 @@ LEASE_SECONDS = 300
 APPROVAL_REOFFER_SECONDS = 30
 MOMENT_SECONDS = 120         # a tap or a spoken line means something only at the time; never replay it later
 MOMENTS = {"touch_pressed", "touch_double_pressed", "touch_triple_pressed", "touch_held", "touch_interrupt",
-           "winston_wake", "winston_said"}
+           "winston_wake", "winston_said", "update_answer"}
 KEEP_EVENTS_SECONDS = 7 * 86400
 
 
@@ -314,6 +314,35 @@ class Gate:
             return "tap"
         return False
 
+    def _release(self, do, msg):
+        """An update Nate published. The PC only names a version here; winston_update.py, as root, checks Nate's signature itself
+        and decides. "ask" makes the desk ask him, in words that are kept on the Pi."""
+        if do == "status":
+            out = {"ok": True, "available": (self.dir / "release").is_dir()}
+            place = Path(os.environ.get("WINSTON_UPDATE_STATE", "/var/lib/winston-update"))
+            for name in ("status", "installed"):
+                try:
+                    found = json.loads((place / f"{name}.json").read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    found = {}
+                out[name] = {k: found[k] for k in ("state", "version", "says", "at", "request", "number") if isinstance(found.get(k), (str, int, float))} if isinstance(found, dict) else {}
+            return out
+        key = msg.get("id")
+        if not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{32}", key):
+            return {"ok": False, "error": "invalid request"}
+        if do == "ask":
+            if not (self.dir / "talk").is_dir():
+                return {"ok": False, "error": "the desk can't speak"}
+            self._write(self.dir / "talk" / "update.json", {"id": key, "at": time.time()})
+            return {"ok": True}
+        version = msg.get("version")
+        if not isinstance(version, str) or not re.fullmatch(r"[0-9a-f]{12}", version):
+            return {"ok": False, "error": "invalid version"}
+        if not (self.dir / "release").is_dir():
+            return {"ok": False, "error": "this desk unit can't fetch updates yet"}
+        self._write(self.dir / "release" / "request.json", {"id": key, "do": do, "version": version, "at": time.time()})
+        return {"ok": True}
+
     def _next_approvals(self, limit=8):
         approvals = []
         folder = self.dir / "approvals"
@@ -496,6 +525,8 @@ class Gate:
                 now = now if do == "hear" else "closed" if do == "close" or do == "toggle" and now == "open" else "open"
             return {"ok": True, "available": available, "state": now if available else "off", "voice": str(state.get("voice") or "")[:200],
                     "telling": state.get("telling") if available else None, "resting": state.get("state") == "resting",
+                    # when he, or somebody else, was last heard: decides how Winston reaches him. Never what was said.
+                    "who": {k: state["who"].get(k) for k in ("him", "other") if isinstance(state["who"].get(k), (int, float))} if isinstance(state.get("who"), dict) else {},
                     # for the listening test: when a voice was last heard and whether it was clear. Never the words.
                     "heard": {k: state["heard"].get(k) for k in ("at", "clear")} if isinstance(state.get("heard"), dict) else None, "now": time.time(),
                     "piper": Path(os.environ.get("WINSTON_PIPER", "/var/lib/winston/piper")).joinpath("voice.onnx").is_file()}
@@ -508,6 +539,17 @@ class Gate:
             directory = self.dir / "maintenance-feedback" / self.device
             directory.mkdir(parents=True, exist_ok=True)
             self._write(directory / "maintainer-number.set", {"number": number, "at": time.time()})
+            return {"ok": True}
+        if op in ("release_status", "release_install", "release_confirm", "release_back", "release_ask"):
+            return self._release(op[8:], msg)
+        if op == "reach_him":
+            # Something his PC wants him to know while he is away. Only which one: the words are kept in winston_whatsapp.py.
+            key, what = msg.get("id"), msg.get("what")
+            if not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{32}", key) or what not in ("update", "limit", "waiting"):
+                return {"ok": False, "error": "nothing to say"}
+            directory = self.dir / "maintenance-feedback" / self.device
+            directory.mkdir(parents=True, exist_ok=True)
+            self._write(directory / "reach-him.set", {"id": key, "what": what, "at": time.time()})
             return {"ok": True}
         if op == "maintenance_feedback":
             try:

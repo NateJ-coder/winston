@@ -62,7 +62,7 @@ const planned = () => left().filter(item => plan.has(item.id));
 const daysTo = date => Math.round((Date.parse(date) - Date.parse(day.brief.date)) / 864e5);
 const nextEvent = () => day.events.find(e => e.day === 0 && e.at > clock());
 /** Winston's own questions come before everything: he can't carry on without an answer. */
-const needs = () => LIVE ? [...day.questions.map(q => ({ ...q, ask: "question", title: q.question })), ...day.approvals.map(a => ({ ...a, ask: "approval" }))] : [];
+const needs = () => LIVE ? [...day.questions.map(q => ({ ...q, ask: "question", title: q.question })), ...day.approvals.map(a => ({ ...a, ask: "approval" })), ...(day.update ? [{ ...day.update, ask: "update" }] : [])] : [];
 
 /** The two strongest reasons, as a person would say them. */
 function why(item) {
@@ -187,6 +187,12 @@ function needBlock(need) {
     const go = button("Send", () => answer.value.trim() ? send("troubleshoot-reply", { job_id: need.id, reply: answer.value }, "Sent.", go) : answer.focus(), "main");
     const stop = button("Stop looking into it", () => send("troubleshoot-reply", { job_id: need.id, action: "cancel" }, "Stopped.", stop));
     return mainBlock(h("p", { className: "lead" }, `About: ${need.symptom || "the problem you told me about"}`), heading(need.title), answer, h("div", { className: "actions" }, go, stop));
+  }
+  if (need.ask === "update") {
+    const pick = (label, choice, said, look) => { const b = button(label, () => send("update-answer", { choice }, said, b), look); return b; };
+    return mainBlock(h("p", { className: "lead" }, "From Nate"), heading(need.title), h("p", { className: "why" }, need.about),
+      h("div", { className: "actions" }, pick(need.yes, "now", "Thank you. I'll be back in about two minutes.", "main"),
+        pick(need.later, "tonight", "All right. I'll do it this evening."), pick(need.no, "no", "All right, not now.")));
   }
   const yes = button(need.yes || "Yes, go ahead", () => send("approval-confirm", { approval_id: need.id }, need.yes ? "Thank you. It's going now." : "Thank you. I'm on it.", yes), "main");
   const no = button(need.no || "No", () => send("approval-decline", { approval_id: need.id }, "All right, I won't.", no));

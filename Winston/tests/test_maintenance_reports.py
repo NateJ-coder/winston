@@ -37,6 +37,21 @@ class Maintenance(unittest.TestCase):
         with self.g.store.connect() as db:
             return db.execute("SELECT * FROM outbox WHERE kind='maintenance' ORDER BY id").fetchall()
 
+    def test_away_he_gets_one_of_three_fixed_lines_only_when_he_wrote_today_and_not_twice(self):
+        def ask(what="update"):
+            answer = self.gate.handle({"op": "reach_him", "rid": 1, "id": uuid.uuid4().hex, "what": what})
+            m.accept_reach(self.g, time.time())
+            with self.g.store.connect() as db:
+                return answer["ok"], [(r["recipient"], r["body"], r["state"]) for r in db.execute("SELECT * FROM outbox ORDER BY id")]
+        self.assertEqual(ask(), (True, []))                      # he hasn't written: nothing may go, and the log says so
+        with self.g.store.connect() as db:
+            db.execute("UPDATE contacts SET last_inbound=? WHERE role='operator'", (time.time(),))
+            db.commit()
+        ok, rows = ask()
+        self.assertEqual(rows, [("+12025550101", m.REACH_HIM["update"], "queued")])
+        self.assertEqual(len(ask()[1]), 1)
+        self.assertEqual(ask("Dear Bob, the levy is R4 000")[0], False)
+
     def test_touching_welcome_sends_nothing_and_feedback_replay_enqueues_once(self):
         self.assertEqual(self.rows(), [])
         msg = {"op": "maintenance_feedback", "id": str(uuid.uuid4()), "message": "Please add bigger captions."}

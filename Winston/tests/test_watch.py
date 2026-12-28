@@ -154,7 +154,7 @@ class Hello(unittest.TestCase):
 class Exercise(unittest.TestCase):
     def test_the_silent_exercise_never_asks_him_a_question_or_plays_a_sound(self):
         source = (ROOT / "pi" / "bench.py").read_text(encoding="utf-8")
-        body = source[source.index("def exercise():"):source.index("# ------------------------------------------------------------------ 7")]
+        body = source[source.index("def exercise("):source.index("# ------------------------------------------------------------------ 7")]
         for word in ("mind()", "voice()", "ears()", ".say(", ".news(", "tell.json", "ask.json", "aplay", "pw-play", "write(", "voices_ask", "background()"):
             self.assertNotIn(word, body, word)
         self.assertEqual(body.count('"op"'), 1)                                    # the one thing asked of the running service

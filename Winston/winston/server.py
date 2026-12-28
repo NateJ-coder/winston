@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-from . import APP_VERSION, audio, browserai, day, fileindex, hello, itshim, lookup_desk, lookup_walk, navindex, notebook, ocr, paths, practice, preferences, quiet, screenoverlay, settingshelp, signature, sshtools, touch, winutil
+from . import APP_VERSION, audio, browserai, day, fileindex, hello, itshim, lookup_desk, lookup_walk, navindex, notebook, ocr, paths, people, practice, preferences, quiet, reaching, screenoverlay, settingshelp, signature, sshtools, touch, updates, winutil
 from .fixtures import create_sample_folder
 from .jobs import azores
 from .outlook import Outlook, ConnectionProblem, MAILBOX
@@ -41,6 +41,8 @@ class App:
         self.practice_mode = False
         self.outlook = Outlook(paths.data_dir() / "outlook")
         self.appointments = day.Appointments(self.outlook)
+        self.reach = worker.reach = reaching.Reach(self)
+        self.updates = worker.updates = updates.Updates(self)
         self.hello = hello.Hello()
         self.signature = signature.Signature()
         self.lookup = lookup_desk.Desk()
@@ -257,6 +259,7 @@ class App:
             "quiet": quiet.reason(self.cfg),
             "keys_taken": list(getattr(getattr(self, "keys", None), "taken", [])),
             "start_at_sign_in": winutil.start_at_sign_in_healthy(),
+            "updates": self.updates.view(),
             "nate_alert_number": str(cfg.get("nate_alert_number", "") or ""),
             "mailboxes": self._mailbox_list(),
             "roots": roots,
@@ -438,6 +441,35 @@ class App:
             if not result.get("ok"):
                 return {"error": "The Pi couldn’t accept the note. You can retry."}
             return {"message": "Your note is with Winston, ready for WhatsApp delivery to Nate."}
+        if name.startswith("people"):
+            try:
+                if name == "people-add":
+                    people.add(body.get("name"), body.get("address"))
+                elif name == "people-remove":
+                    people.remove(str(body.get("name") or ""))
+                elif name == "people-proposed":
+                    count = people.answer(body.get("yes") is True, [list(map(str, r)) for r in body.get("rows") or [] if isinstance(r, list)])
+                    w.event(f"Nate's list of people: {count} added" if count else "Nate's list of people was not used")
+                elif name != "people":
+                    return {"error": "unknown request"}
+            except people.Wrong as why:
+                return {"error": str(why)}
+            return people.view()
+        if name == "update-check":
+            return {"message": self.updates.check()}
+        if name == "update-key":
+            # A read-only GitHub key for the one repository, typed here by a person. Encrypted for this Windows user, never shown again.
+            try:
+                updates.save_key(str(body.get("key") or "")) if body.get("key") else updates.forget_key()
+            except ValueError as exc:
+                return {"error": str(exc)}
+            w.event("Update key saved" if body.get("key") else "Update key removed")
+            return {"message": "Key saved" if body.get("key") else "Key removed"}
+        if name == "update-answer":
+            choice = body.get("choice")
+            if choice not in ("now", "tonight", "no"):
+                return {"error": "Choose Install now, Tonight or Not now."}
+            return {"message": self.updates.answer(choice)}
         if name == "nate-number":
             # Where Winston's alerts for Nate go. Typed here by a person; Winston has no tool that can change it.
             number = re.sub(r"[\s()-]", "", str(body.get("number") or ""))

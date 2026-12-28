@@ -134,6 +134,29 @@ def check(host, run=subprocess.run, pause=None, tries=15) -> int:
     return 1
 
 
+PROPOSED = "AppData/Local/Winston/Companion/Proposed"
+
+
+def contacts(host, source: Path) -> int:
+    """Leaves a list of names and addresses on his PC as a suggestion. Nobody is added until somebody there presses "Add them"."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from winston import people
+    try:
+        rows = people.read_list(source.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as why:
+        print(f"I haven't sent it. {why}", file=sys.stderr)
+        return 1
+    folder = PROPOSED.replace("/", "\\")
+    if ssh(host, f"cmd /c if not exist {folder} mkdir {folder}"):
+        return 1
+    try:
+        code = subprocess.run(["scp", "-q", *options(host), str(source), f"{ALIAS}:{PROPOSED}/contacts.csv"], stdin=subprocess.DEVNULL, timeout=60).returncode
+    except subprocess.TimeoutExpired:
+        code = 1
+    print(f"Suggested {len(rows)} people. They wait in Settings, People I know, until he presses Add them." if not code else "It didn't arrive.", flush=True)
+    return code
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -143,6 +166,7 @@ def main(argv=None) -> int:
     mode.add_argument("--back", action="store_true")
     mode.add_argument("--report", action="store_true", help="copy Winston's fault record from his PC to this laptop; nothing there is changed")
     mode.add_argument("--check", action="store_true", help="ask the Winston running on his PC to check himself: the desk unit, and whether each thing is ready")
+    mode.add_argument("--contacts", type=Path, metavar="LIST.csv", help="suggest people for Winston to know (name,email on each line); he adds them himself")
     parser.add_argument("--version", default="")
     args = parser.parse_args(argv)
     version = args.version[:12]
@@ -159,6 +183,8 @@ def main(argv=None) -> int:
         return fetch_report(host)
     if args.check:
         return check(host)
+    if args.contacts:
+        return contacts(host, args.contacts)
     if args.back:
         return remote(host, "-Do", "back", seconds=300)
     if args.switch:
