@@ -111,6 +111,7 @@ class Microsoft365:
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
         self.registry_file = self.directory / "registry.json"
+        self.wanted_file = self.directory / "wanted.json"
         self.lock = threading.RLock()
         self._draft_lock = threading.Lock()
         self.work = {}
@@ -634,11 +635,57 @@ class Microsoft365:
         }).get("value", [])
 
     def account_for(self, *capabilities):
-        """The first signed-in mailbox he ticked one of these for, or None. A tick is his; Winston never adds one."""
+        """The first signed-in mailbox he ticked one of these for and Microsoft agreed to, or None. A tick is his; Winston never adds one."""
         with self.lock:
             return next((item["mailbox"] for _, item in sorted(self.registry.items())
                          if item.get("state") == "signed_in"
-                         and any((item.get("capabilities") or {}).get(c, {}).get("requested") for c in capabilities)), None)
+                         and any(self._granted(item, c) for c in capabilities)), None)
+
+    @staticmethod
+    def _granted(item, capability):
+        # "needs_consent" is a tick whose Microsoft page was never finished: asked for, not given.
+        held = (item.get("capabilities") or {}).get(capability, {})
+        return bool(held.get("requested")) and held.get("state") != "needs_consent"
+
+    def want(self, mailbox, capabilities):
+        """Remember what he has ticked before he presses Connect. It grants nothing: only start() and Microsoft do."""
+        mailbox = str(mailbox or MAILBOX).strip().casefold()
+        if mailbox not in {MAILBOX, SECOND_MAILBOX}:
+            raise ConnectionProblem("Choose one of the approved work addresses.")
+        keys = [key for key in dict.fromkeys(capabilities or []) if key in CAPABILITIES]
+        with self.lock:
+            wanted = self._wanted()
+            wanted[mailbox] = keys
+            temp = self.wanted_file.with_suffix(".new")
+            temp.write_text(json.dumps(wanted), encoding="utf-8")
+            os.replace(temp, self.wanted_file)
+        return {"mailbox": mailbox, "wanted": keys}
+
+    def _wanted(self):
+        try:
+            data = json.loads(self.wanted_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        return data if isinstance(data, dict) else {}
+
+    def standing(self, *capabilities):
+        """Where a choice stands: "ready", "asking" (Microsoft page open), "refused" (asked, Microsoft did not agree),
+        "ticked" (ticked, Connect never pressed) or "none"."""
+        with self.lock:
+            best = "none"
+            order = ("none", "ticked", "refused", "asking", "ready")
+            wanted = self._wanted()
+            for account_id, item in sorted(self.registry.items()):
+                for capability in capabilities:
+                    held = (item.get("capabilities") or {}).get(capability, {})
+                    if item.get("state") == "signed_in" and self._granted(item, capability):
+                        return "ready"
+                    if held.get("requested"):
+                        now = "asking" if account_id in self.work else "refused"
+                        best = max(best, now, key=order.index)
+            if any(capability in (keys or []) for keys in wanted.values() for capability in capabilities):
+                best = max(best, "ticked", key=order.index)
+            return best
 
     def signed_in(self):
         with self.lock:

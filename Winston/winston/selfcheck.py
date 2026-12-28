@@ -71,6 +71,17 @@ def _errors(folder: Path, most=5) -> list:
     return found
 
 
+def _tick(connector, capability) -> str:
+    """Why a ticked choice is still not his to use, or "" when it was never ticked (or the connector is too old to say)."""
+    standing = getattr(connector, "standing", None)
+    where = standing(capability) if callable(standing) else "none"
+    return {
+        "ticked": "ticked, but Connect was never pressed, so Microsoft has not been asked (Settings, Email and calendar, press the button under the ticks).",
+        "asking": "ticked, and the Microsoft page is open now: finish it in the browser.",
+        "refused": "ticked and asked for, but Microsoft did not agree or the page was closed (Settings, Email and calendar, “Update what I may use for this mailbox”).",
+    }.get(where, "")
+
+
 def lines(status: dict, cfg, connector=None, ping=None, report: Path | None = None, now=None, version=None) -> list:
     """`status` is the app's own status page; `ping` asks the desk unit whether it is there ({} when it didn't answer)."""
     now = now or time.time()
@@ -115,8 +126,9 @@ def lines(status: dict, cfg, connector=None, ping=None, report: Path | None = No
             why = "the desk unit is not connected, and every request comes through it."
         if not why and needs == "mail":
             box = connector.account_for("outlook_read") if connector is not None else None
-            why = "" if box else ("not signed in to Microsoft (Settings, Email and calendar, Connect Microsoft 365)." if not signed
-                                  else "“Read your emails” is not ticked (Settings, Email and calendar, Choose exactly what I may use).")
+            why = "" if box else (_tick(connector, "outlook_read") or (
+                "not signed in to Microsoft (Settings, Email and calendar, Connect Microsoft 365)." if not signed
+                else "“Read your emails” is not ticked (Settings, Email and calendar, Choose exactly what I may use)."))
             what += f" (mailbox at {_domain(box)})" if box else ""
         if not why and needs == "calendar":
             box = connector.account_for("calendar_read", "calendar_write") if connector is not None else None
@@ -124,7 +136,7 @@ def lines(status: dict, cfg, connector=None, ping=None, report: Path | None = No
         if not why and needs == "send":
             box = connector.account_for("outlook_send") if connector is not None else None
             why = ("“Sending email” is switched off in Settings." if cfg is not None and preferences.get(cfg, "help_send") == "off"
-                   else "" if box else "sending is not ticked for his Microsoft mailbox (Settings, Email and calendar). Drafts still work.")
+                   else "" if box else (_tick(connector, "outlook_send") or "sending is not ticked for his Microsoft mailbox (Settings, Email and calendar).") + " Drafts still work.")
         if not why and needs == "key" and not (status.get("capabilities") or {}).get("ai_key_saved"):
             why = "no Claude key is saved on this PC (Settings, For Nate, Claude)."
         if not why and needs == "signature" and not (status.get("signature") or {}).get("saved"):

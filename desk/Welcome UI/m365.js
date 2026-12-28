@@ -33,6 +33,40 @@
   };
   // Said wherever he can switch reading on: Welcome and Settings both draw this list.
   const READING_NOTE = "When I read an email to you, its text is sent to Anthropic to be worked on, and what I say aloud is sent to ElevenLabs.";
+  // What he has ticked is kept for each mailbox until Microsoft has been asked, so closing Settings does not lose it.
+  const FIRST = ["outlook_index", "calendar_read"];
+  let shownFor = null;
+  let last = null;
+  const kept = (mailbox) => { try { return JSON.parse(localStorage.getItem("winston-m365-ticks:" + mailbox) || "null"); } catch (_) { return null; } };
+  const keep = (mailbox, keys) => { try { localStorage.setItem("winston-m365-ticks:" + mailbox, JSON.stringify(keys)); } catch (_) { /* not kept, that's all */ } };
+  const ticked = () => [...detail.querySelectorAll("input[type=checkbox]:checked")].map(x => x.value);
+  const grantedFor = (data, mailbox) => {
+    const saved = (data.accounts || []).find(a => String(a.mailbox).toLowerCase() === String(mailbox).toLowerCase());
+    const keys = saved && saved.state === "signed_in" ? Object.keys(saved.capabilities || {}).filter(k => saved.capabilities[k].requested && saved.capabilities[k].state !== "needs_consent") : [];
+    return {saved, keys};
+  };
+
+  /** The boxes show what Microsoft has already allowed plus what he ticked and has not connected yet; the button says what pressing it does. */
+  function ticks(data) {
+    const mailbox = account.value;
+    const {saved, keys} = grantedFor(data, mailbox);
+    if (shownFor !== mailbox) {
+      const wanted = kept(mailbox) || (keys.length ? keys : FIRST);
+      detail.querySelectorAll("input[type=checkbox]").forEach(box => { box.checked = wanted.includes(box.value) || keys.includes(box.value); });
+      shownFor = mailbox;
+      detail.dispatchEvent(new Event("change"));
+    }
+    const waiting = ticked().filter(key => !keys.includes(key));
+    const signedIn = !!saved && saved.state === "signed_in";
+    const pending = detail.querySelector("[data-m365-pending]");
+    connect.textContent = signedIn ? (waiting.length ? "Update what I may use for this mailbox" : "Add another account") : "Connect Microsoft 365";
+    if (pending) {
+      pending.hidden = !waiting.length || !!data.browser_pending;
+      pending.textContent = waiting.length ? `Ticked, but not switched on yet. Press “${connect.textContent}” to finish: Microsoft has to ask you.` : "";
+    }
+    return waiting;
+  }
+
   function capabilityList(catalog) {
     const more = document.createElement("details");
     more.className = "m365-more";
@@ -46,8 +80,15 @@
     const note = document.createElement("p");
     note.className = "m365-note";
     note.textContent = READING_NOTE;
-    detail.replaceChildren(sum, note, more);
+    const pending = document.createElement("p");
+    pending.className = "m365-note";
+    pending.dataset.m365Pending = "";
+    pending.setAttribute("role", "status");
+    pending.hidden = true;
+    detail.replaceChildren(sum, pending, note, more);
     detail.addEventListener("change", say);
+    detail.addEventListener("change", (event) => { if (event.target && event.target.type === "checkbox") { keep(account.value, ticked()); api("microsoft365-wanted", {mailbox: account.value, capabilities: ticked()}).catch(() => {}); if (last) ticks(last); } });
+    account.addEventListener("change", () => { if (last) ticks(last); });
     const groups = [
       ["Outlook", ["outlook_index", "outlook_read", "outlook_draft", "outlook_send"]],
       ["Calendar", ["calendar_read", "calendar_write"]],
@@ -64,7 +105,7 @@
         const input = document.createElement("input");
         input.type = "checkbox";
         input.value = key;
-        input.checked = ["outlook_index", "calendar_read"].includes(key);
+        input.checked = FIRST.includes(key);
         label.append(input, " " + (PLAIN[key] || capability.label));
         fieldset.append(label);
       });
@@ -132,8 +173,8 @@
         ? "Your sign-in is saved on this PC only."
         : "I can't see your email or calendar until you connect.";
     connect.disabled = data.working;
-    // once he is in, the button is for a second mailbox, not a step still to do
-    connect.textContent = data.accounts.some(saved => saved.state === "signed_in") ? "Add another account" : "Connect Microsoft 365";
+    last = data;
+    ticks(data);            // names the button for what it does: connect, apply new ticks to this mailbox, or add a second mailbox
   }
 
   async function refresh(action, body) {

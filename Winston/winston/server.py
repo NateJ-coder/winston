@@ -512,6 +512,8 @@ class App:
             return {"ok": True, "state": "declined"}
         if name == "microsoft365-status":
             return self.outlook.status()
+        if name == "microsoft365-wanted":
+            return self.outlook.want(body.get("mailbox") or MAILBOX, body.get("capabilities") or [])
         if name == "microsoft365-connect":
             return self.outlook.start(
                 body.get("mailbox") or MAILBOX,
