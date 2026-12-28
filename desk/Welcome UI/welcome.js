@@ -303,7 +303,10 @@
       const can = R.caps.cameraPreview;
       draw({
         title: F.text(parts),
-        body: [support(can ? F.RECOGNISE : "I’m here to keep your day in order. Two more things, and we can start.")],
+        small: !can,                         // room for the line that says why
+        // Without the camera the face step is said to be missing, and why: it is never just left out.
+        body: [support(can ? F.RECOGNISE : "I’m here to keep your day in order. Two more things, and we can start."),
+          !can && cameraNote(() => steps.intro())],
         status: state.voiceTrouble ? "I’ll show my words on screen for now." : "",
         answers: can
           ? [primary("Open camera preview", () => go("face", "open")), action("Skip for now", () => skipCamera("skipped"))]
@@ -356,14 +359,14 @@
             title: "Your face is saved on Winston.",
             small: true,
             body: [support("I won’t learn it again. You can delete it any time in Settings, under Recognising your face.")],
-            answers: [primary("Continue", () => go("voiceid")), action("Check again", () => verify())],
+            answers: [primary("Continue", afterFace), action("Check again", () => verify())],
           });
           return;
         default:                  // "closed": arrived by Back, or reopened halfway. The camera stays off.
           draw({
             ...faceWords,
             body: [support(thenLine), facts(learn),
-              !R.caps.cameraPreview && note("The camera on Winston isn’t connected to this PC yet. You can set this up later in Settings.")],
+              !R.caps.cameraPreview && cameraNote(() => steps.face("closed"))],
             answers: R.caps.cameraPreview
               ? [primary("Open camera preview", () => steps.face("open")), skip]
               : [primary("Continue", () => skipCamera("unavailable"))],
@@ -625,10 +628,26 @@
     steps.intro();
   }
 
+  /** Where the face step leads: on to his voice, or back to Settings when he came only for this. */
+  const afterFace = () => { if (state.only) location.href = "/#camera"; else go("voiceid"); };
   function skipCamera(why) {
     stopPreview();
     state.choices.camera = why;
-    go("voiceid");
+    afterFace();
+  }
+  /** Why the camera can't be used right now, with "Try again". `redraw` draws the step again once the desk unit has answered. */
+  function cameraNote(redraw) {
+    const words = make("p", { className: "note", id: "cameraTrouble" }, curly(F.cameraTrouble(R.caps.camera, R.connected)));
+    if (!R.connected) return words;
+    const again = action("Try again", async () => {
+      again.disabled = true;
+      words.textContent = "Asking my desk unit about its camera…";
+      try { await R.camera.again(); } catch (error) { console.error("camera-refresh", error); }
+      await R.refresh();
+      redraw();
+    });
+    again.id = "cameraAgain";
+    return make("div", { className: "voice-unreached" }, words, again);
   }
 
   // ------------------------------------------------------------ camera preview, capture and the fresh check
@@ -780,7 +799,7 @@
       eyebrow: "recognising you",
       title: "I recognise you.",
       body: [support("Your face is saved on Winston. You can delete it any time in Settings, under Recognising your face.")],
-      answers: [primary("Continue", () => go("voiceid"))],
+      answers: [primary("Continue", afterFace)],
     });
     narrator.say("I recognise you.");
   }
@@ -1032,6 +1051,12 @@
     state.style = F.style(typeof personality === "string" ? personality : personality?.id).id;
     state.voice = F.voiceChoice(state.saved.voice, R.caps.voices);
     state.choices = { ...(state.saved.choices || {}) };
+    if (location.search === "?face") {       // from Settings: only the face step. When the camera can't be used it says why, with Try again.
+      state.only = true;
+      backButton.hidden = true;
+      state.stage = "face";
+      return steps.face(faceSaved() ? "saved" : "closed");
+    }
     if (location.search === "?voice" && R.caps.speakerVerification) {      // from Settings: only this, and Welcome stays as it was
       state.only = true;
       state.choices.voiceId = "";

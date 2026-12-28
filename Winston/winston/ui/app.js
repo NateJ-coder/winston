@@ -148,6 +148,7 @@
   likes(); setInterval(likes, 4000);
 
   // ---------------------------------------------------------------- his voice and his phone (Winston/winston/itshim.py)
+  $("learnFace").onclick = () => { location.href = "/Welcome%20UI/welcome.html?face#t=" + encodeURIComponent(token); };
   $("learnVoice").onclick = () => { location.href = "/Welcome%20UI/welcome.html?voice#t=" + encodeURIComponent(token); };
   $("deleteVoice").onclick = () => confirm("Delete your voice from Winston?") && act("voiceid-forget", {}, "Deleted. I don't know your voice any more.");
   async function phones() {

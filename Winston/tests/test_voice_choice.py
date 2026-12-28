@@ -49,6 +49,64 @@ class Refresh(unittest.TestCase):
         self.assertIn("not connected", w.refresh_voices()["reason"])
 
 
+class Camera(unittest.TestCase):
+    """Welcome's face step: the desk unit says whether its camera can be used and why not, and that reason reaches the page."""
+
+    def worker(self, answer, code="connected"):
+        def request(message, timeout=None):
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        w = SimpleNamespace(transport=SimpleNamespace(simulated=False, request=request), state={"code": code}, _camera={"reached": False, "why": ""})
+        for name in ("camera_status", "_ask_camera"):
+            setattr(w, name, getattr(Worker, name).__get__(w))
+        return w
+
+    def test_the_reason_comes_from_the_desk_unit(self):
+        said = self.worker({"ok": True, "pi_ready": False, "preview": False, "why": "no camera is plugged into this Pi"}).camera_status(ask=True)
+        self.assertEqual((said["reached"], said["preview"], said["pi_ready"], said["why"]), (True, False, False, "no camera is plugged into this Pi"))
+
+    def test_no_answer_is_said_as_cannot_reach_and_never_as_nothing(self):
+        self.assertEqual(self.worker(TransportError("no reply"))  .camera_status(ask=True)["why"], "I can’t reach my camera just now.")
+        self.assertEqual(self.worker({}, code="reconnecting").camera_status()["why"], "I can’t reach my camera just now.")
+        old = self.worker(TransportError("unsupported operation")).camera_status(ask=True)
+        self.assertEqual((old["reached"], old["why"]), (True, "My desk unit needs its update before I can use my camera here."))
+
+    def test_the_desk_unit_looks_at_what_is_installed_without_opening_the_camera(self):
+        sys.path.insert(0, str(ROOT / "pi"))
+        import bench
+        import winston_job_gate as gate
+        import inspect
+        self.assertEqual(inspect.getsource(bench.camera_ready), inspect.getsource(gate.camera_ready))      # the tester says the same as the gate
+        root = Path(tempfile.mkdtemp(prefix="winston-face-"))
+        self.assertEqual(gate.camera_ready([root]), (False, "the face program was never installed on this Pi"))
+        (root / "verify.py").write_text("")
+        self.assertEqual(gate.camera_ready([root])[1], "the two face models are missing on this Pi")
+        (root / "models").mkdir()
+        for name in ("yunet.onnx", "sface.onnx"):
+            (root / "models" / name).write_text("")
+        self.assertEqual(gate.camera_ready([root])[1], "the camera tools (OpenCV) are not installed on this Pi")
+        (root / ".venv" / "bin").mkdir(parents=True)
+        (root / ".venv" / "bin" / "python").write_text("")
+        self.assertEqual(gate.camera_ready([root], cameras=[]), (False, "no camera is plugged into this Pi"))
+        self.assertEqual(gate.camera_ready(["/nowhere", root], cameras=["/dev/video0"]), (True, ""))
+        state = Path(tempfile.mkdtemp(prefix="winston-gate-"))
+        (state / "devices").mkdir()
+        (state / "devices" / "pc.json").write_text('{"device": "pc", "roots": []}')
+        answer = gate.Gate(state, "pc").handle({"op": "camera_status"})
+        self.assertEqual((answer["ok"], answer["preview"], answer["enroll"]), (True, False, False))
+        self.assertTrue(answer["why"])                    # always a reason; today that is at least "isn't built yet"
+
+    def test_welcome_says_why_the_face_step_is_missing_and_settings_can_reopen_it(self):
+        page = (ROOT / "desk" / "Welcome UI" / "welcome.js").read_text(encoding="utf-8")
+        self.assertIn("!can && cameraNote(() => steps.intro())", page)
+        self.assertIn('location.search === "?face"', page)
+        self.assertIn('location.href = "/#camera"', page)
+        settings = (ROOT / "Winston" / "winston" / "ui" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("welcome.html?face#t=", settings)
+        self.assertIn('id="learnFace"', (ROOT / "Winston" / "winston" / "ui" / "index.html").read_text(encoding="utf-8"))
+
+
 class Pages(unittest.TestCase):
     """The words and the button are in the pages he sees. How the pages look is checked by screenshot."""
 
@@ -67,6 +125,11 @@ class Pages(unittest.TestCase):
         self.assertIn("I can’t reach my voices on the desk just now.", page)
         self.assertIn("data-voice-again", page)
         self.assertIn('if name == "voice-refresh":', (ROOT / "Winston" / "winston" / "server.py").read_text(encoding="utf-8"))
+
+    def test_welcome_fits_a_small_window_on_a_scaled_display(self):
+        css = (ROOT / "desk" / "Welcome UI" / "welcome.css").read_text(encoding="utf-8")
+        self.assertIn("--u: max(min(100cqw / 1376, 100cqh / 768), 0.02rem);", css)       # 0.0625rem stopped it shrinking below 1376 x 768
+        self.assertNotIn("0.0625rem", css)
 
     def test_settings_gets_the_made_voices_as_choices(self):
         from winston import preferences

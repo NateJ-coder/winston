@@ -29,7 +29,7 @@ const WelcomeRuntime = (() => {
     }
   }
 
-  let caps = { narration: false, voicePreview: false, voiceDescribe: false, voices: [], cameraPreview: false, previewTransport: null,
+  let caps = { narration: false, voicePreview: false, voiceDescribe: false, voices: [], camera: { reached: false, ready: false, why: "" }, cameraPreview: false, previewTransport: null,
     faceEnroll: false, faceVerify: false, speakerVerification: false };
   let status = null;
 
@@ -59,6 +59,8 @@ const WelcomeRuntime = (() => {
       previewTransport: rt.camera?.preview_transport || null,
       faceEnroll: rt.camera?.enroll === true,
       faceVerify: rt.camera?.verify === true,
+      // Why the camera can't be used, in the desk unit's own plain words; `reached` is false when it didn't answer at all.
+      camera: { reached: rt.camera?.reached === true, ready: rt.camera?.pi_ready === true, why: String(rt.camera?.why || "") },
       // The worker reports voiceprint "not_installed" until a local speaker-verification backend exists.
       speakerVerification: rt.speaker_verification === true && status.camera?.voiceprint !== "not_installed",
     };
@@ -113,6 +115,8 @@ const WelcomeRuntime = (() => {
   // ------------------------------------------------------------ the Pi camera. Preview, enroll and verify are separate.
   const camera = {
     /** Starts the live preview. Returns { url } for this page to show. */
+    /** Asks the desk unit about its camera again. `refresh()` afterwards shows what it said. */
+    again() { return api("camera-refresh", {}, { timeout: 20000 }); },
     previewStart() { return api("camera-preview-start"); },
     /** { active, faces, exclusive }. `faces` is only what the Pi's detector reports. */
     previewState() { return api("camera-preview-state"); },

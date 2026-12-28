@@ -51,6 +51,48 @@ def read(path):
         return {}
 
 
+def warnings(reported: str) -> str:
+    """What the Pi's own heat and power flags (`vcgencmd get_throttled`) mean, in plain words. The number stays at the end, for Nate."""
+    try:
+        flags = int(reported.strip().split("=")[1], 16)
+    except (IndexError, ValueError):
+        return reported.strip() or "unknown"
+    if not flags:
+        return "no warnings"
+    said = []
+    if flags & 0xE:                              # slowed, capped or at its soft heat limit at this moment
+        said.append("It is too hot right now and has slowed itself down.")
+    elif flags & 0xE0000:                        # the same, at some time since it started
+        said.append("It has been too hot since it was switched on and slowed itself down. It is not slowed right now.")
+    if flags & 0x1:
+        said.append("Its power supply is too weak right now.")
+    elif flags & 0x10000:
+        said.append("Its power supply has dipped since it was switched on.")
+    if flags & 0xE or flags & 0xE0000:
+        said.append("Give it more air: check the fan is turning and nothing covers it.")
+    return " ".join(said or ["An unknown warning."]) + f" ({reported.strip()})"
+
+
+def camera_ready(roots, cameras=None):
+    """Whether this Pi could learn and check a face at all: (ready, why not). Looks at files only; the camera is never opened.
+    The same lines are in pi/bench.py for the tester; a test keeps the two the same."""
+    root = next((Path(r) for r in roots if (Path(r) / "verify.py").is_file()), None)
+    if root is None:
+        return False, "the face program was never installed on this Pi"
+    if not all((root / "models" / name).is_file() for name in ("yunet.onnx", "sface.onnx")):
+        return False, "the two face models are missing on this Pi"
+    if not (root / ".venv" / "bin" / "python").is_file():
+        return False, "the camera tools (OpenCV) are not installed on this Pi"
+    if not (list(Path("/dev").glob("video*")) if cameras is None else cameras):
+        return False, "no camera is plugged into this Pi"
+    return True, ""
+
+
+FACE_ROOTS = ("/var/lib/winston/face", "/home/winstonadmin/winston-acceptance-20261207/face")
+# Even on a Pi that is ready, Welcome can't use the camera yet: nothing carries the picture to the PC or saves a face from there.
+NOT_BUILT = "the part that shows the camera picture on the PC and saves a face from Welcome isn't built yet"
+
+
 # ------------------------------------------------------------------ 1
 def health():
     good = True
@@ -58,7 +100,10 @@ def health():
         now = shell("systemctl", "is-active", name) or "unknown"
         good = good and (now == "active" or name == "winston-touch")          # the touch pad isn't wired in yet
         say(f"  {name}: {now}")
-    say("  temperature:", shell("vcgencmd", "measure_temp") or "unknown", "| power and heat warnings:", {"throttled=0x0": "none"}.get(t := shell("vcgencmd", "get_throttled"), t or "unknown"))
+    say("  temperature:", shell("vcgencmd", "measure_temp") or "unknown")
+    say("  heat and power:", warnings(shell("vcgencmd", "get_throttled")))
+    ready, why = camera_ready([os.environ.get("WINSTON_FACE_ROOT", ""), *FACE_ROOTS] if os.environ.get("WINSTON_FACE_ROOT") else FACE_ROOTS)
+    say("  Camera for Welcome: not ready, because", (why + "; and " if why else "this Pi itself is ready, but ") + NOT_BUILT + ".")
     say("  memory:", next((" of ".join((p[6] + " MB free", p[1] + " MB")) for line in shell("free", "-m").splitlines() if (p := line.split()) and p[0] == "Mem:"), "unknown"))
     out = shell("wpctl", "status")
     sinks = [line.strip(" │├└─") for line in out[out.find("Sinks:"):out.find("Sources:")].splitlines()[1:] if line.strip(" │├└─")] if "Sinks:" in out else []

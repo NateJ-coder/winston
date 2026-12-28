@@ -46,6 +46,26 @@ MOMENTS = {"touch_pressed", "touch_double_pressed", "touch_triple_pressed", "tou
 KEEP_EVENTS_SECONDS = 7 * 86400
 
 
+def camera_ready(roots, cameras=None):
+    """Whether this Pi could learn and check a face at all: (ready, why not). Looks at files only; the camera is never opened.
+    The same lines are in pi/bench.py for the tester; a test keeps the two the same."""
+    root = next((Path(r) for r in roots if (Path(r) / "verify.py").is_file()), None)
+    if root is None:
+        return False, "the face program was never installed on this Pi"
+    if not all((root / "models" / name).is_file() for name in ("yunet.onnx", "sface.onnx")):
+        return False, "the two face models are missing on this Pi"
+    if not (root / ".venv" / "bin" / "python").is_file():
+        return False, "the camera tools (OpenCV) are not installed on this Pi"
+    if not (list(Path("/dev").glob("video*")) if cameras is None else cameras):
+        return False, "no camera is plugged into this Pi"
+    return True, ""
+
+
+FACE_ROOTS = ("/var/lib/winston/face", "/home/winstonadmin/winston-acceptance-20261207/face")
+# Even on a Pi that is ready, Welcome can't use the camera yet: nothing carries the picture to the PC or saves a face from there.
+NOT_BUILT = "the part that shows the camera picture on the PC and saves a face from Welcome isn't built yet"
+
+
 class Gate:
     def __init__(self, state_dir: Path, device: str, voice_socket=None, voice_device=None):
         self.dir = Path(state_dir)
@@ -387,6 +407,10 @@ class Gate:
                     j["state"] = "queued"
                     self._write(f, j)
             return {"ok": True, "server": "winston-pi"}
+        if op == "camera_status":
+            # For Welcome's face step and Settings: plainly, whether a face can be learned here, and why not.
+            ready, why = camera_ready([os.environ.get("WINSTON_FACE_ROOT", str(Path(self.dir).parent / "face")), *FACE_ROOTS])
+            return {"ok": True, "pi_ready": ready, "preview": False, "enroll": False, "verify": False, "why": (why or NOT_BUILT)[:200]}
         if op == "camera_sync":
             revision = msg.get("revision")
             enabled = msg.get("enabled")

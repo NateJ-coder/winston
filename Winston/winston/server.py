@@ -104,6 +104,7 @@ class App:
             "welcome_runtime": {
                 "voice": {**w.voice_status(), "describe": w.state.get("code") == "connected" and w.transport is not None and not w.transport.simulated},
                 "speaker_verification": w.voiceid_status()["available"],
+                "camera": w.camera_status(),
             },
             "camera": {
                 "requested": bool(cfg.get("camera_checks_enabled", False)),
@@ -210,6 +211,8 @@ class App:
             return commands.email(self, text) or {"handled": False}
         if name in ("voice-prepare", "voice-preview", "voice-stop"):
             return w.voice_request(name.removeprefix("voice-"), body.get("voice"))
+        if name == "camera-refresh":
+            return w.camera_status(ask=True)
         if name == "voice-refresh":
             found = w.refresh_voices()
             voices = [{"id": v["id"], "name": v["name"]} for v in found.get("catalog") or [] if isinstance(v, dict) and v.get("id") and v.get("name")]

@@ -115,6 +115,7 @@ class Worker:
         self._camera_retry_after = 0.0
         self._voice_retry_after = 0.0
         self._voiceid = {"available": False, "learned": False}
+        self._camera = {"reached": False, "why": ""}          # what the desk unit says about its camera, for Welcome's face step
         self._shared, self._share_retry_after = None, 0.0
         self._voice_status = {
             "say": False, "preview": False, "catalog": [],
@@ -262,6 +263,30 @@ class Worker:
                 self._voice_status = {**self._voice_status, "catalog": [{**v, "playable": True} for v in reply["voices"] if isinstance(v, dict)]}
         return reply
 
+    def camera_status(self, ask=False):
+        """Whether Welcome can use the camera on the desk unit, and the plain reason when it can't. `ask` asks the desk unit now."""
+        transport = self.transport
+        if transport is None or self.state.get("code") != "connected" or transport.simulated:
+            return {"preview": False, "enroll": False, "verify": False, "reached": False, "pi_ready": False, "why": "I can’t reach my camera just now."}
+        if ask:
+            self._ask_camera(transport)
+        return {"preview": False, "enroll": False, "verify": False, "pi_ready": False, **self._camera}
+
+    def _ask_camera(self, transport):
+        try:
+            reply = transport.request({"op": "camera_status"}, timeout=10)
+        except TransientError:
+            raise
+        except TransportError as exc:
+            old = "unsupported operation" in str(exc)        # a desk unit from before this question existed
+            self._camera = {"reached": old, "pi_ready": False,
+                            "why": "My desk unit needs its update before I can use my camera here." if old else "I can’t reach my camera just now."}
+            return
+        self._camera = {"reached": True, "pi_ready": reply.get("pi_ready") is True, "why": str(reply.get("why") or "")[:200],
+                        "preview": reply.get("preview") is True and reply.get("preview_transport") in ("pi_screen", "private_link"),
+                        "preview_transport": reply.get("preview_transport") if reply.get("preview") is True else None,
+                        "enroll": reply.get("enroll") is True, "verify": reply.get("verify") is True}
+
     def refresh_voices(self):
         """He pressed "Try again" where the voices are chosen: ask the desk unit for them now. Never raises; the page shows what came back."""
         transport = self.transport
@@ -278,6 +303,7 @@ class Worker:
             return
         self._voice_retry_after = time.monotonic() + 30
         self._ask_voices(transport)
+        self._ask_camera(transport)
         self.refresh_voiceid(transport)
 
     def _ask_voices(self, transport):

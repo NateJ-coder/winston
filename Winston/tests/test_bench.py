@@ -52,6 +52,18 @@ class Parts(unittest.TestCase):
     def state(self, **more):
         (self.jobs / "talk" / "state.json").write_text(json.dumps({"state": "waiting", "at": time.time(), "voice": "", "mic": "", **more}))
 
+    def test_heat_and_power_are_said_in_plain_words(self):
+        self.assertEqual(bench.warnings("throttled=0x0"), "no warnings")
+        past = bench.warnings("throttled=0xe0000")                 # what his Pi reported on 28 December
+        self.assertTrue(past.startswith("It has been too hot since it was switched on and slowed itself down. It is not slowed right now."), past)
+        self.assertIn("check the fan", past)
+        self.assertTrue(past.endswith("(throttled=0xe0000)"))
+        self.assertNotIn("power supply", past)
+        self.assertTrue(bench.warnings("throttled=0xe0008").startswith("It is too hot right now and has slowed itself down."))
+        self.assertIn("power supply is too weak right now", bench.warnings("throttled=0x50005"))
+        self.assertEqual(bench.warnings("throttled=0x10000"), "Its power supply has dipped since it was switched on. (throttled=0x10000)")
+        self.assertEqual((bench.warnings(""), bench.warnings("VCHI initialization failed")), ("unknown", "VCHI initialization failed"))
+
     def test_words_are_scored(self):
         self.assertEqual(bench.score("Find the Azores levy", "find the azores levy."), 100)
         self.assertEqual(bench.score("Find the Azores levy", "find the others levy"), 75)
