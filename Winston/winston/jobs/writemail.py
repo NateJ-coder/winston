@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import email
 import email.policy
+import hashlib
 import json
 import os
 import re
@@ -21,6 +22,7 @@ from email.message import EmailMessage
 from pathlib import Path
 
 from .. import mailwords, outlook, paths, preferences
+from . import attach
 from .azores import JobError, _save_outlook_draft, drafted, pick_sender
 from .sendmail import deliver
 
@@ -145,6 +147,15 @@ def run(job_id, params, ctx):
         return {"job_id": job_id, "kind": KIND, "job_status": "partial", "headline": said,
                 "summary": {"action": KIND, "headline": said, "written": False}}
 
+    try:
+        if attach.asked(attach.his_words(params)):
+            ctx.step("Finding the file to attach")
+        files = attach.gather(params)
+    except attach.Unknown as question:
+        said = str(question)
+        return {"job_id": job_id, "kind": KIND, "job_status": "partial", "headline": said,
+                "summary": {"action": KIND, "headline": said, "written": False}}
+
     ctx.step("Writing it")
     sender = pick_sender(ctx)
     his_name = preferences.get(ctx.w.cfg, "name")
@@ -156,6 +167,8 @@ def run(job_id, params, ctx):
     mail["X-Unsent"] = "1"                              # Outlook opens this as an unsent draft
     mail["X-Winston-Job"] = job_id
     mail.set_content(compose(message, first, his_name))
+    for item in files:                                  # exactly the bytes that were read and fingerprinted
+        mail.add_attachment(item["data"], maintype=item["maintype"], subtype=item["subtype"], filename=item["name"])
     partial = out_root / f".{job_id}.partial"
     shutil.rmtree(partial, ignore_errors=True)
     partial.mkdir(parents=True)
@@ -168,13 +181,21 @@ def run(job_id, params, ctx):
     if [a.addr_spec.casefold() for a in parsed["To"].addresses] != [a.casefold() for _, a in to]:
         raise JobError("The address didn't come out right, so I stopped. Please give it to me again.")
     body = parsed.get_body(preferencelist=("plain",)).get_content()
+    attached = [{"name": str(part.get_filename() or "attachment"), "sha256": hashlib.sha256(part.get_payload(decode=True) or b"").hexdigest(),
+                 "bytes": len(part.get_payload(decode=True) or b"")} for part in parsed.iter_attachments()]
+    if attached != [{k: item[k] for k in ("name", "sha256", "bytes")} for item in files]:
+        raise JobError("The file didn't come out of the draft the way it went in, so I stopped. Please ask me again.")
     result = {
         "job_id": job_id, "kind": KIND, "prepared_at": ctx.now_iso(), "sending_mailbox": sender["address"],
         "recipient": ", ".join(address for _, address in to), "to_names": [n or a for n, a in to],
         "subject": str(parsed["Subject"]), "body": body,
-        "approval_preview": {"to": list(map(str, parsed.get_all("To"))), "cc": [], "bcc": [], "subject": str(parsed["Subject"]), "body": body, "attachments": []},
+        "approval_preview": {"to": list(map(str, parsed.get_all("To"))), "cc": [], "bcc": [], "subject": str(parsed["Subject"]), "body": body, "attachments": attached},
         "draft_file": str(folder / draft.name), "sent": False,
     }
+    if attached:
+        result["attachments"] = attached
+        if len(attached) == 1:
+            result["attachment"] = attached[0]
     (partial / "verification.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     shutil.rmtree(folder, ignore_errors=True)
     partial.rename(folder)
@@ -207,6 +228,10 @@ def _cannot_send(result, ctx) -> str:
 
 def _finish(result, params, ctx, verification):
     result = drafted(_save_outlook_draft(result, ctx, verification))
+    if result.get("attachments"):                       # he hears every file and its size first; "send it" is then his yes to exactly those
+        who = " and ".join(result.get("to_names") or [result["recipient"]])
+        return result | {"headline": f"Drafted, not sent: “{result['subject']}” to {who}, with {attach.named(result['attachments'])} attached. "
+                                     "Say “send it” when you want it to go."}
     words = said_send(params)
     if not words or not mailwords.names_them(params["to"], words):
         return result
@@ -228,7 +253,7 @@ def _send_that_one(job_id, params, ctx):
 
 def _send(*, job_id, key, result, ctx):
     who, result = " and ".join(result.get("to_names") or [(result.get("owner") or {}).get("name") or result["recipient"]]), result | {"job_id": job_id, "kind": KIND}
-    what = f"“{result['subject']}” to {who}"
+    what = f"“{result['subject']}” to {who}" + (f" with {attach.named(result['attachments'])} attached" if result.get("attachments") else "")
     if why := _cannot_send(result, ctx):
         return result | {"headline": f"I’ve written {what}, but I can’t send it. {why}"}
     try:

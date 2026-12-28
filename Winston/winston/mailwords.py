@@ -55,7 +55,7 @@ def held(text: str) -> str:
     """Why an email he wants sent can't go straight away, when it's something Winston can't do yet."""
     text = _straight(text)
     if ATTACH.search(text):
-        return "I can’t attach files yet, so I’ve left it as a draft for you to add it."
+        return "I’ll find the file and attach it, and leave the email as a draft. I’ll tell you which file it is before anything goes."
     return "I can’t send at a set time yet, so I’ve left it as a draft." if LATER.search(_head(text)) else ""
 
 

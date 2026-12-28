@@ -32,7 +32,8 @@ OPERATOR = [
     tool("prepare_azores_draft", "Prepare the Azores Unit 3 email with the report attached, when he says draft or send. "
          "For a request to find the report use search_files.", year="Four-digit report year"),
     tool("write_email", "Write any other email for him, whether he says draft or send: Winston reads that word himself. "
-         "Ask who it is for, or what to say, when he hasn't said. Write only what he told you; never add facts, promises or dates.",
+         "Ask who it is for, or what to say, when he hasn't said. Write only what he told you; never add facts, promises or dates. "
+         "When he wants one of his files attached, still use this: his PC finds the file from his own words and tells him which one before anything goes.",
          to="The people it is for, by the names he used, with their address placeholder if he gave one",
          subject="A short subject", message="The email in his voice: a greeting and his message in plain, polite words. End on the last sentence: no closing line, name or signature, because his signature is added when it is sent"),
     tool("look_up_online", "Search the public web for a fact, price, rate, law, rule, news or anything current. Never for his files, "

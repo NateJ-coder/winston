@@ -182,7 +182,7 @@ class Reading(unittest.TestCase):
     def test_welcome_and_settings_say_where_an_email_goes_when_it_is_read(self):
         page = (Path(__file__).resolve().parents[2] / "desk" / "Welcome UI" / "m365.js").read_text(encoding="utf-8")
         self.assertIn("its text is sent to Anthropic to be worked on, and what I say aloud is sent to ElevenLabs.", page)
-        self.assertIn("detail.replaceChildren(sum, note, more)", page)             # beside the choices, not folded away with them
+        self.assertIn("detail.replaceChildren(sum, pending, note, more)", page)             # beside the choices, not folded away with them
 
     def test_only_his_own_words_count_as_asking(self):
         for name, body, yes in (("write_email", "reply to Zerilda saying yes", True), ("write_email", "Yes, do that.", False),
