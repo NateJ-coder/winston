@@ -75,9 +75,10 @@ def voice_files(kept=KEPT) -> dict:
     return out
 
 
-def bundle(ref="main", extra=None) -> tuple[str, bytes]:
-    """The committed files, never half-finished edits, with a fingerprint of each."""
-    version = git("rev-parse", ref).decode().strip()
+def bundle(ref=None, extra=None) -> tuple[str, bytes]:
+    """The committed files, never half-finished edits, with a fingerprint of each. The main branch, unless WINSTON_PI_REF
+    names another one: that is how a build that isn't merged yet is tried on the Pi."""
+    version = git("rev-parse", ref or os.environ.get("WINSTON_PI_REF") or "main").decode().strip()
     files = {name: data if name.endswith(".png") else data.replace(b"\r\n", b"\n") for name, path in FILES.items() for data in [git("show", f"{version}:{path}")]}
     files |= extra or {}
     files["manifest.json"] = json.dumps({"version": version, "files": {
