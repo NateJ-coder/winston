@@ -28,13 +28,22 @@ class Unavailable(RuntimeError):
     pass
 
 
-def expected(path=NAMES) -> str:
-    """The names as a sentence. Whisper reads only the last couple of hundred words, so the list is kept short."""
+ALSO = ("Obekeng", "Amos", "Yolanda", "bakkie", "rand", "arrears")      # added after the names file was first put on the Pi
+
+
+def named(path=NAMES) -> list:
+    """The names and words to listen for: the file's, then the ones above that it doesn't have yet."""
     try:
         names = json.loads(Path(path).read_text(encoding="utf-8"))
         words = [" ".join(str(n).split()) for part in ("people", "buildings", "words") for n in names.get(part, [])]
     except (OSError, ValueError, AttributeError, TypeError):
-        words = []
+        return []
+    return words + [word for word in ALSO if word.casefold() not in {w.casefold() for w in words}]
+
+
+def expected(path=NAMES) -> str:
+    """The names as a sentence. Whisper reads only the last couple of hundred words, so the list is kept short."""
+    words = named(path)
     return f"Winston, {', '.join(words)}."[:600] if words else "Winston."
 
 
@@ -61,11 +70,7 @@ class Online:
             self.spent.write_text(json.dumps({"day": today, "seconds": round(used + seconds, 1)}), encoding="utf-8")
 
     def _terms(self):
-        try:
-            names = json.loads(Path(self.names).read_text(encoding="utf-8"))
-            found = [" ".join(str(n).split()) for part in ("people", "buildings", "words") for n in names.get(part, [])]
-        except (OSError, ValueError, AttributeError, TypeError):
-            found = []
+        found = named(self.names)
         return ["Winston", *(n for n in found if len(n) < 50 and len(n.split()) <= 5 and not set(n) & set("<>{}[]\\"))][:90]
 
     def words(self, samples) -> dict:

@@ -136,9 +136,55 @@ def tidy(samples):
     return (out / (np.abs(out).max() + 1e-9) * 0.7).astype("float32")
 
 
+_UNITS = {word: n for n, word in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split())}
+_TENS = {word: 10 * n for n, word in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}
+_NTH = {word: n for n, word in zip((1, 2, 3, 5, 8, 9, 12, 20, 30), "first second third fifth eighth ninth twelfth twentieth thirtieth".split())}
+
+
+def plain(text) -> list:
+    """The words of a line, with every number as digits, so "unit twelve" and "unit 12", or "four thousand five hundred rand"
+    and "R4,500", count as the same. A number that really was misheard, thirteen as thirty, still shows."""
+    text = re.sub(r"(?<=\d),(?=\d{3})", "", str(text).casefold().replace("\u2019", "'"))
+    words = re.findall(r"[a-z0-9']+", re.sub(r"\br\s?(\d+)", r"\1 rand", text))
+    out, total, now, last = [], 0, 0, ""
+
+    def close(ending=""):
+        nonlocal total, now, last
+        if last:
+            out.append(f"{total + now}{ending}")
+        total, now, last = 0, 0, ""
+
+    for at, word in enumerate(words):
+        after = words[at + 1] if at + 1 < len(words) else ""
+        nth = _NTH.get(word) or (_UNITS.get(word[:-2]) or _TENS.get(word[:-4] + "y") if word.endswith("th") else None)
+        if word in _UNITS or word in _TENS:
+            n = _UNITS.get(word, _TENS.get(word))
+            if last in ("unit", "ten") and not (last == "ten" and n < 10):
+                close()
+            now, last = now + n, "unit" if word in _UNITS else "ten"
+        elif word == "hundred" and last != "hundred":
+            now, last = max(now, 1) * 100, "hundred"
+        elif word == "thousand" and last != "thousand":
+            total, now, last = total + max(now, 1) * 1000, 0, "thousand"
+        elif word == "and" and last in ("hundred", "thousand") and (after in _UNITS or after in _TENS):
+            continue
+        elif word == "a" and after in ("hundred", "thousand"):
+            continue
+        elif nth and not word.isdigit():
+            if last in ("unit", "hundred", "thousand") or (last == "ten" and nth >= 10):
+                close()
+            now, last = now + nth, "nth"
+            close("th")
+        else:
+            close()
+            out.append(re.sub(r"^(\d+)(?:st|nd|rd)$", r"\1th", word))
+    close()
+    return out
+
+
 def apart(line, heard) -> tuple:
     """How much of a line came through, in percent, and the pieces that didn't: [[what he read, what was heard], ...]."""
-    said, got = (re.findall(r"[a-z0-9']+", text.casefold().replace("\u2019", "'")) for text in (line, heard))
+    said, got = plain(line), plain(heard)
     steps = difflib.SequenceMatcher(None, said, got, autojunk=False).get_opcodes()
     right = sum(b - a for how, a, b, _, _ in steps if how == "equal")
     wrong = [[" ".join(said[a:b]), " ".join(got[c:d])] for how, a, b, c, d in steps if how == "replace" and b - a <= 4 and d - c <= 5]
@@ -241,7 +287,7 @@ class Voices:
         os.replace(part, self.private / name)
 
     def listen(self, line=""):
-        """One line of the six. Says how it went, in a word the page has a sentence for."""
+        """One of the lines he reads. Says how it went, in a word the page has a sentence for."""
         import numpy as np
 
         heard = hear(self.source())

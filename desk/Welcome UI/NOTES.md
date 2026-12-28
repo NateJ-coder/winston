@@ -38,3 +38,29 @@ word from the page. A tap chooses something to do. It is never a yes.
 The longer "Make Winston yours" pages, the casing sketch and the old home screen. Settings covers the first. The casing will
 come back as designs that have really been made: see "Casings he can choose" in `docs/PROSPECTIVE-PROJECTS.md`.
 The old files are in Git before that date.
+
+## The lines he reads aloud
+
+The eight lines in `welcome-flow.js` do two jobs. They teach Winston his voice, and each is a hearing test: Winston compares
+what he read with what Whisper wrote and keeps the words that went wrong, so Claude is told "X was heard as Y" when he talks
+at the desk. Nothing retrains Whisper. So a line is only useful if it holds words he will really say, built on the sounds
+South African English is misheard on. Well-known tongue twisters are out: Whisper knows them by heart and writes them
+correctly however they sounded, so they show nothing.
+
+| Line | What it tests |
+|---|---|
+| Zerilda, geyser, Genesis, unit twelve | names; "geyser" said "geezer"; "twelve" before an L |
+| Sixty tenants sent their rent... six bills... pending | the short e and i: sent/rent/tenants/pending against six/sixty/bills ("pen" heard as "pin", "bill" as "bell") |
+| Sign the file by five on Friday... house... about nine thousand... out | "five" and "nine" said flat ("faav", "naan"); "house", "about", "out" said flat |
+| Park the bakkie in the garden... owner... total... burst pipe | "park" and "garden" said far back ("pork", "Gordon"); "total" heard as "turtle"; "burst"; an SA word |
+| Tuesday the twelfth, the pool, the roof and the stairs are all due for repair | "Tuesday" and "due" said "Choosday" and "Jew"; pool/roof; "stairs" and "repair" |
+| thirteen, thirty, fifteen and fifty... four thousand five hundred rand | -teen against -ty, the worst number mix-up; rand amounts |
+| Antonio, Sulize, Azores, levy statement, Friday | names and office words |
+| Mpho, Obekeng, meters, Phanda Lodge, Vista Del Monte | names an English model has never met |
+
+Where this comes from: AfriSpeech-MultiBench (2025) measured Whisper large-v3 getting about one word in five wrong on South
+African speakers, and about seven names in ten wrong on African names; numbers were the next weakest. The sounds are from
+Lanham's description of South African English in the Dictionary of South African English and the phonology literature.
+Numbers are compared as digits (`plain` in `pi/winston_voiceid.py`), so "unit 12" for "unit twelve" is not counted as
+wrong. Each line stays under about 16 words, because Winston listens for 9 seconds at most. `pi/bench.py` (the Pi tester)
+uses five of the same lines.

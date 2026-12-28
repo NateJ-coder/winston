@@ -19,8 +19,12 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 JOBS = Path(os.environ.get("WINSTON_JOBS", "/var/lib/winston/jobs"))
 os.environ.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}" if hasattr(os, "getuid") else "")
-SENTENCES = ("Winston, find the Azores levy statement for March.", "Remind me to phone Zerilda about the geyser at unit 12.",
-             "What is on my calendar tomorrow morning?")
+# Five of the lines he reads in Welcome (desk/Welcome UI/welcome-flow.js): the sounds, numbers and names that go wrong first.
+SENTENCES = ("Winston, remind me to phone Zerilda about the geyser at Genesis, unit twelve.",
+             "Sixty tenants sent their rent to the bank, but six bills are still pending.",
+             "Park the bakkie in the garden and send the owner the total for the burst pipe.",
+             "Units thirteen, thirty, fifteen and fifty each owe four thousand five hundred rand in levies.",
+             "Ask Mpho and Obekeng to read the meters at Phanda Lodge and Vista Del Monte.")
 SERVICES = ("winston-whatsapp", "winston-talk", "winston-brain", "winston-touch")
 
 
@@ -123,8 +127,8 @@ def microphones():
 # ------------------------------------------------------------------ 3
 def score(said, heard) -> int:
     """Words that came through, out of 100."""
-    import re
-    said, heard = (re.findall(r"[a-z0-9]+", t.lower()) for t in (said, heard))
+    import winston_voiceid
+    said, heard = (winston_voiceid.plain(t) for t in (said, heard))
     row = list(range(len(heard) + 1))
     for i, a in enumerate(said, 1):
         last, row[0] = row[0], i
@@ -184,11 +188,11 @@ def elevenlabs(sound) -> dict:
 
 
 def compare():
-    """Whisper on the Pi and ElevenLabs online, on the same three sentences, and then the choice."""
+    """Whisper on the Pi and ElevenLabs online, on the same sentences, and then the choice."""
     import numpy as np
     import winston_ears
     import winston_voiceid
-    say("  This sends the three sentences you say now to ElevenLabs. It costs less than a cent.")
+    say("  This sends the five sentences you say now to ElevenLabs. It costs less than a cent.")
     listener = winston_ears.Ears()
     listener._start()
     ways = {"Whisper": lambda s: listener.words(s), "Whisper, careful": lambda s: listener.words(s, beams=5), "ElevenLabs": elevenlabs}

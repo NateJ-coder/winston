@@ -58,13 +58,20 @@ const WelcomeFlow = (() => {
 
   /** He reads these aloud. Tongue twisters bring out more of a voice than plain sentences, and they're more fun. The last three have the names
       and words he uses at work, so Winston also learns which of those he mishears in his accent. */
+  // The lines he reads so Winston learns his voice. Each one is also a hearing test: Winston compares what he read with what
+  // Whisper made of it, and keeps the words that went wrong (pi/winston_voiceid.py). So every line is packed with the sounds
+  // South African English is misheard on, in words he will really say. NOTES.md says what each line is for and where that comes
+  // from. No well-known tongue twisters: Whisper knows those by heart and writes them right however they sounded.
+  // Keep each line under about 16 words: Winston listens for 9 seconds at most. pi/bench.py tests with some of the same lines.
   const VOICE_LINES = [
-    "Red lorry, yellow lorry, red lorry, yellow lorry, red lorry, yellow lorry.",
-    "She sells seashells on the seashore, and the shells she sells are seashells, I'm sure.",
-    "How much wood would a woodchuck chuck, if a woodchuck could chuck wood?",
-    "The bakkie is parked at the robots, just past the big blue gate on the left.",
-    "Winston, remind me to phone Zerilda about the geyser at unit twelve.",
+    "Winston, remind me to phone Zerilda about the geyser at Genesis, unit twelve.",
+    "Sixty tenants sent their rent to the bank, but six bills are still pending.",
+    "Sign the file by five on Friday. The house account is about nine thousand rand out.",
+    "Park the bakkie in the garden and send the owner the total for the burst pipe.",
+    "On Tuesday the twelfth, the pool, the roof and the stairs are all due for repair.",
+    "Units thirteen, thirty, fifteen and fifty each owe four thousand five hundred rand in levies.",
     "Please email Antonio and Sulize the Azores levy statement before Friday.",
+    "Ask Mpho and Obekeng to read the meters at Phanda Lodge and Vista Del Monte.",
   ];
   const VOICE_CHECK = "Winston, it's me. Can you tell my voice from everybody else's now?";
   const VOICE_TROUBLE = {

@@ -187,7 +187,7 @@ class Hearing(unittest.TestCase):
 
     def test_words_and_names(self):
         self.assertEqual(self.ears((" Find the Azores", -0.2, 0.1), (" statement.", -0.3, 0.1)).words([0]), {"status": "heard", "text": "Find the Azores statement."})
-        self.assertEqual(self.asked["initial_prompt"], "Winston, Zerilda, Azores.")
+        self.assertTrue(self.asked["initial_prompt"].startswith("Winston, Zerilda, Azores, ") and self.asked["initial_prompt"].endswith("arrears."))
 
     def test_unsure_and_silent(self):
         self.assertEqual(self.ears((" mumble", -1.4, 0.1)).words([0])["status"], "unsure")

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 os.environ.setdefault("WINSTON_HOME", tempfile.mkdtemp(prefix="winston-voiceid-"))
 sys.path[:0] = [str(ROOT / "Winston"), str(ROOT / "pi")]
+import winston_ears as ears  # noqa: E402
 import winston_voiceid as v  # noqa: E402
 from winston import itshim  # noqa: E402
 from winston.transport import TransportError  # noqa: E402
@@ -79,6 +81,37 @@ class Learning(unittest.TestCase):
         self.assertNotIn("seashells", json.dumps(kept), "a line he didn't read says nothing about how he sounds")
         self.voices.do("forget")
         self.assertFalse((self.private / "hearing.json").exists())
+
+    def test_numbers_count_as_heard_however_they_are_written(self):
+        same = (("unit twelve", "Unit 12."), ("four thousand five hundred rand in levies", "R4,500 in levies"), ("nine thousand rand out", "9,000 rand out"),
+                ("On Tuesday the twelfth", "on Tuesday the 12th"), ("a hundred and five", "105"), ("twenty-one", "21"), ("the third of March", "the 3rd of March"),
+                ("thirteen, thirty, fifteen and fifty", "13, 30, 15 and 50"), ("two thousand and twenty six", "2026"), ("one two three", "1, 2, 3"))
+        for said_, heard in same:
+            self.assertEqual(v.plain(said_), v.plain(heard), said_)
+        right, wrong = v.apart("Units thirteen, thirty, fifteen and fifty each owe four thousand five hundred rand in levies.",
+                                     "Units 30, 30, 15 and 15 each owe R4,500 in levies.")
+        self.assertEqual(wrong, [["13", "30"], ["50", "15"]], "the numbers South Africans are misheard on are the ones kept")
+        self.assertEqual(v.plain("the bill isn't paid"), ["the", "bill", "isn't", "paid"])
+
+    def test_the_lines_he_reads_fit_and_the_pi_tests_with_the_same_ones(self):
+        import bench
+        flow = (ROOT / "desk" / "Welcome UI" / "welcome-flow.js").read_text(encoding="utf-8")
+        lines = re.findall(r'^    "(.+)",$', flow[flow.index("const VOICE_LINES"):flow.index("const VOICE_CHECK")], re.M)
+        self.assertGreaterEqual(len(lines), v.NEEDED + 2)
+        self.assertFalse([line for line in lines if not 10 <= len(line.split()) <= 16], "a line must fit in the nine seconds Winston listens")
+        self.assertFalse(set(bench.SENTENCES) - set(lines))
+        told = (ROOT / "pi" / "ears-names.json").read_text(encoding="utf-8") + " ".join(ears.ALSO)
+        for name in ("Zerilda", "Sulize", "Antonio", "Mpho", "Obekeng", "Azores", "Phanda Lodge", "Vista Del Monte", "Genesis", "geyser", "bakkie"):
+            self.assertIn(name, " ".join(lines))
+            self.assertIn(name, told, "Whisper is told to expect every name he reads")
+
+    def test_names_added_later_reach_a_pi_that_has_the_old_file(self):
+        self.private.mkdir(parents=True, exist_ok=True)
+        old = self.private / "names.json"
+        old.write_text(json.dumps({"people": ["Zerilda", "amos"], "words": ["geyser"]}), encoding="utf-8")
+        self.assertEqual(ears.named(old), ["Zerilda", "amos", "geyser", "Obekeng", "Yolanda", "bakkie", "rand", "arrears"])
+        self.assertIn("Obekeng", ears.expected(old))
+        self.assertEqual(ears.expected(self.private / "missing.json"), "Winston.")
 
     def test_without_whisper_it_still_learns_his_voice(self):
         def broken(sound):

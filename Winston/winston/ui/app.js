@@ -274,7 +274,7 @@
 
     const known = camera.voiceprint === "learned", can = known || camera.voiceprint === "ready";
     now("voiceNow", known ? "I know your voice" : can ? "Not learned yet" : "Not available yet", known ? "ok" : "");
-    $("voiceAbout").textContent = known ? "I can tell your voice from other people's." : can ? "You read six short lines aloud, and I learn how you sound. It takes about a minute."
+    $("voiceAbout").textContent = known ? "I can tell your voice from other people's." : can ? "You read eight short lines aloud, and I learn how you sound. It takes about two minutes."
       : "My desk unit can't do this yet, or it isn't connected.";
     $("learnVoice").hidden = !can;
     $("learnVoice").textContent = known ? "Learn it again" : "Learn my voice";

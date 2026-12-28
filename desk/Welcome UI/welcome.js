@@ -340,7 +340,7 @@
         eyebrow: "recognising your voice",
         title: "I can also learn to recognise your voice.",
         small: true,
-        body: [support("You read six short lines aloud, and one more so I can check. Three are tongue twisters. It takes about a minute, and it's best when the room is quiet."),
+        body: [support("You read eight short lines aloud, and one more so I can check. They use the names, numbers and words you'll say to me most. It takes about two minutes, and it's best when the room is quiet."),
           note("I keep no recording, only a set of numbers that describes your voice, and the words I tend to mishear. When we talk, those words help Claude work out what you meant. Your voice alone is never enough for banking or passwords.")],
         answers: [primary("Learn my voice", learnVoice), action("Skip for now", () => { state.choices.voiceId = "skipped"; afterVoice(); })],
       });
@@ -653,7 +653,7 @@
   /** On with Welcome, or back to Settings when he only came to do this. */
   const afterVoice = () => { if (state.only) location.href = "/#voice"; else go("microsoft365"); };
 
-  /** He reads six lines aloud, then one more to see that it worked. Winston listens to each line until he pauses. */
+  /** He reads the lines aloud, then one more to see that it worked. Winston listens to each line until he pauses. */
   async function learnVoice() {
     if (state.busy || state.choices.voiceId === "enrolled") return;
     narrator.stop();
