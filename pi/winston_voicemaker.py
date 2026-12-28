@@ -58,6 +58,17 @@ def tidy(description) -> str:
     return text
 
 
+def reason(error) -> str:
+    """ElevenLabs' own words for a refusal, so the cause isn't guessed from the number. Short, one line, and never anything we sent."""
+    try:
+        said = json.loads(error.read(4000).decode("utf-8", "replace"))
+        detail = said.get("detail", said) if isinstance(said, dict) else said
+        words = " ".join(str(detail.get(k)) for k in ("status", "message") if detail.get(k)) if isinstance(detail, dict) else str(detail)
+    except Exception:
+        return ""
+    return " ".join("".join(c for c in words if c.isprintable()).split()).replace('"', "'")[:220]
+
+
 class Maker:
     def __init__(self, key, folder, opener=urllib.request.urlopen, clock=time.time):
         self.key, self.folder, self.open, self.clock = key, Path(folder) / "made", opener, clock
@@ -71,10 +82,11 @@ class Maker:
             with self.open(request, timeout=timeout) as reply:
                 return json.load(reply)
         except urllib.error.HTTPError as error:
+            why = reason(error)
             raise Problem({400: "ElevenLabs refused the request", 401: "the ElevenLabs key isn't allowed to make voices. Give it Voices: Write and Voice Generation on the ElevenLabs website",
                            402: "the ElevenLabs account has no credit left for this", 403: "this ElevenLabs plan can't make voices from a description",
                            422: "ElevenLabs didn't accept that description", 429: "ElevenLabs is busy, or the account is out of credit or voice places"}
-                          .get(error.code, f"ElevenLabs refused ({error.code})")) from None
+                          .get(error.code, f"ElevenLabs refused ({error.code})") + (f'. ElevenLabs says: "{why}"' if why else "")) from None
         except (OSError, ValueError) as error:
             raise Problem(f"ElevenLabs can't be reached ({type(error).__name__})") from None
 
