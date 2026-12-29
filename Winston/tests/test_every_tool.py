@@ -203,7 +203,7 @@ def spoken_look(worker):
     from unittest.mock import Mock
     import winston_whatsapp as ww
     contacts = TMP / "spoken-contacts.json"
-    contacts.write_text(json.dumps({"contacts": [{"name": "o", "role": "operator", "e164": "+12025550101", "events": []}]}), encoding="utf-8")
+    contacts.write_text(json.dumps({"contacts": [{"name": r, "role": r, "e164": n, "events": []} for r, n in (("operator", "+12025550101"), ("maintainer", "+12025550102"))]}), encoding="utf-8")
     desk = ww.WhatsappGateway(state_dir=STATE, private_dir=TMP / "spoken", contact_file=contacts, public_base_url="https://example.test", auth_token="x",
                               sender="+12025550103", transport=Mock(), device=DEVICE)
     desk.dialogue = Mock(plan=lambda *a, **k: ("look_at_screen", {"question": "What does it say?"}))
