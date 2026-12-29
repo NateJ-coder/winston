@@ -251,8 +251,13 @@ def draft(call, asked: str, before=None, fault="") -> dict:
     messages = [{"role": "user", "content": f"His request: {asked}"}]
     if before:
         messages[0]["content"] += f"\n\nYour last version:\n{before['code']}\n\nIt went wrong:\n{fault}\n\nRepair it. Reach no other places than before unless there is no other way."
-    reply = call({"model": MODEL, "max_tokens": 6000, "system": MAKE, "tools": [TOOL], "tool_choice": {"type": "tool", "name": "make_tool"}, "messages": messages})
-    made = next((b.get("input") for b in reply.get("content") or [] if b.get("type") == "tool_use"), None)
+    # This model refuses to be forced to use a tool (HTTP 400), so it is told to, and asked once more when it only talks.
+    for nudge in ("", " Your last answer did not call make_tool. Call it now."):
+        reply = call({"model": MODEL, "max_tokens": 16000, "system": MAKE + "\nAnswer only by calling make_tool." + nudge, "tools": [TOOL],
+                      "tool_choice": {"type": "auto"}, "messages": messages})
+        made = next((b.get("input") for b in reply.get("content") or [] if b.get("type") == "tool_use"), None)
+        if made is not None:
+            break
     if not isinstance(made, dict) or not all(isinstance(made.get(k), str) for k in ("name", "does", "code", "why", "cannot")):
         raise Problem("I couldn't work out a tool for that. Please try saying it another way.")
     if not made["code"].strip():
