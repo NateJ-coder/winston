@@ -121,7 +121,7 @@ class Claude:
         if not self.key:
             raise Unavailable("I have no Claude key yet.")
         try:
-            answer = self.post(CLAUDE, {"model": self.model, "max_tokens": most, "system": system, "messages": [{"role": "user", "content": text}]},
+            answer = self.post(CLAUDE, {"model": self.model, "max_tokens": most + 3000, "system": system, "messages": [{"role": "user", "content": text}]},      # its thinking counts too
                                {"x-api-key": self.key, "anthropic-version": "2023-06-01"}, CLAUDE_SECONDS)
             said = " ".join(b["text"].strip() for b in answer.get("content") or [] if b.get("type") == "text").strip()
             if answer.get("stop_reason") != "end_turn" or not said:

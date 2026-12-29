@@ -248,7 +248,7 @@ class Dialogue:
         for attempt in range(2):
             nudge = ("" if attempt == 0 else " Your previous answer could not be used. Either call exactly one "
                      "listed tool with every one of its fields filled in, or reply in plain text.")
-            answer = self._ask({"model": self.model, "max_tokens": 1000, "system": system + nudge,
+            answer = self._ask({"model": self.model, "max_tokens": 4000, "system": system + nudge,
                                 "messages": messages, "tools": tools,
                                 "tool_choice": {"type": "auto", "disable_parallel_tool_use": True}})
             plan = self._read(answer, tools)
@@ -276,7 +276,7 @@ class Dialogue:
             parts.append(f"Email {at}\nFrom: {item.get('from', '')}\nWhen: {item.get('at', '')}\nSubject: {item.get('subject', '')}"
                          + (f"\nAttached: {', '.join(item.get('attachments') or [])}" if item.get("attachments") else "")
                          + f"\n\n{item.get('text', '')}")
-        answer = self._ask({"model": self.model, "max_tokens": 600, "system": system, "messages": [
+        answer = self._ask({"model": self.model, "max_tokens": 4000, "system": system, "messages": [
             {"role": "user", "content": "His request: " + minimize(asked) + "\n\nThe emails, quoted:\n" + quoted("\n\n-----\n\n".join(parts))}]}, timeout=25)
         text = " ".join(b["text"].strip() for b in answer.get("content") or [] if b.get("type") == "text").strip()
         if answer.get("stop_reason") not in ("end_turn", "max_tokens") or not text:
@@ -297,7 +297,7 @@ class Dialogue:
         if spoken:
             system += " He hears this aloud: short spoken sentences, no lists, symbols or web addresses."
         said = "\n".join(("He: " if who == "user" else "Winston: ") + text for who, text in history[-6:])
-        answer = self._ask({"model": self.model, "max_tokens": 500, "system": system, "messages": [{"role": "user", "content":
+        answer = self._ask({"model": self.model, "max_tokens": 4000, "system": system, "messages": [{"role": "user", "content":
             "His question: " + minimize(body) + "\nTaken to mean: " + minimize(question) + "\n\nThe record, newest first:\n"
             + quoted(minimize("\n\n-----\n\n".join(records), 6000) + "\n\nThe last few lines said:\n" + minimize(said, 1500), 8000)}]}, timeout=20)
         text = " ".join(b["text"].strip() for b in answer.get("content") or [] if b.get("type") == "text").strip()
@@ -305,7 +305,7 @@ class Dialogue:
             raise ValueError("Invalid follow-up response")
         return text[:900]
 
-    def _ask(self, payload, timeout=12):
+    def _ask(self, payload, timeout=25):          # the model thinks before it answers, and its thinking counts towards max_tokens
         request = urllib.request.Request("https://api.anthropic.com/v1/messages",
             data=json.dumps(payload).encode(), headers={"x-api-key": self.key,
             "anthropic-version": "2023-06-01", "content-type": "application/json"})

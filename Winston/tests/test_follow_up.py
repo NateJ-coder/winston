@@ -144,5 +144,20 @@ for name in [n for n in dir(test_talk.Desk) if n.startswith("test_") and n not i
     setattr(Heard, name, None)
 del name
 
+class RoomToThink(unittest.TestCase):
+    """claude-sonnet-5-6 always thinks, its thinking counts towards max_tokens, and forcing a tool is refused with HTTP 400."""
+
+    def test_no_forced_tool_and_enough_room_on_the_pi(self):
+        import re
+        from pathlib import Path
+        pi = Path(__file__).resolve().parents[2] / "pi"
+        for name in ("whatsapp_dialogue.py", "winston_fallback.py", "winston_workshop.py"):
+            text = (pi / name).read_text(encoding="utf-8")
+            self.assertNotRegex(text, r'"tool_choice": \{"type": "(any|tool)"', name)
+            limits = [int(n) for n in re.findall(r'"max_tokens": (\d+)', text)]
+            self.assertTrue(limits, name)
+            self.assertGreaterEqual(min(limits), 4000, name)
+
+
 if __name__ == "__main__":
     unittest.main()
