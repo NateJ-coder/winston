@@ -71,6 +71,21 @@ def forget(cfg, root_id) -> bool:
     return True
 
 
+FILLER = {"the", "a", "an", "my", "our", "that", "this", "of", "for", "and", "file", "document", "pdf", "please", "to", "in", "from"}
+WHY = {"image_only": "a scan or a picture, with no words in it that I can read", "unsupported": "a kind of file I can’t use for this",
+       "unreadable": "a file I can’t open"}
+
+
+def cannot_use(report: dict, query: str) -> str:
+    """When nothing fits but a file by that name is there: which one, and why not, in one sentence. "" when there is none."""
+    words = [w for w in re.findall(r"\w+", query.casefold()) if w not in FILLER]
+    for row in report.get("not_checked") or []:
+        name = Path(str(row.get("path") or "")).name
+        if words and row.get("reason") in WHY and all(w in re.findall(r"\w+", name.casefold().replace("_", " ")) for w in words):
+            return f"I found {name}, but it’s {WHY[row['reason']]}. I can only use PDFs with words in them, Word and Excel files here."
+    return ""
+
+
 def not_found(labels, lead="I didn’t find it.") -> str:
     """Never a bare "I can't find that": where he looked, what he has not been given, and how his dad can give him more."""
     labels = [str(label) for label in labels if label][:6]

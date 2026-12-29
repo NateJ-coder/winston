@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 
-from .. import docsearch, pdfsign
+from .. import docsearch, pdfsign, reach
 from .azores import JobError
 from .documents import _text
 from .printing import the_one
@@ -48,11 +48,13 @@ def run(job_id, params, ctx):
     ctx.step("Finding the document")
     if not docsearch.roots():
         raise JobError("No approved folders are registered on this PC")
-    candidates = docsearch.search(query, None, None, 3)["candidates"]
+    report = docsearch.search(query, None, None, 3)
+    candidates = report["candidates"]
     pick = the_one(candidates)
     if pick is None:
         names = ", or ".join(Path(c["path"]).name for c in candidates)
-        return _said(job_id, f"I haven’t signed anything. Do you mean {names}?" if names else "I couldn’t find that document, so nothing is signed.", candidates=[c["path"] for c in candidates])
+        return _said(job_id, f"I haven’t signed anything. Do you mean {names}?" if names else
+                     (f"{why} Nothing is signed." if (why := reach.cannot_use(report, query)) else "I couldn’t find that document, so nothing is signed."), candidates=[c["path"] for c in candidates])
     found = docsearch.retrieve(pick["ref"])
     if found.get("status") != "ok":
         raise JobError(found.get("message") or "That file has changed or gone.")

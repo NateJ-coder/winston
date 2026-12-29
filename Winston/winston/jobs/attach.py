@@ -13,7 +13,7 @@ import mimetypes
 import re
 from pathlib import Path
 
-from .. import docsearch, fileindex, reach
+from .. import docsearch, fileindex, mailwords, reach
 
 MOST, LIMIT, CLEARLY = 3, 3 * 1024 * 1024, 1.3      # Outlook's draft upload takes 3 MB a file; a second file nearly as likely means ask
 CHANNELS = ("desk", "whatsapp", "app", "his voice")
@@ -43,7 +43,8 @@ def asked(words) -> list:
     """The files he asked for, each in his own words. Nothing when he didn't mention attaching anything."""
     said = next((w for w in words if MENTION.search(w)), None)
     if said is None:
-        return []
+        only = next(filter(None, map(mailwords.file_only, words)), None)          # "email Nate the practice note"
+        return [only[1]] if only else []
     text = " ".join(said.replace("’", "'").split())
     found = next((m.group("q") for m in (pattern.search(text) for pattern in SAID) if m), "")
     parts = [" ".join(p.split()).strip(" '\"") for p in re.split(r"\s+(?:and|plus)\s+(?=(?:the|my|our|a|an)\s)", found, flags=re.I)]
@@ -67,7 +68,10 @@ def named(files) -> str:
 def find(query: str) -> dict:
     """The one file he means, read once: its name, its bytes and their fingerprint."""
     labels = [Path(place).name or str(place) for place in docsearch.roots().values()]
-    candidates = docsearch.search(query, None, None, 3).get("candidates") or []
+    report = docsearch.search(query, None, None, 3)
+    candidates = report.get("candidates") or []
+    if not candidates and (why := reach.cannot_use(report, query)):
+        raise Unknown(f"{why} I haven’t written the email. You can attach it yourself in Outlook.")
     if not candidates:
         raise Unknown(reach.not_found(labels, lead=f"I didn’t find a file like “{query}” to attach, so I haven’t written the email."))
     first, second = candidates[0], candidates[1] if len(candidates) > 1 else None
@@ -95,6 +99,11 @@ def find(query: str) -> dict:
 
 
 def gather(params) -> list:
+    yes = params.get("_consent")
+    if isinstance(yes, dict) and yes.get("channel") not in CHANNELS:          # a voice that wasn't recognised as his
+        words = [w for w in yes.get("words") or [] if isinstance(w, str)] if isinstance(yes.get("words"), list) else []
+        if any(MENTION.search(w) or mailwords.file_only(w) for w in words):
+            raise Unknown("I’m not certain that was your voice, so I haven’t attached a file or written the email. Ask me on your PC or on WhatsApp.")
     files = [find(query) for query in asked(his_words(params))]
     if len({f["sha256"] for f in files}) != len(files) or len({f["name"].casefold() for f in files}) != len(files):
         raise Unknown("Those came out as the same file twice, so I haven’t written the email. Please name them more exactly.")

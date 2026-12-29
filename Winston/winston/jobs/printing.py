@@ -9,7 +9,7 @@ import hashlib
 import tempfile
 from pathlib import Path
 
-from .. import docsearch, paths
+from .. import docsearch, paths, reach
 from .azores import JobError
 from .documents import _text
 
@@ -158,11 +158,13 @@ def run(job_id, params, ctx):
     ctx.step("Finding the file")
     if not docsearch.roots():
         raise JobError("No approved folders are registered on this PC")
-    candidates = docsearch.search(query, None, None, 3)["candidates"]
+    report = docsearch.search(query, None, None, 3)
+    candidates = report["candidates"]
     pick = the_one(candidates)
     if pick is None:
         names = ", or ".join(Path(c["path"]).name for c in candidates)
-        return _said(job_id, f"I haven't printed yet. Do you mean {names}?" if names else "I couldn't find that file, so I haven't printed anything.", "partial", candidates=[c["path"] for c in candidates])
+        return _said(job_id, f"I haven't printed yet. Do you mean {names}?" if names else
+                     (f"{why} I haven't printed anything." if (why := reach.cannot_use(report, query)) else "I couldn't find that file, so I haven't printed anything."), "partial", candidates=[c["path"] for c in candidates])
     found = docsearch.retrieve(pick["ref"])
     if found.get("status") != "ok":
         raise JobError(found.get("message") or "That file has changed or gone.")

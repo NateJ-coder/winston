@@ -96,12 +96,28 @@ def _without_asides(message: str) -> str:
     return message
 
 
+# "Email Nate the practice note": a file by its name, and nothing else said. With a verb in it, it is a message instead.
+FILE_ONLY = re.compile(r"^\W*(?:winston\W+)?(?:(?:please|can you|could you|will you|would you)\s+)*(?:e-?mail|send|forward)\s+(?:to\s+)?"
+                       r"(?P<who>(?!(?:me|us|an?|the|it|this|that|them|my|our|off)\b)[\w.'@+-]+(?:\s+(?!(?:the|my|our)\b)[\w.'@+-]+){0,4}?)\s+"
+                       r"(?:the|my|our)\s+(?P<file>[^,.;:!?\n]{3,80}?)(?:\s+please)?\s*[.!?]*\s*$", re.I)
+SAYS = re.compile(r"\b(?:is|are|was|were|will|has|have|had|can|must|should|that|saying|telling|asking|about|came|comes?|needs?|isn'?t|won'?t|an?|with|e-?mail|message|attach\w*|enclos\w*)\b", re.I)
+WITH_FILE = re.compile(r"[\s,]+with\s+[^,]{2,80}?\s+(?:attached|enclosed)\b|[\s,]+(?:and\s+)?(?:attach|enclos)(?:e|ing)?\b.*$", re.I)
+
+
+def file_only(text: str):
+    """(who, which file) when that is all he said, or None."""
+    found = FILE_ONLY.match(_straight(text))
+    return (found["who"], found["file"]) if found and not SAYS.search(found["who"] + " " + found["file"]) else None
+
+
 def request(text: str) -> dict | None:
     """An email he asks for in one line: {"then", "to", "subject", "message"}. Missing parts are empty. None when it isn't one."""
     text = _straight(text)
     found = ASKED.match(text)
     if not found:
         return None
+    if only := file_only(text):
+        return {"then": "draft", "to": only[0], "subject": only[1], "message": f"Please find the {only[1]} attached."}
     rest = found["rest"]
     if found["who"]:
         rest = " to " + found["who"] + rest
@@ -109,6 +125,7 @@ def request(text: str) -> dict | None:
         rest = " to " + rest
     begins = START.search(rest)
     head, message = (rest[:begins.start()], rest[begins.end():]) if begins else (rest, "")
+    file, head = bool(WITH_FILE.search(head)), WITH_FILE.sub("", head)          # which file is read from his words later; it is no part of the name
     message = HOLD.sub("", message).strip(" \"“”") if HOLD.search(message) else message.strip(" \"“”")
     message = re.sub(r"[\s,.]+(?:but|and)\s*$", "", message)
     message = _without_asides(message)
@@ -117,4 +134,6 @@ def request(text: str) -> dict | None:
         message = ("I'd like to ask " if kind == "ask" else "") + message[asks.end():]
     about = ABOUT.split(head, maxsplit=1)
     to = re.sub(r"^\s*(?:to|for)\s+", "", about[0], flags=re.I).strip(" ,.")
+    if file and not message.strip():
+        message = "Please see the attached file."
     return {"then": wish(text) or "draft", "to": to, "subject": about[1].strip(" ,.") if len(about) > 1 else "", "message": message.strip()}
