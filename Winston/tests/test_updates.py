@@ -225,6 +225,30 @@ class Pair(unittest.TestCase):
         self.assertEqual(self.versions(), (OLD["version"], OLD["version"]))
         self.assertIn("Something went wrong (OSError)", self.now.state["outcome"])
 
+    def test_a_surprise_by_hand_is_put_back_too(self):
+        self.hub.publish(self.key, NEW["version"], NEW["number"])
+        with patch.object(self.pi, "_step", side_effect=OSError("full")):
+            self.assertFalse(self.pi.install(NEW["version"]))
+        self.assertEqual(self.pi._read(self.pi.place / "status.json")["state"], "back")
+        self.assertEqual(self.pi.running(), OLD)
+
+    def test_a_pi_that_nate_already_updated_by_hand_is_not_said_to_have_gone_back(self):
+        self.ready()
+        self.assertTrue(self.pi.install(NEW["version"]))
+        self.pc_works = False
+        self.now.install()
+        self.settle()
+        self.assertEqual(self.versions(), (OLD["version"], NEW["version"]))
+        self.assertIn("Nate has to bring them together", self.now.state["outcome"])
+
+    def test_a_yes_during_todays_look_is_not_lost(self):
+        self.ready()
+        self.now.busy.acquire()
+        threading.Timer(.2, self.now.busy.release).start()
+        self.assertTrue(self.now.install())
+        self.settle()
+        self.assertEqual(self.versions(), (NEW["version"], NEW["version"]))
+
     def test_by_hand_on_the_pi_checks_the_signature_too_and_waits_for_nobody(self):
         self.hub.publish(Key(), NEW["version"], NEW["number"])
         self.assertFalse(self.pi.install(NEW["version"]))

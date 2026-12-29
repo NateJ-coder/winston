@@ -174,7 +174,10 @@ class Mailboxes:
 
     def _context(self, box) -> ssl.SSLContext:
         if box["kind"] == "proton":
-            return self._pinned(box["certificate"])
+            try:
+                return self._pinned(box["certificate"])
+            except (OSError, ValueError):                 # moved, deleted or changed since he chose it (ssl.SSLError is an OSError)
+                raise Problem("I can’t find the Bridge’s certificate any more, so I didn’t log in. Export it again to a folder where it can stay, and add the mailbox again.") from None
         return ssl.create_default_context(cafile=self.trusted) if self.trusted else system_context()
 
     def _password(self, box) -> str:
@@ -199,7 +202,7 @@ class Mailboxes:
                 " Is Proton Mail Bridge running on this PC?" if box["kind"] == "proton" else "")) from None
         try:
             line.login(box["address"], self._password(box))
-        except imaplib.IMAP4.error:
+        except (imaplib.IMAP4.error, UnicodeError):       # a letter this way of logging in can't carry; the error itself would quote it
             self._close(line)
             raise Problem(f"The mail server didn’t accept the password for {box['address']}.") from None
         except Problem:
@@ -320,7 +323,7 @@ class Mailboxes:
         try:
             line.login(box["address"], self._password(box))
             refused = line.send_message(message)
-        except smtplib.SMTPAuthenticationError:
+        except (smtplib.SMTPAuthenticationError, UnicodeError):
             raise Problem(f"The server didn’t accept the password for {box['address']}, so nothing was sent.") from None
         except (OSError, smtplib.SMTPException):
             raise Problem(f"The server wouldn’t take the email from {box['address']}. Nothing was sent.") from None

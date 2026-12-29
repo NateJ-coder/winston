@@ -145,7 +145,13 @@ class App:
                 del ink
                 out = pdfsign.beside(path)
                 with open(out, "xb") as copy:                # a new file only: nothing is ever written over
-                    copy.write(signed)
+                    try:
+                        copy.write(signed)
+                        copy.flush()
+                    except OSError:                          # a full disk: half a contract must not lie there as "(signed)"
+                        copy.close()
+                        out.unlink(missing_ok=True)
+                        raise
                 if hashlib.sha256(path.read_bytes()).hexdigest() != item["sha256"]:
                     raise pdfsign.Refused("The original changed while I was signing. Please check both files.")
                 signing.forget(mark)

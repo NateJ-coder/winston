@@ -58,6 +58,17 @@ def _fields(reader):
     return out
 
 
+def _shown(page) -> tuple:
+    """The part of the page that is shown and printed: (left, bottom, right, top). Some files crop their pages, and a place on
+    the picture he looks at must be the same place in the file."""
+    media, crop = page.mediabox, page.cropbox
+    box = (max(float(media.left), float(crop.left)), max(float(media.bottom), float(crop.bottom)),
+           min(float(media.right), float(crop.right)), min(float(media.top), float(crop.top)))
+    if box[2] - box[0] < 1 or box[3] - box[1] < 1:
+        return tuple(float(v) for v in (media.left, media.bottom, media.right, media.top))
+    return box
+
+
 def check(data: bytes) -> dict:
     """Whether this PDF may be signed at all, and where: {"pages", "page", "box", "how"}. `box` is None when the document shows
     no place, and he then points. Raises Refused with the reason."""
@@ -107,8 +118,7 @@ def check(data: bytes) -> dict:
                 continue
             size = min(max(size, 6.0), 24.0)
             after = x + len(text[:hit.end()].rstrip()) * size * 0.5 + 6        # just past the word, on its line
-            left = float(page.mediabox.left)
-            right = float(page.mediabox.right)
+            left, _, right, _ = _shown(page)
             if after + WIDE > right - 20:                                       # no room on the line: above the word instead
                 box = (max(left + 20, min(x, right - 20 - WIDE)), y + size + 2, 0, 0)
             else:
@@ -119,7 +129,7 @@ def check(data: bytes) -> dict:
 
 def _fit(page, box):
     """The box, kept on the page."""
-    left, bottom, right, top = (float(v) for v in (page.mediabox.left, page.mediabox.bottom, page.mediabox.right, page.mediabox.top))
+    left, bottom, right, top = _shown(page)
     wide, high = min(box[2] - box[0], right - left), min(box[3] - box[1], top - bottom)
     x, y = min(max(box[0], left), right - wide), min(max(box[1], bottom), top - high)
     return [round(x, 1), round(y, 1), round(x + wide, 1), round(y + high, 1)]
@@ -133,7 +143,7 @@ def around(data: bytes, page: int, across: float, down: float) -> list:
     sheet = reader.pages[page]
     if int(sheet.get("/Rotate") or 0) % 360:
         raise Refused("That page lies on its side in the file, and I can’t place a signature on it reliably. I haven’t signed it.")
-    left, bottom, right, top = (float(v) for v in (sheet.mediabox.left, sheet.mediabox.bottom, sheet.mediabox.right, sheet.mediabox.top))
+    left, bottom, right, top = _shown(sheet)
     x, y = left + across * (right - left), top - down * (top - bottom)
     return _fit(sheet, (x - WIDE / 2, y - HIGH / 2, x + WIDE / 2, y + HIGH / 2))
 
@@ -151,7 +161,7 @@ def picture(data: bytes, page: int, box=None, scale: float = 1.5) -> tuple[bytes
         document.close()
     if box:
         reader = _reader(data)
-        left, top = float(reader.pages[page].mediabox.left), float(reader.pages[page].mediabox.top)
+        left, _, _, top = _shown(reader.pages[page])
         edge = [(box[0] - left) * scale, (top - box[3]) * scale, (box[2] - left) * scale, (top - box[1]) * scale]
         draw = ImageDraw.Draw(image)
         for grow in range(3):
@@ -199,7 +209,7 @@ def sign(data: bytes, png: bytes, page: int, box, date: str = "") -> bytes:
         date = re.sub(r"[^0-9A-Za-z ,./-]", "", date)[:40]
         font = writer._add_object(DictionaryObject({name("Type"): name("Font"), name("Subtype"): name("Type1"), name("BaseFont"): name("Helvetica")}))
         fonts[name("WinstonDate")] = font
-        right = float(sheet.mediabox.right)
+        right = _shown(sheet)[2]
         beside = box[2] + 8 if box[2] + 8 + len(date) * 5.2 < right - 10 else box[0]
         below = box[1] + 6 if beside != box[0] else box[1] - 12
         drawn += f"BT /WinstonDate 10 Tf 0 g {beside:.2f} {below:.2f} Td ({date}) Tj ET\n"

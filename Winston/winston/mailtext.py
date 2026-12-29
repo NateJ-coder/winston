@@ -18,9 +18,20 @@ SIGNED = re.compile(r"^(?:--|—|(?:kind |best |warm |with )?regards,?|many than
 
 def plain(markup: str) -> str:
     """Words from an HTML email, for a mailbox that has no plain copy of it."""
-    text = re.sub(r"(?is)<(script|style|head)\b.*?</\1>", " ", str(markup or ""))
+    # Someone else wrote this, perhaps to stall whoever reads it: every step here goes over the text once, whatever is in it.
+    text, kept, at = str(markup or ""), [], 0
+    low = text.casefold() if len(text.casefold()) == len(text) else text.lower() if len(text.lower()) == len(text) else text
+    for start in re.finditer(r"<(script|style|head)\b", low):
+        if start.start() < at:
+            continue
+        kept.append(text[at:start.start()])
+        end = low.find(f"</{start[1]}>", start.end())
+        at = end + len(start[1]) + 3 if end >= 0 else len(text)       # never closed: the rest of it isn't words either
+        if end < 0:
+            break
+    text = " ".join([*kept, text[at:]])
     text = re.sub(r"(?i)<br\s*/?>|</(?:p|div|tr|li|h[1-6])>", "\n", text)
-    return html.unescape(re.sub(r"<[^>]+>", " ", text))
+    return html.unescape(re.sub(r"<[^<>]+>", " ", text))
 
 
 def trim(text, most: int = EACH) -> str:

@@ -136,5 +136,34 @@ class Signing(unittest.TestCase):
         self.assertGreater(amber, 500)
 
 
+
+class Cropped(unittest.TestCase):
+    def test_on_a_cropped_page_it_goes_where_the_picture_showed_it(self):
+        import io
+        import pypdfium2
+        from PIL import Image
+        from pypdf import PdfReader, PdfWriter
+        from pypdf.generic import RectangleObject
+        writer = PdfWriter()
+        page = writer.add_blank_page(600, 800)
+        page.cropbox = RectangleObject((100, 200, 500, 700))
+        out = io.BytesIO()
+        writer.write(out)
+        data = out.getvalue()
+        box = pdfsign.around(data, 0, .5, .5)
+        ink = io.BytesIO()
+        Image.new("RGBA", (340, 92), (0, 0, 0, 255)).save(ink, "PNG")
+        shown, wide, high = pdfsign.picture(data, 0, box, scale=1)
+        self.assertEqual((wide, high), (400, 500))
+        self.assertAlmostEqual((box[0] + box[2]) / 2, 300, delta=1)
+        self.assertAlmostEqual((box[1] + box[3]) / 2, 450, delta=1)
+        signed = pypdfium2.PdfDocument(pdfsign.sign(data, ink.getvalue(), 0, box))
+        drawn = signed[0].render(scale=1).to_pil().convert("L").point(lambda v: 255 if v < 100 else 0).getbbox()
+        signed.close()
+        marked = Image.open(io.BytesIO(shown)).convert("L").point(lambda v: 255 if v < 200 else 0).getbbox()
+        for ours, his in zip(drawn, marked):
+            self.assertAlmostEqual(ours, his, delta=4)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -13,7 +13,7 @@ import mimetypes
 import re
 from pathlib import Path
 
-from .. import docsearch, reach
+from .. import docsearch, fileindex, reach
 
 MOST, LIMIT, CLEARLY = 3, 3 * 1024 * 1024, 1.3      # Outlook's draft upload takes 3 MB a file; a second file nearly as likely means ask
 CHANNELS = ("desk", "whatsapp", "app", "his voice")
@@ -66,7 +66,7 @@ def named(files) -> str:
 
 def find(query: str) -> dict:
     """The one file he means, read once: its name, its bytes and their fingerprint."""
-    labels = [str(r.get("label") or r.get("name") or "") for r in (docsearch.roots() or [])] if callable(getattr(docsearch, "roots", None)) else []
+    labels = [Path(place).name or str(place) for place in docsearch.roots().values()]
     candidates = docsearch.search(query, None, None, 3).get("candidates") or []
     if not candidates:
         raise Unknown(reach.not_found(labels, lead=f"I didn’t find a file like “{query}” to attach, so I haven’t written the email."))
@@ -78,7 +78,7 @@ def find(query: str) -> dict:
     if found.get("status") != "ok":
         raise Unknown("That file has just changed or gone, so I haven’t written the email. Please ask me again.")
     path = Path(found["absolute_path"])
-    if "sensitive" in (first.get("sensitivity"), found.get("sensitivity")):
+    if fileindex._sensitivity(str(first["path"])) == "sensitive":        # the search itself doesn't say, so its name and folders are judged here
         raise Unknown(f"{path.name} may be private, so I won’t attach it for you. I haven’t written the email. You can attach it yourself in Outlook.")
     data = path.read_bytes()
     if len(data) > LIMIT:

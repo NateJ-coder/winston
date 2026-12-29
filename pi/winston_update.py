@@ -126,7 +126,17 @@ class Update:
         return self.run([sys.executable, str(script), *words], stdin=subprocess.DEVNULL).returncode == 0
 
     def install(self, version, wait=False, request_id=""):
-        """True when the version is on and stays on."""
+        """True when the version is on and stays on. Never left halfway, also when something nobody thought of goes wrong (a full disk, say)."""
+        try:
+            return self._install(version, wait, request_id)
+        except Exception as error:
+            if self._read(self.place / "status.json").get("state") in ("installing", "awaiting"):
+                self.undo(f"Something went wrong ({type(error).__name__}), so the Pi went back to the version before.", version, request_id)
+            else:
+                self.status("failed", version, f"Something went wrong ({type(error).__name__}). Nothing was changed.", request=request_id)
+            return False
+
+    def _install(self, version, wait, request_id):
         before = self.running()
         if before.get("version") == version:
             self.status("done", version, "This version was already here.", request=request_id)
@@ -234,14 +244,7 @@ class Update:
         asked = self.request()
         if asked.get("do") == "install" and asked["id"] != self._read(self.place / "seen.json").get("id"):
             self._write("seen.json", {"id": asked["id"]})
-            try:
-                self.install(asked["version"], wait=True, request_id=asked["id"])
-            except Exception as error:                  # a full disk, say: never left halfway
-                why = f"Something went wrong ({type(error).__name__}), so the Pi went back to the version before."
-                if self._read(self.place / "undo.json").get("version") == asked["version"]:
-                    self.undo(why, asked["version"], asked["id"])
-                else:
-                    self.status("failed", asked["version"], f"Something went wrong ({type(error).__name__}). Nothing was changed.", request=asked["id"])
+            self.install(asked["version"], wait=True, request_id=asked["id"])
             return
         if asked or self.clock() - self._read(self.place / "looked.json").get("at", 0) < 20 * 3600 or not self.where or not self.key.is_file():
             return

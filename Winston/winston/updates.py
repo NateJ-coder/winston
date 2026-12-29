@@ -236,7 +236,7 @@ class Updates:
     # ---- installing
     def install(self) -> bool:
         """The desk unit first. Only when it is on the new version and well does this PC switch."""
-        if not self.busy.acquire(blocking=False):
+        if not self.busy.acquire(timeout=1200):               # he said yes while today's look was still fetching: it goes on after that
             return False
         try:
             ready = self.state.get("ready") or {}
@@ -309,7 +309,10 @@ class Updates:
         elif self.began > since or self.clock() - since > SWITCH_SECONDS:             # the old one, back again or never left
             if self._pi("back", id=uuid.uuid4().hex, version=version):
                 self._set(phase=None, ready=None, version=None, before=None, not_now=self._today(), came_off=self._came_off(version))
-                self._outcome(f"{version} didn't start on this PC, so this PC and the desk unit are both on the version before")
+                there = self._pi("status").get("status") or {}
+                stays = there.get("version") == version and there.get("state") == "done"       # it was put there by hand, so it isn't this update's to take off
+                self._outcome(f"{version} didn't start on this PC, so this PC is on the version before. " + (
+                    "The desk unit had it already and keeps it: Nate has to bring them together" if stays else "The desk unit goes back too"))
 
     # ---- all day
     def turn(self):

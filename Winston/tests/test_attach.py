@@ -61,7 +61,7 @@ class Shelf:
         return path
 
     def roots(self):
-        return [{"label": "Documents"}]
+        return {"sample": str(self.folder.parent / "Documents")}         # a name and its place, as the real one gives
 
     def search(self, query, root=None, within=None, limit=5):
         words = set(query.casefold().split())
@@ -151,8 +151,9 @@ class Attaching(unittest.TestCase):
         self.assertEqual(self.mail.sent, [])
 
     def test_private_too_big_empty_or_just_changed_is_refused(self):
-        self.shelf.put("Practice note.pdf", b"x", sensitivity="sensitive")
+        self.shelf.put("Practice note payslip.pdf", b"x")
         self.assertIn("may be private", self.write(ASK)[1]["headline"])
+        del self.shelf.files["Practice note payslip.pdf"]
         self.shelf.put("Practice note.pdf", b"x" * (attach.LIMIT + 1))
         self.assertIn("up to 3 MB", self.write(ASK)[1]["headline"])
         self.shelf.put("Practice note.pdf", b"")
@@ -160,6 +161,27 @@ class Attaching(unittest.TestCase):
         self.shelf.put("Practice note.pdf", b"as found").write_bytes(b"changed between finding and reading")
         self.assertIn("just changed", self.write(ASK)[1]["headline"])
         self.assertEqual(self.mail.sent, [])
+
+    def test_with_the_real_search_in_a_real_folder(self):
+        """The search he really has, not a stand-in: its answers have a shape of their own."""
+        import openpyxl
+        from winston import docsearch
+        from winston.config import Config as Settings
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home, patch.dict(os.environ, {"WINSTON_HOME": home}), patch.object(attach, "docsearch", docsearch):
+            work = Path(home) / "Work"
+            (work / "Private").mkdir(parents=True)
+            for where, words in ((work / "Practice note.xlsx", "Practice note about the garden"), (work / "Private" / "Geyser quote.xlsx", "Geyser quote for unit twelve")):
+                book = openpyxl.Workbook()
+                book.active["A1"] = words
+                book.save(where)
+            Settings().set_root("sample", "Work", str(work))
+            self.assertEqual(list(docsearch.roots()), ["sample"])
+            _, out = self.write(ASK)
+            self.assertRegex(out["headline"], r"with Practice note\.xlsx \(\d+ KB\) attached")
+            _, out = self.write(ASK.replace("practice note", "geyser quote"))
+            self.assertIn("may be private", out["headline"])
+            _, out = self.write(ASK.replace("practice note", "submarine warranty"))
+            self.assertIn("so I haven’t written the email", out["headline"])
 
     def test_the_email_or_the_model_cannot_add_a_file(self):
         self.shelf.put("Practice note.pdf", b"private things")

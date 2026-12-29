@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import unittest.mock
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -384,6 +385,38 @@ class Mailboxes(unittest.TestCase):
         self.assertIn("Anthropic", mailbox.ANTHROPIC)
         self.assertEqual((mailbox.PRESETS["fuzio"]["imap_host"], mailbox.PRESETS["fuzio"]["imap_port"], mailbox.PRESETS["fuzio"]["smtp_port"]), ("cp65.domains.co.za", 993, 465))
         self.assertEqual((mailbox.PRESETS["proton"]["imap_port"], mailbox.PRESETS["proton"]["smtp_port"], mailbox.PRESETS["proton"]["may_read"]), (1143, 1025, False))
+
+
+
+class Odd(unittest.TestCase):
+    def test_a_certificate_that_is_gone_and_a_password_with_an_odd_letter_are_said_plainly(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cert, _ = certificate(Path(folder))
+            kept = {}
+            cfg = type("Cfg", (), {"get": lambda self, key, default=None: kept.get(key, default), "set": lambda self, key, value: kept.__setitem__(key, value)})()
+            boxes = mailbox.Mailboxes(cfg, Path(folder) / "boxes", lock=lambda data: data, unlock=lambda data: data)
+            box = boxes.add("proton", "craig@stsec.co", "p\u00e9rez-secret", certificate=str(cert), may_read=True)
+            line = unittest.mock.Mock()
+            line.login.side_effect = UnicodeEncodeError("ascii", "p\u00e9rez-secret", 1, 2, "ordinal not in range")
+            with unittest.mock.patch.object(mailbox.imaplib, "IMAP4", return_value=line, error=OSError) as made:
+                made.error = mailbox.imaplib.IMAP4.error = type("error", (Exception,), {})
+                with self.assertRaises(mailbox.Problem) as said:
+                    boxes.check(box)
+            self.assertIn("didn’t accept the password", str(said.exception))
+            self.assertNotIn("secret", str(said.exception))
+            Path(cert).unlink()
+            with self.assertRaises(mailbox.Problem) as said:
+                boxes.read(box)
+            self.assertIn("certificate any more", str(said.exception))
+
+    def test_an_email_made_to_stall_the_reader_does_not(self):
+        import time
+        from winston import mailtext
+        for nasty in ("<script " * 60000, "<" * 400000, "<style>" * 60000 + "x", "<br" + " " * 300000):
+            began = time.monotonic()
+            mailtext.plain(nasty)
+            self.assertLess(time.monotonic() - began, 3)
+        self.assertEqual(mailtext.plain("<HEAD><title>x</title></Head><p>Hello <b>Craige</b></p><style>a{}</style>&amp; bye").split(), ["Hello", "Craige", "&", "bye"])
 
 
 if __name__ == "__main__":
