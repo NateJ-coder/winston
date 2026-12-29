@@ -141,6 +141,7 @@ class WhatsappStore:
             db.execute("CREATE TABLE IF NOT EXISTS mail_reads (sender TEXT NOT NULL, role TEXT NOT NULL, at REAL NOT NULL, note TEXT NOT NULL)")
             # What Winston did and told him, so a question about it is answered from here instead of by doing it again. Kept for a day.
             db.execute("CREATE TABLE IF NOT EXISTS records (sender TEXT NOT NULL, role TEXT NOT NULL, at REAL NOT NULL, note TEXT NOT NULL, detail TEXT NOT NULL, others INTEGER NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS found_files (sender TEXT PRIMARY KEY, job_id TEXT NOT NULL, at REAL NOT NULL)")      # his last search that found something
             # Requests that wait for his yes on the PC. They become a job, and are tracked like any other, only when he gives it.
             db.execute("""CREATE TABLE IF NOT EXISTS awaiting_yes (approval TEXT PRIMARY KEY, sender TEXT NOT NULL, role TEXT NOT NULL,
                           label TEXT NOT NULL, asked REAL NOT NULL)""")
@@ -775,6 +776,9 @@ class WhatsappGateway:
             addresses = re.findall(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", "\n".join(said))
             if "@" not in whole["to"] and len(set(addresses)) == 1 and not re.search(r"(?i),|\band\b", whole["to"]):
                 whole["to"] += f" <{addresses[0]}>"
+            if (found := self._found(db, item, conversation)) and mailwords.that_file(item["body"]):
+                return self._email(db, item, said[:1], "I'm writing it with that file attached. I'll tell you which file and who it's for, and it won't go until you say “send it”.",
+                                   found=found, **whole)
             send = next(filter(None, map(mailwords.wish, said)), "") == "send"
             return self._email(db, item, said, (
                 "I’m writing it and sending it now. I’ll tell you when it’s gone." if send and mailwords.names_them(whole["to"], said)
@@ -821,6 +825,8 @@ class WhatsappGateway:
             return "I’m getting that email ready. I’ll tell you who it’s for, and it won’t be sent until you say “send it”."
         if kind in READING:
             return "I’m opening that meeting on your PC." if params.get("want") == "join" else "One moment, I’m looking." if kind == "calendar" else "One moment, I’m fetching that from your inbox."
+        if item["sender"] == DESK and name == "search_files":
+            return "One moment, I’m looking."
         return f"I’ve queued the {label} on your PC. I’ll let you know when it finishes."
 
     @staticmethod
@@ -1044,10 +1050,18 @@ class WhatsappGateway:
         db.execute("INSERT INTO records(sender,role,at,note,detail,others) VALUES(?,?,?,?,?,?)", (sender, role, at, note, detail, int(others)))
         db.execute("DELETE FROM records WHERE at<?", (at - 86400,))
 
+    @staticmethod
+    def _found(db, item, conversation):
+        """The search "that file" can mean: his last one that found something, for fifty minutes."""
+        row = db.execute("SELECT job_id FROM found_files WHERE sender=? AND at>?", (item["sender"], time.time() - 3000)).fetchone()
+        return row[0] if row else ""
+
     def _record_job(self, db, conversation, message):
         job = self._job(conversation)
         if not job:
             return
+        if job["kind"] in ("doc_search", "filepath_search") and (job.get("result") or {}).get("candidates"):
+            db.execute("INSERT OR REPLACE INTO found_files(sender,job_id,at) VALUES(?,?,?)", (conversation["sender"], conversation["job_id"], time.time()))
         params = {k: v for k, v in (job.get("params") or {}).items() if not k.startswith("_") and v not in ("", None, [])}
         mailbox = {"fuzio": "the inbox of the fuzio.co.za mailbox", "proton": "the inbox of the Proton mailbox"}.get(str(params.get("mailbox")), "the inbox of the main Microsoft mailbox connected on his PC")
         where = str((job.get("result") or {}).get("looked_in") or "")[:200] or (mailbox if job["kind"] == "outlook_read" else "")
@@ -1057,14 +1071,21 @@ class WhatsappGateway:
     def _search_result(status):
         result = status.get("result") or {}
         candidates = result.get("candidates") or []
-        names = [str(c.get("path") or c.get("ref") or "").replace("\\", "/").split("/")[-1][:100]
-                 for c in candidates[:3]]
-        message = f"Your search returned {len(candidates)} possible match" + ("" if len(candidates) == 1 else "es") + "."
-        if names:
-            message += " " + ", ".join(names) + "."
-        if status["state"] == "partial" or (result.get("coverage") or {}).get("complete") is False:
-            message += " Some files could not be checked."
-        return message
+
+        def where(c):
+            parts = [p for p in str(c.get("path") or c.get("ref") or "").replace("\\", "/").split("/") if p]
+            return parts[-1][:100] + (f", in {parts[-2][:60]}" if len(parts) > 1 else "") if parts else "a file"
+        params = status.get("params") or {}
+        wanted = str(params.get("query") or params.get("description") or "that")[:80]
+        if not candidates:
+            return f"I didn't find a file like “{wanted}” on your PC. Try a word that's in its name, or who it's from."
+        best = next((c for c in candidates if result.get("best") and c.get("ref") == result["best"]), candidates[0] if len(candidates) == 1 else None)
+        if best:
+            others = len(candidates) - 1
+            return f"I found {where(best)}." + (f" {others} other{'' if others == 1 else 's'} came close." if others else "")
+        some = candidates[:3]
+        return (f"I found {len(candidates) if len(candidates) < 20 else 'a lot'} that could be it. The closest: " + "; ".join(
+            f"{n}, {where(c)}" for n, c in zip(("first", "second", "third"), some)) + ". Which one do you mean?")
 
     def look_up(self):
         """One question at a time, beside the message loop, so a slow search never holds up his next message."""

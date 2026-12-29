@@ -9,7 +9,7 @@ import hashlib
 import tempfile
 from pathlib import Path
 
-from .. import docsearch, paths, reach
+from .. import docsearch, finder, paths, reach
 from .azores import JobError
 from .documents import _text
 
@@ -158,7 +158,7 @@ def run(job_id, params, ctx):
     ctx.step("Finding the file")
     if not docsearch.roots():
         raise JobError("No approved folders are registered on this PC")
-    report = docsearch.search(query, None, None, 3)
+    report = finder.search(docsearch, query)
     candidates = report["candidates"]
     pick = the_one(candidates)
     if pick is None:

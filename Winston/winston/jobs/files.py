@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from .. import fileindex, filetools, navindex, notebook, ocr, paths, screenbundle, screenoverlay, screenvision, showme
+from .. import fileindex, filetools, finder, navindex, notebook, ocr, paths, screenbundle, screenoverlay, screenvision, showme
 from .. import docsearch
 from ..docsearch import winsearch
 from .azores import JobError
@@ -96,7 +96,7 @@ def run_search(job_id, params, ctx):
                 }
             },
         }
-    candidates = list(local_report.get("candidates") or [])
+    candidates = finder.listed(query.strip(), root=root if root in local_roots else None, limit=limit)      # called what he said first, and only files still there
     windows_search = None
     if root and root.startswith("local-disk-") and root in local_roots:
         base = Path(local_roots[root]).resolve()
@@ -144,6 +144,7 @@ def run_search(job_id, params, ctx):
             "source": "company_navigation",
         })
     candidates = notebook.chosen_first(query, candidates)
+    best = finder.clear(candidates)
     report = {
         **local_report,
         "outcome": "match" if candidates else local_report["outcome"],
@@ -152,6 +153,7 @@ def run_search(job_id, params, ctx):
             f"and company navigation index."
         ),
         "candidates": candidates,
+        "best": best["ref"] if best else None,
         "navigation": nav_report,
         "windows_search": windows_search,
     }

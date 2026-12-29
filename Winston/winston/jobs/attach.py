@@ -13,7 +13,7 @@ import mimetypes
 import re
 from pathlib import Path
 
-from .. import docsearch, fileindex, mailwords, reach
+from .. import docsearch, fileindex, finder, mailwords, reach
 
 MOST, LIMIT, CLEARLY = 3, 3 * 1024 * 1024, 1.3      # Outlook's draft upload takes 3 MB a file; a second file nearly as likely means ask
 CHANNELS = ("desk", "whatsapp", "app", "his voice")
@@ -68,7 +68,7 @@ def named(files) -> str:
 def find(query: str) -> dict:
     """The one file he means, read once: its name, its bytes and their fingerprint."""
     labels = [Path(place).name or str(place) for place in docsearch.roots().values()]
-    report = docsearch.search(query, None, None, 3)
+    report = finder.search(docsearch, query)
     candidates = report.get("candidates") or []
     if not candidates and (why := reach.cannot_use(report, query)):
         raise Unknown(f"{why} I haven’t written the email. You can attach it yourself in Outlook.")
@@ -78,7 +78,45 @@ def find(query: str) -> dict:
     if second is not None and first["score"] < second["score"] * CLEARLY:
         names = ", or ".join(Path(c["path"]).name for c in candidates)
         raise Unknown(f"I haven’t written the email yet. Which one should I attach: {names}? Ask me again with its name.")
-    found = docsearch.retrieve(first["ref"])
+    return _read(first)
+
+
+ORDER = {"first": 0, "second": 1, "third": 2}
+FOUND_FOR = 3600                 # "that file" means the one he was told about in the last hour
+
+
+def told(params, store) -> dict:
+    """"Send that file to Nate": the file he was just told about. The Pi only says which search he means; the file comes from this
+    PC's own record of what that search found, and which of them from his own words."""
+    words, job = his_words(params)[0], store.get(str((params.get("_found") or {}).get("job") or "")) or {}
+    result = job.get("result") or {}
+    report = result.get("summary") or {}
+    if job.get("kind") not in ("filepath_search", "doc_search") or job.get("status") not in ("completed", "partial") or not (report.get("candidates")):
+        raise Unknown("I'm not sure which file you mean, so I haven't written the email. Tell me its name.")
+    three = report["candidates"][:3]                    # the ones he was told by name
+    names = [Path(c["path"]).name for c in three]
+    said = set(re.findall(r"[^\W_]+", words.casefold()))
+    place = next((at for word, at in ORDER.items() if word in said), None)
+    if place is not None:
+        if place >= len(three):
+            raise Unknown(f"I only found {len(three)}, so I haven't written the email. Which one should I attach: {', or '.join(names)}?")
+        return _read(three[place])
+    if best := next((c for c in three if report.get("best") and c["ref"] == report["best"]), None):
+        return _read(best)
+    if len(three) == 1:
+        return _read(three[0])
+    raise Unknown(f"I haven't written the email yet. Which one should I attach: {', or '.join(names)}? Say the first, the second or the third.")
+
+
+def _read(first) -> dict:
+    ref = str(first["ref"])
+    if "#sha256=" not in ref and ":" in ref and ref.split(":", 1)[0] in fileindex.roots():
+        root, rel = ref.split(":", 1)
+        try:
+            ref = fileindex.bind_reference(root, rel)["ref"]
+        except (OSError, ValueError, KeyError):
+            raise Unknown("That file has just changed or gone, so I haven't written the email. Please ask me again.") from None
+    found = docsearch.retrieve(ref)
     if found.get("status") != "ok":
         raise Unknown("That file has just changed or gone, so I haven’t written the email. Please ask me again.")
     path = Path(found["absolute_path"])
@@ -98,13 +136,13 @@ def find(query: str) -> dict:
     return {"name": path.name, "data": data, "sha256": digest, "bytes": len(data), "maintype": kind[0], "subtype": kind[1]}
 
 
-def gather(params) -> list:
+def gather(params, store=None) -> list:
     yes = params.get("_consent")
     if isinstance(yes, dict) and yes.get("channel") not in CHANNELS:          # a voice that wasn't recognised as his
         words = [w for w in yes.get("words") or [] if isinstance(w, str)] if isinstance(yes.get("words"), list) else []
-        if any(MENTION.search(w) or mailwords.file_only(w) for w in words):
+        if params.get("_found") or any(MENTION.search(w) or mailwords.file_only(w) for w in words):
             raise Unknown("I’m not certain that was your voice, so I haven’t attached a file or written the email. Ask me on your PC or on WhatsApp.")
-    files = [find(query) for query in asked(his_words(params))]
+    files = [told(params, store)] if params.get("_found") and his_words(params) and store is not None else [find(query) for query in asked(his_words(params))]
     if len({f["sha256"] for f in files}) != len(files) or len({f["name"].casefold() for f in files}) != len(files):
         raise Unknown("Those came out as the same file twice, so I haven’t written the email. Please name them more exactly.")
     return files

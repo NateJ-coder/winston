@@ -38,6 +38,10 @@ SIGNED = re.compile(r"(?:\n|(?<=[.!?])[ \t])\s*(?:(?:kind|warm|best|with)\s+)*(?
                     r"(?:[ \t]+[A-Z][\w'-]*){0,3}[.]?\s*(?:\n[^\n]{0,60})?\s*$", re.I)
 
 
+SHORT = [{"nate", "nathan", "nathaniel"}, {"andy", "andrew"}, {"tony", "anthony", "antonio"}, {"mike", "michael"}, {"dave", "david"}, {"rob", "bob", "robert"},
+         {"will", "bill", "william"}, {"jim", "james"}, {"steve", "steven", "stephen"}, {"chris", "christopher", "christine"}, {"craig", "craige"}, {"liz", "elizabeth"}, {"kate", "catherine", "katherine"}]
+
+
 class Unknown(Exception):
     """Something only he can tell us. The message is the question."""
 
@@ -81,6 +85,9 @@ def _person(text: str) -> tuple[str, str]:
         remember(name, address)
         return name, address
     known = {k: v for k, v in book().items() if _words(name) and _words(name) <= _words(k)}
+    if not known and name:                              # "Nate" for the Nathan he has an address for
+        same = lambda one, other: one == other or any({one, other} <= group for group in SHORT)
+        known = {k: v for k, v in book().items() if all(any(same(w, other) for other in _words(k)) for w in _words(name))}
     if len(known) == 1:
         return next(iter(known.items()))
     if known:
@@ -148,9 +155,9 @@ def run(job_id, params, ctx):
                 "summary": {"action": KIND, "headline": said, "written": False}}
 
     try:
-        if attach.asked(attach.his_words(params)):
+        if params.get("_found") or attach.asked(attach.his_words(params)):
             ctx.step("Finding the file to attach")
-        files = attach.gather(params)
+        files = attach.gather(params, ctx.w.store)
     except attach.Unknown as question:
         said = str(question)
         return {"job_id": job_id, "kind": KIND, "job_status": "partial", "headline": said,
