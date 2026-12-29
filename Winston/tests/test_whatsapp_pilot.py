@@ -527,7 +527,7 @@ class Pilot(unittest.TestCase):
         self.assertEqual([job["params"]["description"] for job in done], asked, "in the order he asked")
         self.assertIsNone(gate.handle({"op": "poll", "wait": 0})["job"])
         self.gateway.complete_jobs(); self.gateway.complete_jobs()
-        results = [m for m in self.sent() if "Your search returned" in m]
+        results = [m for m in self.sent() if "find a file like" in m]
         self.assertEqual(len(results), 4)
         for text, message in zip(asked, results):
             self.assertTrue(message.startswith(f"Search for “{text}”: "), message)
