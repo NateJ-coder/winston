@@ -1,4 +1,4 @@
-﻿"""Find a file, then "send that file to Nate": from his spoken words to the draft and the send, through the Pi's gateway and gate and this
+"""Find a file, then "send that file to Nate": from his spoken words to the draft and the send, through the Pi's gateway and gate and this
 PC's own search and email jobs, over real files. Only Claude's choice of tool, Outlook and the network line are made up."""
 import email
 import email.policy

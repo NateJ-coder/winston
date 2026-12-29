@@ -1,4 +1,4 @@
-﻿"""One file, by what he calls it, quickly.
+"""One file, by what he calls it, quickly.
 
 His PC keeps a list of every file's name and folder (fileindex). When Winston may look at the whole disk, reading that list takes
 a moment, while opening and reading every document on the disk, as docsearch does for a chosen folder, takes far too long to
