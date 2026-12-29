@@ -1,4 +1,4 @@
-﻿"""A question about what Winston just said is answered from his record, not by doing it again; and he is heard without the name."""
+"""A question about what Winston just said is answered from his record, not by doing it again; and he is heard without the name."""
 import json
 import sys
 import time
