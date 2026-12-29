@@ -445,6 +445,31 @@ def _evidence_units(db, root, rel, terms):
     return [item[2] for item in ranked[:8]]
 
 
+def named(query: str, *, root=None, limit=200, db_path=None) -> list[dict]:
+    """Files whose own name has every word he said, the closest name first and then the newest. `named` is how much of the name he said, up to 100."""
+    terms = [t for word in _query_terms(query) for t in re.findall(r"[^\W_]+", word)]
+    if not terms:
+        return []
+    db = _connect(db_path)
+    try:
+        sql = """SELECT f.root,f.rel,f.name,f.extension,f.size,f.mtime_ns,f.sha256,f.status,f.detail,f.sensitivity
+                 FROM file_terms JOIN files f ON f.root=file_terms.root AND f.rel=file_terms.rel WHERE file_terms MATCH ?"""
+        args = [" AND ".join("name : " + json.dumps(term[:-1] if len(term) > 3 and term.endswith("s") else term) + "*" for term in terms)]
+        if root:
+            sql, args = sql + " AND f.root=?", [*args, root]
+        rows = db.execute(sql + " ORDER BY length(f.name), f.mtime_ns DESC LIMIT ?", [*args, limit]).fetchall()
+    finally:
+        db.close()
+    out = []
+    for row in rows:
+        words = [w for w in re.findall(r"[^\W_]+", Path(row["name"]).stem.casefold()) if w not in STOPWORDS]
+        out.append({"root": row["root"], "path": row["rel"], "ref": f"{row['root']}:{row['rel']}" + (f"#sha256={row['sha256']}" if row["sha256"] else ""),
+                    "extension": row["extension"], "size": row["size"], "sha256": row["sha256"], "status": row["status"], "mtime_ns": row["mtime_ns"],
+                    "named": round(100 * min(1, len(terms) / max(1, len(words))), 1), "score": 0, "evidence": "The file's own name matches.", "evidence_units": [],
+                    "detail": row["detail"], "sensitivity": row["sensitivity"]})
+    return sorted(out, key=lambda c: (-c["named"], -c["mtime_ns"]))
+
+
 def search(query: str, *, path=None, root=None, limit=20, db_path=None) -> dict:
     db = _connect(db_path)
     try:

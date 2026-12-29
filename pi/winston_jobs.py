@@ -406,7 +406,7 @@ def _permission_payload(tool_name, device, inputs, *, approval_id, approval_vers
 QUICK = {"screen_open_file", "screen_observe", "screen_watch", "screen_describe_latest", "screen_point", "file_ocr"}
 
 
-def submit_email(state_dir, device, words, channel, at, *, to="", subject="", message="", from_job="", request_id=None):
+def submit_email(state_dir, device, words, channel, at, *, to="", subject="", message="", from_job="", found="", request_id=None):
     """An email he asked for himself. `words` are exactly what he said, newest first, and travel with the job: his "send" is
     the only thing that lets the PC send it, and the PC reads them again itself. Only two callers may use this, both of which know
     it is him: the job gate for his own PC, and the WhatsApp gateway after checking the sender. submit_call can only ever draft."""
@@ -420,6 +420,8 @@ def submit_email(state_dir, device, words, channel, at, *, to="", subject="", me
         params = {key: value.strip() for key, value in (("to", to), ("subject", subject), ("message", message)) if value.strip()}
         if set(params) < {"to", "message"} or len(message) > 5000 or len(to) > 500 or len(subject) > 200:
             raise JobToolError("Say who the email is for and what it should say")
+        if found:                 # "that file": which search he was just told about. The PC takes the file from its own record of it.
+            params["_found"] = {"job": _name(found, "job ID")}
     params["_consent"] = {"channel": channel, "words": [str(w)[:4000] for w in words], "at": at}
     return _submit(st, request_id, device, "email_write", params, {"catalog_version": CATALOG_VERSION, "tool": "email_write", "approval_version": 0})
 

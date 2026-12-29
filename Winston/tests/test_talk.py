@@ -661,7 +661,7 @@ class DeskLine(unittest.TestCase):
     def test_it_is_the_same_mind_and_nothing_goes_to_twilio(self):
         self.gateway.dialogue = Mock()
         self.gateway.dialogue.plan.return_value = ("search_files", {"query": "Azores"})
-        self.assertIn("queued the search", self.ask("find the Azores file"))
+        self.assertIn("I’m looking", self.ask("find the Azores file"))
         self.assertTrue(self.gateway.dialogue.plan.call_args.kwargs["spoken"])
         self.assertTrue(self.ask("stop"))
         self.pilot.provider.messages.create.assert_not_called()

@@ -51,6 +51,16 @@ def _head(text: str) -> str:
     return TO_HIM.sub(" ", head[:about.start()] if about else head)
 
 
+FILE = r"(?:file|document|doc|pdf|spreadsheet|sheet|picture|photo|scan|report|statement|letter|invoice|quote|one)"
+THAT_FILE = re.compile(rf"\b(?:send|e-?mail|forward|attach)\s+(?:(?!(?:that|this|the|it|saying|an?)\b)[\w.'@+-]+\s+){{0,4}}?"
+                       rf"(?:(?:that|this)\s+(?:(?!(?:that|this)\b)\w+\s+)?{FILE}\b|the\s+(?:first|second|third)\b|the\s+(?:file|one)\b|(?:it|that|this)(?=\s*(?:to\b|please\b|now\b|[.,!?]|$)))", re.I)
+
+
+def that_file(text: str) -> bool:
+    """"Send that file to Nate", "email him the second one": a file he was just told about, not named again."""
+    return bool(THAT_FILE.search(_head(_straight(text))))
+
+
 def held(text: str) -> str:
     """Why an email he wants sent can't go straight away, when it's something Winston can't do yet."""
     text = _straight(text)
