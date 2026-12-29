@@ -66,6 +66,7 @@ for line in sys.stdin:
     threading.Thread(
         target=transport._pump_err, args=(transport.proc.stderr,), daemon=True
     ).start()
+    transport.request({"op": "hello"}, timeout=20)         # the pretend desk unit has started; how long Python takes for that isn't the question
     outcomes = {}
     poll = threading.Thread(
         target=lambda: outcomes.setdefault(
