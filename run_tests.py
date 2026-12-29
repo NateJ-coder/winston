@@ -16,8 +16,12 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-TESTS = sorted((ROOT / "core" / "tests").glob("test_*.py")) + sorted((ROOT / "Winston" / "tests").glob("test_*.py")) + [
-    ROOT / "Winston" / "tests" / "pi_jobs_test.py"]
+TESTS = (
+    sorted((ROOT / "core" / "tests").glob("test_*.py"))
+    + sorted((ROOT / "Winston" / "tests").glob("test_*.py"))
+    + sorted((ROOT / "Winston").glob("test_*.py"))
+    + [ROOT / "Winston" / "tests" / "pi_jobs_test.py"]
+)
 
 
 def main() -> int:

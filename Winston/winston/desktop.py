@@ -14,6 +14,7 @@ import time
 import uuid
 from pathlib import Path
 from .localvoice import DeskVoice
+from .store import ONE_TIME_DESKTOP_ACTIONS
 
 
 class UnsupportedDesktopAction(RuntimeError):
@@ -131,7 +132,7 @@ class DesktopHelper:
             except Exception as exc:
                 message = f"{type(exc).__name__}: {exc}"
                 self.last_error = message
-                retryable = request["kind"] not in ("open_file", "select_screen") and request["attempts"] < 5
+                retryable = request["kind"] not in ONE_TIME_DESKTOP_ACTIONS and request["attempts"] < 5
                 status = "retry" if retryable else "failed"
                 self.worker.store.mark_desktop_request(request["id"], status, message)
                 self.worker.event(f"Desktop request {request['id']} failed: {message}", "warn")

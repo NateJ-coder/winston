@@ -13,6 +13,7 @@ import time
 from . import paths
 
 TERMINAL = {"completed", "partial", "failed", "rejected", "cancelled"}   # cancelled: stopped by Craige at the desk
+ONE_TIME_DESKTOP_ACTIONS = ("open_file", "select_screen", "watch_screen")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -202,11 +203,12 @@ class Store:
 
     def recover_desktop_requests(self):
         with self._lock:
+            placeholders = ",".join("?" for _ in ONE_TIME_DESKTOP_ACTIONS)
             self._db.execute(
-                """UPDATE desktop_requests SET status='failed',
+                f"""UPDATE desktop_requests SET status='failed',
                    last_error='Winston stopped after this one-time desktop action started; it was not retried',
-                   updated=? WHERE status='running' AND kind='select_screen'""",
-                (time.time(),),
+                   updated=? WHERE status IN ('running','retry') AND kind IN ({placeholders})""",
+                (time.time(), *ONE_TIME_DESKTOP_ACTIONS),
             )
             # A tap belongs to its moment. Replaying one at start-up could open the microphone unasked.
             self._db.execute(
@@ -218,7 +220,7 @@ class Store:
             )
             cursor = self._db.execute(
                 "UPDATE desktop_requests SET status='retry', updated=? "
-                "WHERE status='running' AND kind!='select_screen'",
+                "WHERE status='running'",
                 (time.time(),),
             )
             self._db.commit()

@@ -24,6 +24,7 @@ import permissions
 SOCKET = "/run/winston-workshop.sock"
 MODEL = "claude-sonnet-5-6"
 TRIES, ASKS, RUN_SECONDS, MOST_BYTES = 3, 25, 150, 1_000_000
+MCP_TOOL_LIMIT, MCP_PAGE_LIMIT, MCP_CURSOR_LIMIT = 100, 20, 2048
 CHECKS = ("network", "speed", "disk", "memory", "battery", "printers")
 MAKE = f"""You write one small tool for Winston, a desk assistant for a man who manages residential buildings in South Africa. It answers his \
 request once, and may be kept. Python 3.13, standard library only. It runs in a sealed sandbox: no network, no files, no installs, \
@@ -147,8 +148,30 @@ class Mcp:
         raise Problem("The MCP server gave no usable answer.")
 
     def tools(self):
+        tools, seen, params = [], set(), {}
+        for _ in range(MCP_PAGE_LIMIT):
+            page = self._call("tools/list", params)
+            if not isinstance(page, dict):
+                raise Problem("The MCP server gave an invalid tool list.")
+            page_tools = page.get("tools")
+            if page_tools is None:
+                page_tools = []
+            if not isinstance(page_tools, list):
+                raise Problem("The MCP server gave an invalid tool list.")
+            if len(page_tools) > MCP_TOOL_LIMIT - len(tools):
+                raise Problem("The MCP server offered too many tools.")
+            tools.extend(page_tools)
+            if "nextCursor" not in page:
+                break
+            cursor = page["nextCursor"]
+            if not isinstance(cursor, str) or not cursor or len(cursor) > MCP_CURSOR_LIMIT or cursor in seen:
+                raise Problem("The MCP server gave an invalid tool-list cursor.")
+            seen.add(cursor)
+            params = {"cursor": cursor}
+        else:
+            raise Problem("The MCP server gave too many tool-list pages.")
         return [{"name": str(t.get("name"))[:100], "description": str(t.get("description") or "")[:500], "inputs": t.get("inputSchema") or {},
-                 "only_reads": (t.get("annotations") or {}).get("readOnlyHint") is True} for t in (self._call("tools/list", {}).get("tools") or [])[:100] if isinstance(t, dict)]
+                 "only_reads": (t.get("annotations") or {}).get("readOnlyHint") is True} for t in tools if isinstance(t, dict)]
 
     def use(self, tool, inputs):
         result = self._call("tools/call", {"name": tool, "arguments": inputs})
