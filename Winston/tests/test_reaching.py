@@ -113,6 +113,67 @@ class Reaching(unittest.TestCase):
         self.choose(when_away="hold")
         self.assertEqual(self.reach.tell("limit", "Third", matters=True), "held")
 
+    def camera(self, *sees, ready=""):
+        """The desk camera, played: what each look finds, in order."""
+        looks, left = [], list(sees)
+
+        def look():
+            looks.append(self.now)
+            found = left.pop(0) if len(left) > 1 else left[0]
+            if isinstance(found, Exception):
+                raise found
+            return found
+        worker = self.reach.app.worker
+        worker.face_check, worker.face_ready = look, lambda: ready
+        return looks
+
+    def test_the_camera_finds_him_at_his_desk_when_nothing_else_does(self):
+        self.idle, looks = 900, self.camera("match")
+        self.assertEqual(self.reach.state(), "away")
+        self.assertEqual(looks, [], "nothing to tell him, so nobody is looked for")
+        self.assertEqual(self.reach.tell("limit", "One."), "spoken")
+        self.assertEqual((len(looks), self.lines), (1, ["One."]))
+        self.now += 60
+        self.assertEqual(self.reach.tell("limit", "Two."), "spoken")
+        self.assertEqual(len(looks), 1, "still there from the look a minute ago")
+        self.now += 61
+        self.assertEqual(self.reach.state(), "away", "two minutes, not longer")
+        self.assertEqual(self.reach.tell("limit", "Three."), "held")
+        self.assertEqual(len(looks), 1, "and not again so soon")
+        self.now += 60
+        self.assertEqual(self.reach.tell("limit", "Four."), "spoken")
+        self.assertEqual(len(looks), 2)
+
+    def test_not_seeing_him_changes_nothing(self):
+        for seen in ("no_match", "no_face", "multiple_faces", "inconclusive", "camera_unavailable", "busy", "away", RuntimeError("the line dropped")):
+            with self.subTest(seen):
+                self.now += 1000
+                self.idle, looks = 900, self.camera(seen)
+                self.assertEqual(self.reach.tell("limit", f"{seen}"), "held")
+                self.assertEqual((len(looks), self.lines), (1, []))
+                self.idle = 10
+                self.assertEqual(self.reach.state(), "desk", "a used PC still says he is there, whatever the camera thought")
+                self.assertEqual(self.reach.tell("limit", "Said."), "spoken")
+                self.assertEqual(len(looks), 1, "and then the camera isn't asked")
+                self.lines.clear()
+
+    def test_the_camera_stays_shut_when_he_switched_it_off_or_it_is_not_worth_a_look(self):
+        self.idle, looks = 900, self.camera("match", ready="off")
+        self.assertEqual(self.reach.tell("limit", "One."), "held")
+        looks = self.camera("match")
+        self.assertEqual(self.reach.tell("rest", "I'm resting.", minor=True), "dropped")
+        self.assertEqual(self.reach.turn(), "", "the look round every fifteen seconds never uses it")
+        self.assertEqual(looks, [])
+
+    def test_seeing_him_is_only_about_where_he_is(self):
+        self.idle = 900
+        self.camera("match")
+        self.why = "call"
+        self.assertEqual(self.reach.tell("limit", "One."), "card", "on a call it is still only a card")
+        source = Path(reaching.__file__).read_text(encoding="utf-8")
+        for word in ("signin", "approve", "release(", "begin("):
+            self.assertNotIn(word, source.split("class Reach:")[1], "it can't sign him in or answer for him")
+
     def test_private_things_are_not_said_in_front_of_others(self):
         self.who = {"other": self.now - 60}
         self.assertEqual(self.reach.tell("job", "The levy letter is ready.", private=True), "card")

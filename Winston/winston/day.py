@@ -143,6 +143,7 @@ class Appointments:
     def __init__(self, outlook):
         self.outlook, self.lock = outlook, threading.Lock()
         self.events, self.state, self.next, self.busy, self.day = [], "off", 0.0, False, None
+        self.missing = []                      # calendars that couldn't be read just now, by name
 
     def view(self) -> dict:
         try:
@@ -161,7 +162,7 @@ class Appointments:
                 if not self.busy and time.time() >= self.next:
                     self.busy = True
                     threading.Thread(target=self._read, args=(mailbox, today), name="winston-calendar", daemon=True).start()
-            return {"state": self.state, "events": list(self.events)}
+            return {"state": self.state, "events": list(self.events)} | ({"missing": list(self.missing)} if self.missing and mailbox else {})
 
     def _read(self, mailbox, today):
         start = datetime.combine(today, datetime.min.time(), LOCAL_TZ)
@@ -173,6 +174,7 @@ class Appointments:
             if self.day == today:
                 self.events = self.events if events is None else [e for e in events if e]
                 self.state = state
+                self.missing = list(getattr(self.outlook, "missing", None) or []) if state == "ready" else []
                 self.next = time.time() + (self.EVERY if state == "ready" else self.RETRY)
             self.busy = False
 
@@ -188,7 +190,7 @@ def event_view(event: dict, today: date) -> dict | None:
     if days > 1:
         return None
     return {"day": days, "at": "" if whole or at.date() < today else at.strftime("%H:%M"), "text": event.get("subject") or "Appointment",
-            "where": (event.get("location") or {}).get("displayName") or ""}
+            "where": ", ".join(filter(None, [event.get("calendar") or "", (event.get("location") or {}).get("displayName") or ""]))}
 
 
 # ------------------------------------------------------------------ the whole day

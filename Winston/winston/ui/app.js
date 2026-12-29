@@ -59,6 +59,47 @@
   $("helperOn").onchange = (e) => act("helper", { enabled: e.target.checked }, e.target.checked ? "Claude will step in when I'm stuck." : "I'll stop when I'm stuck, and tell you.");
   $("learnDay").onchange = async (e) => { await act("notebook-learn", { enabled: e.target.checked }, e.target.checked ? "I'll start today. Give me a few days." : "I've stopped. What I already know is still here."); notebook(); };
   $("forgetAll").onclick = async () => { if (confirm("Forget everything in my notebook?\n\nThat's what you asked for, what you told me and what I know about your day. I can't bring it back.")) { await act("notebook-forget", { all: true }, "Forgotten."); notebook(); } };
+  // ---- which of his Outlook calendars are read
+  let calendarBox = "", calendarAsked = 0;
+  function drawCalendars(d) {
+    calendarBox = d.accounts[0] || "";
+    $("calendars").hidden = !calendarBox;
+    const may = d.standing === "ready";
+    $("calendarAdd").hidden = !may;
+    $("calendarAbout").textContent = may ? "I only read these. I never add or change anything in a calendar somebody shares with you, and a private appointment in one I only call “busy”."
+      : d.standing === "refused" ? "Microsoft hasn’t agreed to shared calendars yet. Press the button above and finish the Microsoft page. If it asks for an administrator, tell Nate."
+      : "To let me read calendars other people share with you, open “Choose exactly what I may use” above, tick “Shared calendars” and press the button below it.";
+    $("calendarRows").replaceChildren(...d.calendars.filter(c => c.may).map(c => {
+      const row = document.createElement("div"); row.className = "row";
+      const tick = document.createElement("label"); tick.className = "switch";
+      const input = document.createElement("input"); input.type = "checkbox"; input.checked = c.on;
+      input.onchange = async () => { try { await api("calendar-switch", { mailbox: c.mailbox, key: c.key, on: input.checked }); } catch (error) { input.checked = !input.checked; $("calendarSaid").textContent = error.message; } };
+      const name = document.createElement("span"); name.textContent = c.name[0].toUpperCase() + c.name.slice(1);
+      const whose = document.createElement("span"); whose.className = "muted"; whose.textContent = c.shared || c.main ? " " + c.address : "";
+      const words = document.createElement("span"); words.append(name, whose); words.className = "calendar-name";
+      tick.append(input, document.createElement("span"), words); row.append(tick);
+      if (c.added) {
+        const gone = document.createElement("button"); gone.type = "button"; gone.className = "text-button danger"; gone.textContent = "Remove"; gone.setAttribute("aria-label", "Remove " + c.name);
+        gone.onclick = () => calendars("calendar-remove", { mailbox: c.mailbox, address: c.address });
+        row.append(gone);
+      }
+      return row;
+    }));
+    $("calendarSaid").textContent = d.message || (d.missing ? "I couldn’t get the whole list from Microsoft just now. Close this card and open it again to retry." : "");
+  }
+  async function calendars(name = "calendars", body = {}) {
+    calendarAsked = Date.now();
+    try { drawCalendars(await api(name, body)); return true; } catch (error) { $("calendars").hidden = false; $("calendarSaid").textContent = error.message; return false; }
+  }
+  $("calendarForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const address = $("calendarAddress").value.trim();
+    if (!address) return;
+    $("calendarSaid").textContent = "Asking Microsoft…";
+    if (await calendars("calendar-add", { mailbox: calendarBox, address })) $("calendarAddress").value = "";
+  };
+  $("microsoft").addEventListener("toggle", () => { if ($("microsoft").open) calendars(); });
+  document.addEventListener("m365:status", (e) => { if ($("microsoft").open && !e.detail.working && Date.now() - calendarAsked > 4000) calendars(); });
   // ---- his other mailboxes
   let mailInfo = null, mailCert = "", mailDrawn = "";
   function mailKind() {

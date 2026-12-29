@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-from . import APP_VERSION, audio, browserai, day, fileindex, hello, itshim, lookup_desk, lookup_walk, navindex, notebook, ocr, paths, people, practice, preferences, quiet, reaching, screenoverlay, settingshelp, signature, signin, sshtools, touch, updates, winutil
+from . import APP_VERSION, audio, browserai, calendars, day, fileindex, hello, itshim, lookup_desk, lookup_walk, navindex, notebook, ocr, paths, people, practice, preferences, quiet, reaching, screenoverlay, settingshelp, signature, signin, sshtools, touch, updates, winutil
 from .fixtures import create_sample_folder
 from .jobs import azores
 from .outlook import Outlook, ConnectionProblem, MAILBOX
@@ -390,6 +390,32 @@ class App:
             return {"error": str(exc)}
         raise ValueError("Unsupported request")
 
+    def _calendars(self, name, body):
+        """Which of his Outlook calendars I read. Only he changes this, here in Settings."""
+        box, mailbox_ = self.outlook, str(body.get("mailbox") or "").strip().casefold()
+        try:
+            if name != "calendars" and mailbox_ not in box.calendar_accounts():
+                raise ConnectionProblem("Connect that mailbox's calendar first.")
+            said = ""
+            if name == "calendar-switch":
+                box.switch_calendar(mailbox_, body.get("key") or "", body.get("on") is True)
+            elif name == "calendar-add":
+                said = f"Added. I can read the calendar of {box.add_calendar(mailbox_, body.get('address'))}."
+            elif name == "calendar-remove":
+                box.forget_calendar(mailbox_, str(body.get("address") or "").strip().casefold())
+                said = "Removed. I won't look there any more."
+            if name != "calendars":
+                self.appointments.next = 0.0                   # Today follows at once
+                if name == "calendar-switch":
+                    return {"ok": True}
+            rows = calendars.everything(box)
+            return {"message": said, "standing": box.standing("calendar_shared"), "accounts": box.calendar_accounts(),
+                    "missing": any(row.get("unlisted") for row in rows),
+                    "calendars": [{**{key: row[key] for key in ("key", "mailbox", "address", "shared", "added", "main", "on")}, "name": calendars.called(row),
+                                   "may": not row["shared"] or box.may_read_shared(row["mailbox"])} for row in rows if not row.get("unlisted")]}
+        except ConnectionProblem as problem:
+            return {"error": str(problem)}
+
     def action(self, name, body):
         w, cfg = self.worker, self.cfg
         if name == "day" or name.startswith("day-"):
@@ -580,6 +606,8 @@ class App:
             return {"ok": True, "state": "declined"}
         if name == "microsoft365-status":
             return self.outlook.status()
+        if name in ("calendars", "calendar-switch", "calendar-add", "calendar-remove"):
+            return self._calendars(name, body)
         if name == "microsoft365-wanted":
             return self.outlook.want(body.get("mailbox") or MAILBOX, body.get("capabilities") or [])
         if name == "microsoft365-connect":

@@ -143,7 +143,7 @@ class Reading(unittest.TestCase):
         job = {"id": "job-9", "kind": reading.MAIL_KIND, "params": {"when": "today", "want": "list"}, "source": "pi"}
         store = SimpleNamespace(update=lambda job_id, **fields: stored.update(fields), get=lambda job_id: job | {"status": stored.get("status"), "message": stored.get("message"), "result": stored.get("result"), "updated": 0})
         transport = SimpleNamespace(simulated=False, request=lambda message, timeout=None: sent.append(message) or {})
-        w = SimpleNamespace(store=store, current=None, link_lost_during_job=False, m365=self.m365, event=lambda text, level="info": events.append(text),
+        w = SimpleNamespace(store=store, current=None, passed={}, link_lost_during_job=False, m365=self.m365, event=lambda text, level="info": events.append(text),
                             _typical_steps=lambda kind: 2, _remember_steps=lambda kind, count: None, _write_down=lambda job, steps: None)
         w._report = lambda transport, job, carry=None: wmod.Worker._report(w, transport, job, carry)
         with patch.object(wmod, "JobContext", lambda worker, transport, job: self.ctx), patch.object(wmod, "screenoverlay"):
@@ -193,7 +193,7 @@ class Reading(unittest.TestCase):
         self.assertEqual((first["subject"], first["at"], first["until"], first["service"]), ("Trustees: Vista Del Monte", "11:30", "12:30", "Zoom"))
         self.assertEqual(first["link"], "https://us02web.zoom.us/j/8123?pwd=abc")
         self.assertEqual((second["link"], second["where"]), ("", ""))             # a look-alike address and a plain-http one are left out
-        self.assertEqual(out["headline"], "2 appointments found.")
+        self.assertEqual(out["headline"], "2 appointments in your Section Alts calendar for today.")
         self.assertNotIn("body", json.dumps(self.graph.asked))                    # the invitation's own text is never asked for
 
     def test_the_plainest_calendar_permission_still_works(self):

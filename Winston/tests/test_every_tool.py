@@ -227,7 +227,7 @@ def spoken_look(worker):
     worker.approve_pending(card["id"])
     worker.store.finish_approval_request(card["id"], "released")
     until(lambda: len(turn()) > 1, 60, "the spoken answer")
-    check("asked aloud, he says yes on his PC and hears the answer, with no bug report", "Say yes on your PC first" in said[0] and "didn’t accept" not in " ".join(said)
+    check("asked aloud, he says yes on his PC and hears the answer, with no bug report", "If your PC asks first, say yes there." in said[0] and "didn’t accept" not in " ".join(said)
           and "Nate" not in " ".join(said) and "The page says error 404." in " ".join(said), said)
     print("     he heard:", ascii(said), flush=True)
 

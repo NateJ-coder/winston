@@ -8,6 +8,7 @@ import http.server
 import io
 import json
 import os
+import shutil
 import sys
 import tarfile
 import tempfile
@@ -233,6 +234,41 @@ class Pi(unittest.TestCase):
         updater.apply()
         self.assertEqual(folder.stat().st_mode & 0o777, 0o755)
 
+    def test_the_job_folders_are_opened_to_both_accounts(self):
+        """On 29 December "requests" was closed to the group his PC's account is in, so every yes on his PC failed with Errno 13."""
+        jobs = self.root / "var/lib/winston/jobs"
+        for name in ("requests", "approvals"):
+            (jobs / name).mkdir(exist_ok=True)
+            os.chmod(jobs / name, 0o755)
+        (jobs / "requests" / "old.json").write_text("{}")
+        os.chmod(jobs / "requests" / "old.json", 0o640)
+        self.assertIn("rights on the job folders", self.updater._around())
+        self.updater.apply()
+        for name in self.module.SHARED:
+            self.assertEqual((jobs / name).stat().st_mode & 0o2070, 0o2070, name)
+        self.assertEqual((jobs / "requests").stat().st_mode & 0o707, 0o705, "nobody else's rights change")
+        self.assertEqual((jobs / "requests" / "old.json").stat().st_mode & 0o777, 0o640, "nor any file's")
+        self.assertNotIn("rights on the job folders", self.updater._around())
+        os.chmod(jobs / "queue", 0o755)                 # put right again by the next update, also when nothing else is new
+        time.sleep(1.1)
+        self.updater.apply()
+        self.assertEqual((jobs / "queue").stat().st_mode & 0o2070, 0o2070)
+
+    def test_the_test_of_the_pi_says_when_a_yes_can_not_land(self):
+        import bench
+        self.assertEqual(bench.SHARED, self.module.SHARED)
+        jobs = Path(self.tmp.name) / "folders"
+        for name in bench.SHARED:
+            (jobs / name).mkdir(parents=True)
+            os.chmod(jobs / name, 0o2770)
+        ours = bench.group_of((jobs / "queue").stat().st_gid)
+        with patch.object(bench, "JOBS", jobs):
+            self.assertEqual(bench.yes_can_land(ours), (True, ""))
+            self.assertFalse(bench.yes_can_land("some-other-group")[0])
+            os.chmod(jobs / "requests", 0o755)
+            (jobs / "replies").rmdir()
+            self.assertEqual(bench.yes_can_land(ours), (False, "requests is closed to the group; replies is missing"))
+
     def test_the_phone_page_gets_its_folder_and_its_permission(self):
         self.updater.apply()
         self.assertTrue((self.root / "var/lib/winston/jobs/phone").is_dir())
@@ -324,6 +360,60 @@ class Pi(unittest.TestCase):
         self.updater.apply("somewhere-else")
         self.assertNotIn("SEARCH", self.env.read_text())
 
+
+
+@unittest.skipUnless(hasattr(os, "geteuid") and os.geteuid() == 0, "needs two real Linux accounts, so it runs as root on Linux only")
+class TwoAccounts(unittest.TestCase):
+    """WhatsApp's account files the request, the account his PC logs in with turns his yes into a job. Two users, one shared group.
+    With the folder as it was on 29 December this fails with "Permission denied"; after the update it works."""
+    GATEWAY, PC, GROUP = 47101, 47102, 47110
+
+    def as_user(self, number, code):
+        import subprocess
+        def become():
+            os.setgroups([self.GROUP])
+            os.setgid(number)
+            os.setuid(number)
+            os.umask(0o027)
+        done = subprocess.run([sys.executable, "-c", f"import sys; sys.path.insert(0, {str(ROOT / 'pi')!r})\n" + code], preexec_fn=become, cwd="/",
+                              capture_output=True, text=True)
+        return done.returncode, done.stdout.strip(), done.stderr
+
+    def test_a_yes_on_his_pc_becomes_a_job(self):
+        import update_winston
+        place = Path(tempfile.mkdtemp(prefix="winston-two-", dir="/tmp"))
+        self.addCleanup(shutil.rmtree, place, True)
+        os.chmod(place, 0o755)
+        jobs = place / "var/lib/winston/jobs"
+        jobs.mkdir(parents=True)
+        code, _, trouble = self.as_user(self.GATEWAY, "")
+        self.assertEqual(code, 0, trouble)
+        sys.path.insert(0, str(ROOT / "pi"))
+        import winston_jobs
+        winston_jobs.add_device(jobs, "pc", ["work-documents"])
+        for folder in [jobs, *jobs.rglob("*")]:
+            os.chown(folder, self.GATEWAY, self.GROUP)
+            os.chmod(folder, 0o2770 if folder.is_dir() else 0o660)
+        for name in update_winston.SHARED:
+            (jobs / name).mkdir(exist_ok=True)
+            os.chown(jobs / name, self.GATEWAY, self.GROUP)
+            os.chmod(jobs / name, 0o2755)                                    # readable for his PC's account, and closed to its writing
+        ask = f"import winston_jobs as wj; print(wj.submit_call({str(jobs)!r}, 'pc', 'screen_observe', {{'question': 'What does it say?'}}, origin='craige')['approval_id'])"
+        code, approval, trouble = self.as_user(self.GATEWAY, ask)
+        self.assertEqual(code, 0, trouble)
+        yes = (f"from winston_job_gate import Gate; g = Gate({str(jobs)!r}, 'pc')\n"
+               f"try: print(g.handle({{'op': 'approval_confirm', 'id': {approval!r}}}))\nexcept OSError as e: print('ERRNO', e.errno)")
+        _, said, trouble = self.as_user(self.PC, yes)
+        self.assertNotIn("'ok': True", said, "the fault of 29 December is really there")
+        self.assertIn("13", said + trouble)
+        updater = update_winston.Updater(ROOT / "pi", place, say=lambda *_: None)
+        self.assertEqual(updater._closed(), list(update_winston.SHARED))
+        updater._open_folders()
+        self.assertEqual(updater._closed(), [])
+        _, approval, _ = self.as_user(self.GATEWAY, ask)
+        _, said, trouble = self.as_user(self.PC, yes.replace(yes.split("'id': ")[1].split("}")[0], repr(approval)))
+        self.assertIn("'ok': True", said, trouble)
+        self.assertEqual(len(list((jobs / "queue").glob("*.json"))), 1, "and the job is there")
 
 if __name__ == "__main__":
     unittest.main()

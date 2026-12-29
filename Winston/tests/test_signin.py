@@ -29,13 +29,13 @@ import winston_jobs as wj  # noqa: E402
 import winston_whatsapp as ww  # noqa: E402
 import whatsapp_dialogue as wd  # noqa: E402
 import unseen  # noqa: E402,F401 - nothing here is drawn on the real screen
-from winston import browserai, screenoverlay, screenvision, signin, worker as wmod  # noqa: E402
+from winston import browserai, screenoverlay, screenvision, signin, winutil, worker as wmod  # noqa: E402
 from winston.config import Config  # noqa: E402
 from winston.hello import Hello  # noqa: E402
 from winston.server import App  # noqa: E402
 from winston.transport import SshTransport, TransportError  # noqa: E402
 
-STATE, FACE, DEVICE = TMP / "jobs", TMP / "face", "win-signin"
+STATE, FACE, DEVICE = TMP / "jobs", TMP / "face", "win-practice"
 WORDS = {"on": "Upload failed error 404"}
 VERIFIER = '''
 import json, sys, time
@@ -117,6 +117,7 @@ class SignedIn(unittest.TestCase):
         cfg.update_pi(host="local-pipe", port=22, user="practice", enrolled=True)
         cls.patches = [patch.object(wmod, "SshTransport", Pipe), patch.object(ImageGrab, "grab", picture), patch.object(browserai, "load_key", lambda: "k"),
                        patch.object(screenvision, "ask_claude", lambda *a, **k: cls.claude(*a, **k)),
+                       patch.object(winutil, "presenting", lambda: False),        # whatever is really open on this PC
                        patch.object(screenoverlay, "ask", lambda key, title, label="", seconds=0: cls.cards.append((key, title, seconds)) or True),
                        patch.object(screenoverlay, "notice", lambda title, text: cls.notes.append(text))]
         for one in cls.patches:
@@ -239,10 +240,12 @@ class SignedIn(unittest.TestCase):
     def test_camera_off_not_learned_or_an_older_desk_unit_asks_at_once(self):
         self.sign_in()
         for change in ({"learned": False}, {"one_look": False}, {"pi_ready": False}, {"reached": False}):
-            with self.subTest(change), patch.dict(self.worker._camera, change):
+            # Held still: the worker asks the desk unit about its camera again every half minute.
+            with self.subTest(change), patch.object(self.worker, "_ask_camera", lambda _t: None), patch.object(self.worker, "_camera", self.worker._camera | change):
                 self.cards.clear()
                 self.say()
-                self.question()
+                self.app.action("approval-decline", {"approval_id": self.question()[0]})
+                self.hear()
         self.cfg.set("camera_checks_enabled", False)
         self.addCleanup(self.cfg.set, "camera_checks_enabled", True)
         self.cards.clear()

@@ -154,7 +154,7 @@ RELEASE_TOOLS["outlook_read"] = {
 }
 RELEASE_TOOLS["calendar"] = {
     "kind": "calendar", "access": "read", "approval": "none",
-    "inputs": {"when": ("text", False), "want": ("text", False), "which": ("text", False)},
+    "inputs": {"when": ("text", False), "want": ("text", False), "which": ("text", False), "calendar": ("text", False)},
 }
 RELEASE_TOOLS["outlook_confirmed_send"] = {
     "kind": "outlook_confirmed_send", "access": "contact", "approval": "ask",

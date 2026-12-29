@@ -13,6 +13,7 @@ SETTINGS = {
     "outlook_send": ("Email and calendar", "Email and calendar", "microsoft"),
     "outlook_read": ("Read your emails", "Email and calendar", "microsoft"),
     "calendar_read": ("See your appointments", "Email and calendar", "microsoft"),
+    "calendar_shared": ("Shared calendars", "Email and calendar", "microsoft"),
     "face_check": ("Recognising your face", "Recognising your face", "camera"),
     "meeting": ("the meeting question", "the top of my Settings window", ""),
     "mailbox": ("Add a mailbox", "Email and calendar", "microsoft"),

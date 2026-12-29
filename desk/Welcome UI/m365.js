@@ -28,6 +28,7 @@
     outlook_index: "See your list of emails: who, about what, and when", outlook_read: "Read your emails",
     outlook_draft: "Prepare drafts for you to check", outlook_send: "Send an email, when you tell me to “send” it",
     calendar_read: "See your appointments: what, when and where", calendar_write: "Book meetings, after you say yes each time",
+    calendar_shared: "Shared calendars: read the ones other people share with you, never change them",
     onedrive: "Read the OneDrive folder you choose", sharepoint: "Read the SharePoint folder you choose",
     teams_chat: "Read the Teams chat you choose", teams_channel: "Read the Teams channel you choose",
   };
@@ -91,7 +92,7 @@
     account.addEventListener("change", () => { if (last) ticks(last); });
     const groups = [
       ["Outlook", ["outlook_index", "outlook_read", "outlook_draft", "outlook_send"]],
-      ["Calendar", ["calendar_read", "calendar_write"]],
+      ["Calendar", ["calendar_read", "calendar_write", "calendar_shared"]],
       ["Files and Teams", ["onedrive", "sharepoint", "teams_chat", "teams_channel"]],
     ];
     groups.forEach(([title, keys]) => {

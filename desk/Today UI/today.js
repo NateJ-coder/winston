@@ -223,7 +223,7 @@ const scenes = {
       const events = day.events.filter(e => e.day === 0), n = items.filter(i => !done.has(i.id) && !later.has(i.id)).length;
       return [mainBlock(h("p", { className: "lead" }, hello("morning")),
         heading(n ? `${count(n, "thing")} to start with today` : "Nothing needs you today"),
-        h("p", { className: "why" }, !events.length ? "Your calendar is clear."
+        h("p", { className: "why" }, !events.length ? unread() || "Your calendar is clear."
           : `You have ${count(events.length, "appointment").toLowerCase()}${events.length > 1 ? ". First" : ""}: ${events[0].text} at ${events[0].at}.`),
         h("div", { className: "actions" }, n ? [button(n > 1 ? "Go through them" : "Show me", go, "main"), button("Skip for now", start)] : button("Start my day", start, "main")))];
     }
@@ -262,7 +262,7 @@ const scenes = {
     const event = nextEvent(), waiting = left();
     if (LIVE) {
       const free = waiting.filter(i => i.status !== "waiting").slice(0, AT_ONCE), rest = waiting.length - free.length;
-      const next = event ? `Next: ${event.text} at ${event.at}.` : day.calendar.state === "ready" ? "No more appointments today." : "";
+      const next = event ? `Next: ${event.text} at ${event.at}.` : day.calendar.state === "ready" ? unread() || "No more appointments today." : "";
       return [mainBlock(h("p", { className: "time" }, clock()), heading(waiting.length ? "Nothing is due right now" : "Your list is clear"),
         next && h("p", { className: "why" }, next),
         h("div", { className: "actions" }, button("Add a task", () => { go("tasks"); $("add").focus(); }, "main"))),
@@ -318,6 +318,11 @@ function liveSays() {
   if (day.calendar.state === "off" && !keep.get("calendar")) return [h("p", {}, "Shall I show your appointments here? I need you to sign in to Microsoft once."), settings("Open Settings"), hide("calendar", "Not now")];
   return signingIn(hide);
 }
+/** A calendar that couldn't be read is named, so a day never looks clear when it may not be. */
+function unread() {
+  const missing = day.calendar?.missing || [];
+  return missing.length ? `I couldn't read ${missing.join(" and ")} just now, so there may be more.` : "";
+}
 /** Signing in to Winston: how long it lasts, or the offer, only when his face is known so that it would do something. */
 function signingIn(hide) {
   const now = day.signin;
@@ -369,7 +374,7 @@ const pages = {
   },
   calendar() {
     const list = n => day.events.filter(e => e.day === n).map(e => h("li", { className: n === 0 && e.at && e.at < clock() ? "past" : "" }, h("div", { className: "at" }, h("span", {}, e.at || "All day"), h("span", {}, e.text, h("small", {}, e.where)))));
-    return [heading("Calendar"), ["Today", "Tomorrow"].map((title, n) => block(h("h2", {}, title),
+    return [heading("Calendar"), unread() && h("p", { className: "why" }, unread()), ["Today", "Tomorrow"].map((title, n) => block(h("h2", {}, title),
       list(n).length ? h("ul", { className: "list" }, list(n)) : h("p", { className: "lead" }, "Nothing planned.")))];
   },
   email() {

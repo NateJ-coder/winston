@@ -21,8 +21,8 @@ FILLER = {"my", "the", "a", "calendar", "calendars", "calender", "shared", "cale
 
 def listed(connector) -> list[dict]:
     """Every calendar he could be told about, his own first. `on` says whether it is read, `shared` whose it isn't.
-    The list itself is only fetched when there can be more than his own to read. `connector.unlisted` says that failed."""
-    rows, connector.unlisted = [], None
+    The list itself is only fetched when there can be more than his own to read. When that fails, one row marked `unlisted` says so."""
+    rows = []
     for mailbox in connector.calendar_accounts():
         rows += _of(connector, mailbox, full=False)
     return rows
@@ -30,7 +30,7 @@ def listed(connector) -> list[dict]:
 
 def everything(connector) -> list[dict]:
     """The same with every calendar in his Outlook, for Settings and for one he asks for by name."""
-    rows, connector.unlisted = [], None
+    rows = []
     for mailbox in connector.calendar_accounts():
         rows += _of(connector, mailbox, full=True)
     return rows
@@ -46,7 +46,8 @@ def _of(connector, mailbox, full):
         try:
             found = connector.list_calendars(mailbox)
         except ConnectionProblem as problem:
-            connector.unlisted, found = problem, []
+            found = []
+            rows.append(own | {"key": "", "name": "", "address": "", "main": False, "on": True, "unlisted": problem})
         first = next((row for row in found if row.get("isDefaultCalendar")), {})
         mine = {mailbox.casefold(), _owner(first)[1]}
         for row in found:
@@ -70,8 +71,10 @@ def _owner(row):
     return clean(owner.get("name"), 60), str(owner.get("address") or "").strip().casefold()
 
 
-def called(row, first=False) -> str:
+def called(row) -> str:
     """How he hears it: "your Section Alts calendar", "Zerilda Hattingh’s calendar", "the Maintenance calendar"."""
+    if row.get("unlisted"):
+        return "your other calendars"
     if row["main"]:
         return f"your {row['name']} calendar"
     name = row["name"]
@@ -86,7 +89,7 @@ def _words(text):
 
 def find(rows, said) -> list[dict]:
     """The calendars his words name. More than one when they fit more than one; none when they fit none."""
-    words = _words(said)
+    words, rows = _words(said), [row for row in rows if not row.get("unlisted")]
     if not words or set(words) <= OWN_WORDS:
         return [row for row in rows if row["main"]][:1]
 
@@ -111,6 +114,8 @@ def gather(connector, rows, start, end):
     from .outlook import ConnectionProblem
 
     def read(row):
+        if row.get("unlisted"):
+            return row["unlisted"]
         try:
             return connector.agenda(row["mailbox"], start, end, row["id"], row["address"] if row["added"] else "", row["shared"])
         except ConnectionProblem as problem:
@@ -135,6 +140,5 @@ def gather(connector, rows, start, end):
                 event = {key: event.get(key) for key in ("start", "end", "isAllDay")} | {"subject": "busy"}       # not his, and private: only that it is taken
             events.append(event | {"calendar": "" if row["main"] else called(row), "own": not row["shared"]})
     events.sort(key=lambda event: str(event["start"]["dateTime"])[:19])
-    if getattr(connector, "unlisted", None) is not None:
-        failed.append({"main": False, "shared": False, "name": "other", "owner": "", "address": "", "unlisted": True})
-    return SimpleNamespace(events=events if len(failed) < len(rows) + len(late) or not rows or events else None, failed=failed, problem=problem)
+    nothing_read = rows and all(isinstance(answer, Exception) for answer in answers)
+    return SimpleNamespace(events=None if nothing_read else events, failed=failed, problem=problem)

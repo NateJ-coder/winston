@@ -23,6 +23,9 @@ CLIENT = "19a3dcf9-3bd4-4318-b682-e6c6a0ad982f"
 TENANT = "ce2722f6-b028-4242-93d5-9733b4ddf971"
 MAILBOX = "craig@sectionalts.co"
 SECOND_MAILBOX = "craig@stsec.co"
+FRIENDLY = {MAILBOX: "Section Alts", SECOND_MAILBOX: "stsec"}          # said aloud; the address itself is only for reading
+GRAPH = "https://graph.microsoft.com/v1.0"
+NEEDS_ADMIN = {"AADSTS90094", "AADSTS90095", "AADSTS900941"}           # Microsoft's words for "an administrator must approve this first"
 
 CAPABILITIES = {
     "outlook_index": {"label": "Basic Outlook indexing", "scopes": ["Mail.ReadBasic"]},
@@ -31,6 +34,8 @@ CAPABILITIES = {
     "outlook_send": {"label": "Send approved mail", "scopes": ["Mail.Send"]},
     "calendar_read": {"label": "Read availability", "scopes": ["Calendars.ReadBasic"]},
     "calendar_write": {"label": "Arrange meetings and issue invitations", "scopes": ["Calendars.ReadWrite"]},
+    # Its own tick, off until he sets it: other people's calendars. Reading only, whatever he may do in his own.
+    "calendar_shared": {"label": "Shared calendars", "scopes": ["Calendars.Read.Shared"]},
     "onedrive": {"label": "Read selected OneDrive folders", "scopes": ["Files.Read"]},
     "sharepoint": {"label": "Read selected SharePoint folders", "scopes": ["Sites.Read.All"]},
     "teams_chat": {"label": "Read selected Teams chats", "scopes": ["Chat.Read"]},
@@ -51,7 +56,7 @@ class TemporaryConnectionProblem(ConnectionProblem):
 
 
 def graph(token, path, params=None, method="GET", payload=None, prefer_text=False):
-    url = "https://graph.microsoft.com/v1.0" + path
+    url = GRAPH + path
     try:
         response = requests.request(
             method, url, params=params, json=payload, timeout=20,
@@ -83,6 +88,19 @@ def graph(token, path, params=None, method="GET", payload=None, prefer_text=Fals
     return response.json() if response.content else {}
 
 
+def every_page(token, path, params=None, most=10):
+    """All of a list, following Microsoft's own link to the next page. The sign-in goes nowhere but to Microsoft Graph."""
+    rows = []
+    for _ in range(most):
+        found = graph(token, path, params)
+        rows += found.get("value", [])
+        more = str(found.get("@odata.nextLink") or "")
+        if not more.startswith(GRAPH + "/"):
+            break
+        path, params = more[len(GRAPH):], None
+    return rows
+
+
 def _same_text(one, other) -> bool:
     """The same words on the same lines. Outlook gives text back with its own line endings."""
     def lines(text):
@@ -112,6 +130,7 @@ class Microsoft365:
         self.directory.mkdir(parents=True, exist_ok=True)
         self.registry_file = self.directory / "registry.json"
         self.wanted_file = self.directory / "wanted.json"
+        self.calendars_file = self.directory / "calendars.json"
         self.lock = threading.RLock()
         self._draft_lock = threading.Lock()
         self.work = {}
@@ -271,6 +290,9 @@ class Microsoft365:
             self.registry.pop(account_id, None)
             self.work.pop(account_id, None)
             self._save()
+            chosen = self._chosen()
+            if chosen.pop(mailbox.casefold(), None) is not None:
+                self._keep_chosen(chosen)
         return {"disconnected": True, "mailbox": mailbox}
 
     def _cancel_warmup(self, account_id):
@@ -471,6 +493,9 @@ class Microsoft365:
                 if not result.get("access_token"):
                     codes = re.findall(r"AADSTS[0-9]+", result.get("error_description", ""))
                     detail = f" ({codes[0]})" if codes else ""
+                    if NEEDS_ADMIN & set(codes):
+                        raise ConnectionProblem("Microsoft wants the administrator of your Microsoft 365 to approve this first. Please ask Nate." + detail
+                                                + " What you had connected before still works.")
                     raise ConnectionProblem("Microsoft sign-in did not finish" + detail + ". You can retry or skip.")
                 token = result["access_token"]
             identity = self._identity_for(token, account["mailbox"])
@@ -623,16 +648,96 @@ class Microsoft365:
                          and {"calendar_read", "calendar_write"} & set(item.get("capabilities") or {})), None)
 
     def appointments(self, mailbox, start, end):
-        """Subject, time and place only, which is all Calendars.ReadBasic allows. Nothing is saved."""
-        account_id = _account_key(mailbox.casefold())
+        """For the Today page: his appointments and those of the shared calendars he switched on. Nothing is saved.
+        One he can't be shown is named in `missing`, so a day never looks clear when a calendar couldn't be read."""
+        from . import calendars
+        rows = calendars.listed(self)
+        if not rows:
+            raise SignInRequired("Microsoft hasn't been asked about his calendar yet.")
+        found = calendars.gather(self, [row for row in rows if row["on"]], start, end)
+        if found.events is None:
+            raise found.problem
+        self.missing = [calendars.called(row) for row in found.failed]
+        return found.events
+
+    def calendar_accounts(self):
+        """Every signed-in mailbox whose calendar he let me see, the main one first."""
         with self.lock:
-            asked = set((self.registry.get(account_id) or {}).get("capabilities") or {})
-        capability = "calendar_read" if "calendar_read" in asked else "calendar_write"
-        token = self._token(account_id, CAPABILITIES[capability]["scopes"])
-        return graph(token, "/users/" + quote(mailbox, safe="@.") + "/calendarView", {
-            "startDateTime": start.isoformat(), "endDateTime": end.isoformat(), "$top": "50",
-            "$orderby": "start/dateTime", "$select": "subject,start,end,location,isAllDay,isCancelled",
-        }).get("value", [])
+            return sorted((item["mailbox"] for item in self.registry.values() if item.get("state") == "signed_in"
+                           and any(self._granted(item, c) for c in ("calendar_read", "calendar_write"))), key=lambda box: (box != MAILBOX, box))
+
+    def may_read_shared(self, mailbox):
+        with self.lock:
+            item = self.registry.get(_account_key(mailbox.casefold())) or {}
+            return item.get("state") == "signed_in" and self._granted(item, "calendar_shared")
+
+    def _chosen(self):
+        """His own switches, for each mailbox: {"on": {calendar: true or false}, "added": [{"address", "name"}]}."""
+        try:
+            data = json.loads(self.calendars_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        return data if isinstance(data, dict) else {}
+
+    def _keep_chosen(self, data):
+        temp = self.calendars_file.with_suffix(".new")
+        temp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+        os.replace(temp, self.calendars_file)
+
+    def calendar_choice(self, mailbox):
+        with self.lock:
+            mine = self._chosen().get(mailbox.casefold()) or {}
+        return {"on": dict(mine.get("on") or {}), "added": list(mine.get("added") or [])}
+
+    def switch_calendar(self, mailbox, key, on):
+        self._change_chosen(mailbox, lambda mine: mine["on"].__setitem__(str(key)[:600], on is True))
+
+    def forget_calendar(self, mailbox, address):
+        def out(mine):
+            mine["added"] = [row for row in mine["added"] if row["address"] != address]
+            mine["on"].pop("owner:" + address, None)
+        self._change_chosen(mailbox, out)
+
+    def add_calendar(self, mailbox, address):
+        """A shared calendar Microsoft doesn't list, by its owner's address. Kept only when he may really read it."""
+        address = str(address or "").strip().casefold()
+        if not re.fullmatch(r"[a-z0-9._%+'-]{1,64}@[a-z0-9.-]{1,190}\.[a-z]{2,24}", address):
+            raise ConnectionProblem("Type the email address of the person or room whose calendar it is.")
+        if address == mailbox.casefold():
+            raise ConnectionProblem("That's your own calendar. I read it already.")
+        if not self.may_read_shared(mailbox):
+            raise ConnectionProblem("Tick “Shared calendars” first and let Microsoft ask you.")
+        try:
+            row = graph(self._token(_account_key(mailbox.casefold()), CAPABILITIES["calendar_shared"]["scopes"]),
+                        "/users/" + quote(address, safe="@.") + "/calendar", {"$select": "id,name,owner"})
+        except (TemporaryConnectionProblem, SignInRequired):
+            raise
+        except ConnectionProblem:
+            raise ConnectionProblem(f"Microsoft won't show me the calendar of {address}. Ask them to share it with {mailbox}, then try again.") from None
+        name = " ".join(str((row.get("owner") or {}).get("name") or "").split())[:60]
+
+        def put(mine):
+            mine["added"] = [r for r in mine["added"] if r["address"] != address] + [{"address": address, "name": name}]
+            mine["on"]["owner:" + address] = True
+        self._change_chosen(mailbox, put)
+        return name or address
+
+    def _change_chosen(self, mailbox, change):
+        with self.lock:
+            data, mine = self._chosen(), self.calendar_choice(mailbox)
+            change(mine)
+            data[mailbox.casefold()] = mine
+            self._keep_chosen(data)
+
+    def list_calendars(self, mailbox):
+        """Every calendar in his Outlook, his own and the ones others shared with him: name and owner only."""
+        token = self._token(_account_key(mailbox.casefold()), CAPABILITIES[self._calendar_tick(mailbox)]["scopes"])
+        return every_page(token, "/users/" + quote(mailbox, safe="@.") + "/calendars", {"$top": "50", "$select": "id,name,owner,isDefaultCalendar"})
+
+    def _calendar_tick(self, mailbox):
+        with self.lock:
+            asked = set((self.registry.get(_account_key(mailbox.casefold())) or {}).get("capabilities") or {})
+        return "calendar_read" if "calendar_read" in asked else "calendar_write"
 
     def account_for(self, *capabilities):
         """The first signed-in mailbox he ticked one of these for and Microsoft agreed to, or None. A tick is his; Winston never adds one."""
@@ -730,22 +835,20 @@ class Microsoft365:
                         "text": mailtext.plain(text) if str(body.get("contentType")).casefold() == "html" else text})
         return out
 
-    def agenda(self, mailbox, start, end):
-        """His appointments with where they are and the link to join, when the invitation has one. The invitation's text is never read."""
+    def agenda(self, mailbox, start, end, calendar="", owner="", shared=False):
+        """The appointments of one calendar, with where they are and the link to join. The invitation's text is never read.
+        `calendar` is one from the list of his calendars, `owner` a person whose own calendar he may read; without either, his own."""
         account_id = _account_key(mailbox.casefold())
-        with self.lock:
-            asked = set((self.registry.get(account_id) or {}).get("capabilities") or {})
-        capability = "calendar_read" if "calendar_read" in asked else "calendar_write"
-        token = self._token(account_id, CAPABILITIES[capability]["scopes"])
+        token = self._token(account_id, CAPABILITIES["calendar_shared" if shared else self._calendar_tick(mailbox)]["scopes"])
         ask = {"startDateTime": start.isoformat(), "endDateTime": end.isoformat(), "$top": "50", "$orderby": "start/dateTime"}
-        basic = "subject,start,end,location,isAllDay,isCancelled"
-        path = "/users/" + quote(mailbox, safe="@.") + "/calendarView"
+        basic = "subject,start,end,location,isAllDay,isCancelled,iCalUId,sensitivity"
+        path = "/users/" + quote(owner or mailbox, safe="@.") + (f"/calendars/{quote(calendar, safe='')}" if calendar else "") + "/calendarView"
         try:
-            return graph(token, path, ask | {"$select": basic + ",onlineMeeting,onlineMeetingUrl,organizer"}).get("value", [])
+            return every_page(token, path, ask | {"$select": basic + ",onlineMeeting,onlineMeetingUrl,organizer"})
         except TemporaryConnectionProblem:
             raise
         except ConnectionProblem:                      # the plainest permission doesn't show every field
-            return graph(token, path, ask | {"$select": basic}).get("value", [])
+            return every_page(token, path, ask | {"$select": basic})
 
     def check_one(self, mailbox=MAILBOX):
         """Pin one mailbox item per account. Repeated checks reuse its ID."""

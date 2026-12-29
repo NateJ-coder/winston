@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
 from .. import mailbox as other
-from .. import mailtext
+from .. import calendars, mailtext
 from ..outlook import ConnectionProblem, SignInRequired
 from .azores import JobError
 
@@ -22,6 +22,11 @@ TICK_MAIL = ("Reading your email isn’t switched on yet. On your PC, open Winst
              "Say or type “open that setting” at your PC and I’ll open it.")
 TICK_CALENDAR = ("Your calendar isn’t connected yet. On your PC, open Winston’s Settings, then “Email and calendar”, and press "
                  "Connect Microsoft 365 with “See your appointments” ticked.")
+TICK_SHARED = ("I can’t look in calendars other people share with you yet. On your PC, open Winston’s Settings, then “Email and calendar”, then "
+               "“Choose exactly what I may use”. Tick “Shared calendars” and press “Update what I may use for this mailbox”. "
+               "Microsoft then asks you. Say or type “open that setting” at your PC and I’ll open it.")
+ASKED_SHARED = ("Microsoft hasn’t agreed yet that I look in shared calendars. In Settings, under “Email and calendar”, press the button that says "
+                "“Update what I may use for this mailbox” and finish the Microsoft page. If it asks for an administrator, tell Nate.")
 SIGN_IN = "You’re not signed in to Microsoft on your PC. Open Winston’s Settings, then “Email and calendar”, and press Connect Microsoft 365."
 MEETING_HOSTS = ("zoom.us", "teams.microsoft.com", "teams.live.com", "meet.google.com")
 
@@ -41,10 +46,11 @@ def _text(params, key, most=120):
 def window(when: str, now: datetime):
     """From and until, for the few plain ways he says when. (None, None) is any time."""
     when, midnight = when.casefold().strip(), now.replace(hour=0, minute=0, second=0, microsecond=0)
+    day = midnight + timedelta(days=1 if "tomorrow" in when else -1 if "yesterday" in when else 0)
     if "morning" in when:
-        return midnight, midnight + timedelta(hours=12)
+        return day, day + timedelta(hours=12)
     if "afternoon" in when:
-        return midnight + timedelta(hours=12), midnight + timedelta(hours=18)
+        return day + timedelta(hours=12), day + timedelta(hours=18)
     if "yesterday" in when:
         return midnight - timedelta(days=1), midnight
     if "tomorrow" in when:
@@ -148,11 +154,10 @@ def safe_link(value: str) -> bool:
             and any(host == known or host.endswith("." + known) for known in MEETING_HOSTS))
 
 
-def events(connector, mailbox, start, end):
+def events(found):
+    """What calendars.gather() brought, as he hears it: his own time, and only a link that is plainly a meeting's."""
     out = []
-    for event in connector.agenda(mailbox, start, end):
-        if event.get("isCancelled"):
-            continue
+    for event in found:
         whole = bool(event.get("isAllDay"))
         begins = datetime.fromisoformat(event["start"]["dateTime"][:19])
         finishes = datetime.fromisoformat(event["end"]["dateTime"][:19])
@@ -166,34 +171,117 @@ def events(connector, mailbox, start, end):
                     "until": "" if whole else finishes.strftime("%H:%M"), "starts": begins.timestamp(), "ends": finishes.timestamp(),
                     "subject": mailtext.clean(event.get("subject"), 120) or "Appointment",
                     "where": "" if "https://" in place else place, "link": join,
+                    "calendar": event["calendar"], "own": event["own"],
                     "service": "Zoom" if "zoom.us" in join else "Teams" if "teams." in join else "Google Meet" if join else ""})
     return sorted(out, key=lambda item: item["starts"])
 
 
+def period(when, start) -> str:
+    """The time he asked about, for the end of a sentence."""
+    part = next((word for word in ("morning", "afternoon") if word in when), "")
+    for day in ("tomorrow", "yesterday"):
+        if day in when:
+            return f"{day} {part}".strip()
+    if part:
+        return "this " + part
+    if start is not None and "week" in when:
+        return "next week" if "next" in when else "this week"
+    return "today" if "today" in when or "now" in when else "the coming week"
+
+
+def _together(names) -> str:
+    names = list(dict.fromkeys(names))
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1] if names else ""
+
+
+def _where(rows) -> str:
+    """The calendars this answer is about, short enough to be said each time: "your Section Alts calendar and the 2 shared ones"."""
+    mains = [calendars.called(row) for row in rows if row["main"]]
+    rest = [row for row in rows if not row["main"] and not row.get("unlisted")]
+    if not mains or not rest:
+        return _together(mains or [calendars.called(row) for row in rest[:4]])
+    if len(rest) == 1:
+        return _together([*mains, calendars.called(rest[0])])
+    return _together([*mains, f"the {len(rest)} {'shared' if all(row['shared'] for row in rest) else 'other'} ones"])
+
+
+def _unconnected(said) -> str:
+    """A calendar that isn't in his Outlook at all, in the word he used for it."""
+    if name := other.named(said):
+        return {"fuzio": "fuzio.co.za", "proton": "Proton"}[name]
+    found = re.search(r"\b(google|gmail|icloud|apple|yahoo)\b", said, re.I)
+    return {"google": "Google", "gmail": "Google", "icloud": "iCloud", "apple": "Apple", "yahoo": "Yahoo"}[found[1].casefold()] if found else ""
+
+
+def _pick(connector, said, ctx):
+    """The calendars he means, or what to tell him instead. A calendar he named is never quietly swapped for his own."""
+    if not said:
+        rows = [row for row in calendars.listed(connector) if row["on"]]
+        return rows, "" if rows else "All your calendars are switched off for me. You can switch them on in Settings, under “Email and calendar”."
+    rows = calendars.everything(connector)
+    can = _together([calendars.called(row) for row in rows if row["on"] and not row.get("unlisted")][:6])
+    found = calendars.find(rows, said)
+    if not found:
+        unlisted = any(row.get("unlisted") for row in rows)
+        if elsewhere := _unconnected(said):
+            return [], f"Your {elsewhere} calendar isn’t connected to me, so I haven’t looked there. I can look in {can}." if can else f"Your {elsewhere} calendar isn’t connected to me."
+        if unlisted:
+            return [], "I couldn’t get the list of your calendars from Microsoft just now, so I haven’t looked in that one. Please ask me again in a minute."
+        said = re.sub(r"(?i)^(?:my|the)\s+|\s*calendars?$", "", mailtext.clean(said, 60)).strip()
+        more = "" if any(connector.may_read_shared(box) for box in connector.calendar_accounts()) else " If somebody shares it with you: " + _tick_shared(connector, ctx)
+        return [], f"I don’t see a calendar called “{said}” in your Outlook. " + (f"I can look in {can}." if can else "") + more
+    if any(row["on"] for row in found):
+        return [row for row in found if row["on"]], ""
+    row = found[0]
+    if row["shared"] and not connector.may_read_shared(row["mailbox"]):
+        return [], _tick_shared(connector, ctx)
+    name = calendars.called(row)
+    return [], f"{name[0].upper() + name[1:]} is switched off for me. You can switch it on in Settings, under “Email and calendar”."
+
+
+def _tick_shared(connector, ctx) -> str:
+    try:                                       # so that "open that setting" opens the right card
+        ctx.w.store.enqueue_desktop_request(f"shared-calendars:{datetime.now():%Y%m%d%H%M%S%f}", "blocked_setting", {"card": "microsoft"})
+    except AttributeError:
+        pass
+    return ASKED_SHARED if connector.standing("calendar_shared") in ("asking", "refused") else TICK_SHARED
+
+
 def run_calendar(job_id, params, ctx):
-    when, want = _text(params, "when", 40), str(params.get("want", "list")).casefold()
+    when, want = _text(params, "when", 40).casefold(), str(params.get("want", "list")).casefold()
     which = _text(params, "which") if "which" in params else ""
+    named = _text(params, "calendar", 80) if "calendar" in params else ""
     connector, mailbox, problem = _mailbox(ctx, "calendar_read", "calendar_write")
     if problem or not mailbox:
         return _said(job_id, CALENDAR_KIND, problem or TICK_CALENDAR)
     now = datetime.now(LOCAL)
-    start, end = window(when or ("today" if want == "list" else ""), now)
+    when = when or ("today" if want == "list" else "")
+    start, end = window(when, now)
     if want in ("next", "join") or start is None:
         start, end = now - timedelta(minutes=30 if want == "join" else 0), now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=8)
+        when = ""
+    words = [w for w in re.findall(r"\w+", which.casefold()) if w not in ("next", "the", "my", "meeting", "link", "zoom", "teams", "call", "one")]
     ctx.step("Looking at your calendar")
-    try:
-        found = events(connector, mailbox, start, end)
-    except SignInRequired:
-        return _said(job_id, CALENDAR_KIND, TICK_CALENDAR)
-    except ConnectionProblem as exc:
-        raise JobError(str(exc)) from None
+    rows, instead = _pick(connector, named, ctx)
+    if instead:
+        return _said(job_id, CALENDAR_KIND, instead, events=[])
+    if not named and (want == "next" or (want == "join" and not words)):
+        rows = [row for row in rows if not row["shared"]] or rows          # "my next meeting" is his, not somebody else's
+    got = calendars.gather(connector, rows, start, end)
+    if got.events is None:
+        if isinstance(got.problem, SignInRequired):
+            return _said(job_id, CALENDAR_KIND, ASKED_SHARED if all(row["shared"] for row in rows) else TICK_CALENDAR)
+        raise JobError(f"I couldn’t read {_together([calendars.called(row) for row in got.failed][:4])}. {got.problem}")
+    found = events(got.events)
+    read = [row for row in rows if row not in got.failed]
+    where, time_ = _where(read), period(when, start)
+    but = f"I couldn’t read {_together([calendars.called(row) for row in got.failed][:4])} just now, so there may be more." if got.failed else ""
     if want in ("next", "join"):
         found = [e for e in found if e["ends"] > now.timestamp() and e["at"]]
     if want == "join":
-        words = [w for w in re.findall(r"\w+", which.casefold()) if w not in ("next", "the", "my", "meeting", "link", "zoom", "teams", "call", "one")]
-        found = [e for e in found if e["link"] and all(w in e["subject"].casefold() for w in words)][:1]
+        found = sorted((e for e in found if e["link"] and all(w in e["subject"].casefold() for w in words)), key=lambda e: not e["own"])[:1]
         if not found:
-            return _said(job_id, CALENDAR_KIND, "I can’t find a meeting with a link to join in the coming week.", "completed", events=[])
+            return _said(job_id, CALENDAR_KIND, " ".join(filter(None, [f"I can’t find a meeting with a link to join in {where} in the coming week.", but])), "completed", events=[])
         ctx.step("Opening the meeting")
         if ctx.simulated:
             return _said(job_id, CALENDAR_KIND, "This is practice, so nothing opens.", "completed", events=found)
@@ -203,5 +291,14 @@ def run_calendar(job_id, params, ctx):
                      events=found, opened=True)
     if want == "next":
         found = found[:1]
+    if len(rows) == 1:
+        found = [e | {"calendar": ""} for e in found]            # the answer already begins with its name
     count = len(found)
-    return _said(job_id, CALENDAR_KIND, f"{count} appointment{'' if count == 1 else 's'} found.", "completed", events=found[:20], want=want, when=when)
+    if not count and got.failed:
+        said = f"I found nothing in {where} for {time_}, but {but}"
+    elif not count:
+        said = f"There’s nothing in {where} for {time_}."
+    else:
+        said = f"{count} appointment{'' if count == 1 else 's'} in {where} for {time_}." + (" " + but if but else "")
+    return _said(job_id, CALENDAR_KIND, said, "completed", events=found[:20], want=want, when=when, but=but, count=count,
+                 lead=f"In {where}" + ("" if want == "next" else ", in the coming week" if time_ == "the coming week" else f", {time_}"))

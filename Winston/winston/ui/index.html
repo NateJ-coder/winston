@@ -65,6 +65,22 @@
         </div>
         <p class="muted" data-m365-status role="status"></p>
       </div>
+      <section id="calendars" hidden>
+        <h3>Which calendars I read</h3>
+        <p class="muted" id="calendarAbout"></p>
+        <div id="calendarRows"></div>
+        <details id="calendarAdd" hidden>
+          <summary>A shared calendar isn’t in this list</summary>
+          <form id="calendarForm" autocomplete="off">
+            <p class="muted">Some calendars that were shared inside Outlook only don’t show here. Type the email address of the person or room it belongs to.</p>
+            <div class="row">
+              <input type="email" id="calendarAddress" placeholder="name@example.com" aria-label="Whose calendar" autocomplete="off">
+              <button class="button secondary" type="submit">Add</button>
+            </div>
+          </form>
+        </details>
+        <p class="muted" id="calendarSaid" role="status"></p>
+      </section>
       <section id="otherMail">
         <h3>Other mailboxes</h3>
         <p class="muted">For a mailbox that isn’t with Microsoft. You type its password yourself. Windows locks it to your account on this PC, and it goes nowhere else.</p>

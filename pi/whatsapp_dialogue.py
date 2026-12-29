@@ -53,8 +53,9 @@ OPERATOR = [
          when="'today', 'this morning', 'this afternoon', 'yesterday', 'this week' or 'any'", unread="'yes' for unread email only, otherwise 'no'",
          want="'latest' for the one newest email, 'list' for several, 'thread' for a summary of the whole conversation",
          mailbox="'main' for his usual Microsoft mailbox. 'fuzio' only when he names the fuzio.co.za or admin mailbox, 'proton' only when he names Proton or stsec"),
-    tool("read_calendar", "Look at his own calendar: what is on today, tomorrow or this week, or when his next meeting is. Only reads.",
-         when="'today', 'tomorrow', 'this week', 'next week' or 'any'", want="'list' for the appointments in that time, 'next' for his next meeting"),
+    tool("read_calendar", "Look at his calendars, his own and those shared with him: what is on today, tomorrow or this week, or when his next meeting is. Only reads.",
+         when="'today', 'tomorrow', 'this week', 'next week' or 'any'", want="'list' for the appointments in that time, 'next' for his next meeting",
+         calendar="'all', unless he names a calendar or whose it is: then only that name, as he said it, like 'Maintenance', 'Zerilda' or 'Proton'"),
     tool("look_at_screen", "Look once at what is showing on his PC screen, when he asks what is on his screen or wants something on it read, checked or explained. "
          "One picture, taken only after he says yes on his PC. Never say you can't see his screen: use this.",
          question="What he wants to know about what is showing, complete"),

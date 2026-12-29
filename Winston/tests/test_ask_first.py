@@ -21,7 +21,7 @@ ARGS = {"look_at_screen": ("what is on my screen", {"question": "What does this 
         "change_preference": ("please make your cards bigger", {"request": "make your cards bigger"}),
         "search_files": ("find the levy statement", {"query": "levy statement"}),
         "read_email": ("read my latest email", {"sender": "anyone", "subject": "any", "when": "any", "unread": "no", "want": "latest", "mailbox": "main"}),
-        "read_calendar": ("what is on today", {"when": "today", "want": "list"}),
+        "read_calendar": ("what is on today", {"when": "today", "want": "list", "calendar": "all"}),
         "open_meeting_link": ("open my next meeting", {"which": "next"}),
         "write_email": ("draft an email to Bob saying hello", {"to": "Bob", "subject": "Hello", "message": "Hello"}),
         "prepare_azores_draft": ("draft the Azores report for 2022", {"year": "2022"}),
@@ -69,7 +69,7 @@ class AskFirst(unittest.TestCase):
 
     def look(self):
         said = self.say(*ARGS["look_at_screen"][:1], "look_at_screen", ARGS["look_at_screen"][1])
-        self.assertEqual(said, "I’ll take one look at your screen. Say yes on your PC first.")
+        self.assertEqual(said, "I’ll take one look at your screen. If your PC asks first, say yes there.")
         card, = self.poll()["approvals"]
         self.assertEqual((card["tool"], card["action"]["inputs"]["question"]), ("screen_observe", "What does this error mean?"))
         return card
@@ -114,7 +114,7 @@ class AskFirst(unittest.TestCase):
         self.assertIn("I didn’t get your yes on your PC in time, so I didn’t look at your screen.", self.heard())
         self.assertFalse(self.gate.handle({"op": "approval_confirm", "id": card["id"]})["ok"], "a late yes starts nothing")
         self.assertEqual((self.heard(), self.alerts()), ("", []))
-        self.assertIn("Say yes on your PC first", self.say("look at my screen", "look_at_screen", ARGS["look_at_screen"][1]))
+        self.assertIn("say yes there", self.say("look at my screen", "look_at_screen", ARGS["look_at_screen"][1]))
 
     def test_pc_away_before_and_after_asking(self):
         with patch.object(self.g, "_pc_away", return_value=True):

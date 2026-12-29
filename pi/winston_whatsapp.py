@@ -736,6 +736,12 @@ class WhatsappGateway:
         elif name in ("read_calendar", "open_meeting_link"):
             kind, label = "calendar", "look at your calendar"
             params = {"want": "join", "which": args["which"][:120]} if name == "open_meeting_link" else {"when": args["when"][:40], "want": args["want"][:40]}
+            asked = str(args.get("calendar") or "all").strip()
+            if asked.casefold() in ("", "all", "any", "every", "his"):           # one he named is never answered from another
+                other = re.search(r"(?i)\b(proton|fuzio|google|gmail|icloud)\b[^.?!]*\bcalend[ae]r", item["body"])
+                asked = other[1] if other else ""
+            if asked and name == "read_calendar":
+                params["calendar"] = asked[:80]
         elif name == "look_at_screen":
             kind, label = "screen_observe", "look at your screen"
             params = {"question": args["question"][:900]}
@@ -1346,19 +1352,24 @@ class WhatsappGateway:
     @staticmethod
     def _agenda(events, result, spoken):
         """His appointments, said by this program from the calendar's own fields. A link is shown in writing and only offered aloud."""
-        def one(e, day=True):
-            text = (f"{e.get('day')}, " if day else "") + (f"{e.get('at')} to {e.get('until')}" if e.get("at") else "all day") + f": {str(e.get('subject'))[:100]}"
+        def one(e, day=True, begin="In"):
+            text = (f"{begin} {str(e['calendar'])[:80]}, " if e.get("calendar") else "") + (f"{e.get('day')}, " if day else "") + (f"{e.get('at')} to {e.get('until')}" if e.get("at") else "all day") + f": {str(e.get('subject'))[:100]}"
             if e.get("where"):
                 text += f" at {str(e['where'])[:60]}"
             if e.get("link"):
                 text += f" ({e.get('service') or 'online'} meeting" + ("" if spoken else f": {e['link']}") + ")"
             return text
+        lead = str(result.get("lead") or "")[:200]                     # which calendar, and which day: "In your Section Alts calendar, today"
         if result.get("want") == "next":
-            answer = "Your next meeting is " + one(events[0]) + "."
+            answer = (lead + ", your" if lead else "Your") + " next meeting is " + one(events[0], begin="in") + "."
         else:
             days = list(dict.fromkeys(e.get("day") for e in events))
-            answer = f"You have {len(events)} appointment{'' if len(events) == 1 else 's'}" + (f" on {days[0]}" if len(days) == 1 else "") + ". " + (
-                " ".join(one(e, day=len(days) > 1) + "." for e in events[:8])) + (f" And {len(events) - 8} more." if len(events) > 8 else "")
+            many = max(len(events), result["count"] if type(result.get("count")) is int else 0)
+            number = f"{many} appointment{'' if many == 1 else 's'}"
+            answer = (f"{lead}: {number}. " if lead else f"You have {number}" + (f" on {days[0]}" if len(days) == 1 else "") + ". ") + (
+                " ".join(one(e, day=len(days) > 1) + "." for e in events[:8])) + (f" And {many - 8} more." if many > 8 else "")
+        if result.get("but"):
+            answer += " " + str(result["but"])[:300]
         if any(e.get("link") for e in events[:8]):
             answer += " Say “open the meeting link” and I’ll open it on your PC."
         return answer[:1400]
