@@ -144,10 +144,18 @@ class FindAndSend(real.RealFiles):
             order = [rel for _, rel in fileindex._his_first(disk, fileindex.DEFAULT_EXCLUDED, True, None)]
         self.assertTrue(order[0].startswith("home/Documents/"), order)
         self.assertTrue(order[1].startswith("home/OneDrive"), order)
-        with patch.object(fileindex, "roots", return_value={"d": str(disk)}):
+        with patch.object(fileindex, "roots", return_value={"d": str(disk)}), patch.object(finder.winsearch, "name_hits", return_value=None):
             found = finder.live("gate motor quote")
         self.assertEqual({c["path"].split("/")[0] for c in found}, {"Windows", "home"})
         self.assertFalse([c for c in found if "AppData" in c["path"]])
+
+    def test_windows_own_list_is_asked_first_and_can_be_wrong_or_missing(self):
+        real_one, gone = self.work / "Practice note.pdf", self.work / "Practice note old.pdf"
+        for hits in ([str(real_one), str(gone)], [], None):
+            with self.subTest(hits), patch.object(finder.winsearch, "name_hits", return_value=hits):
+                found = [c["path"] for c in finder.live("practice note")]
+                self.assertIn("Practice note.pdf", found)
+                self.assertFalse([p for p in found if "old" in p or "AppData" in p], found)
 
     def test_nate_is_nathan(self):
         os.remove(writemail._book_file())

@@ -8,6 +8,7 @@ source of page/cell locations.
 from __future__ import annotations
 
 import os
+import re
 import threading
 import time
 from contextlib import contextmanager
@@ -168,6 +169,18 @@ def indexed_files(root: Path):
     rows = _query("coverage", f"SELECT System.ItemPathDisplay FROM SystemIndex "
                               f"WHERE SCOPE='{_q(_scope(root))}' AND ({ext})")
     return None if rows is None else {str(Path(r[0])) for r in rows}
+
+
+def name_hits(place: Path, starts: list[str], limit: int = 200):
+    """Files under `place` whose own name has a word starting with each of `starts`, newest first. None when Windows can't say.
+    On his PC this took a tenth of a second over 400,000 files (29 December)."""
+    starts = [s for s in starts if re.fullmatch(r"[^\W_]+", s)]
+    if not starts:
+        return None
+    words = " AND ".join(f'"{s}*"' for s in starts)
+    rows = _query("name_hits", f"SELECT TOP {int(limit)} System.ItemPathDisplay FROM SystemIndex WHERE SCOPE='{_q(_scope(place))}' "
+                               f"AND CONTAINS(System.FileName,'{_q(words)}') ORDER BY System.DateModified DESC")
+    return None if rows is None else [r[0] for r in rows if r[0]]
 
 
 def fulltext_hits(root: Path, terms: list[str], limit: int | None = None):
