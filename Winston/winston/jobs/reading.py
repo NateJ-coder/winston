@@ -91,7 +91,7 @@ def run_mail(job_id, params, ctx):
         return _said(job_id, MAIL_KIND, TICK_MAIL)
     except ConnectionProblem as exc:
         raise JobError(str(exc)) from None
-    return _read(job_id, found, "your inbox", unread, sender, subject, when, thread)
+    return _read(job_id, found, "your inbox", unread, sender, subject, when, thread, f"the inbox of {mailbox}")
 
 
 def _other(job_id, ctx, wanted, since, until, unread, sender, subject, want, when):
@@ -115,7 +115,8 @@ def _other(job_id, ctx, wanted, since, until, unread, sender, subject, want, whe
     return _read(job_id, found, box["address"], unread, sender, subject, when, False)
 
 
-def _read(job_id, found, where, unread, sender, subject, when, thread):
+def _read(job_id, found, where, unread, sender, subject, when, thread, looked_in=""):
+    looked_in = looked_in or f"the inbox of {where}"                 # kept with the answer, for "which mailbox was that?"
     emails = mailtext.shorten(found)
     for item in emails:                    # a time he can read, in his own time zone
         try:
@@ -125,9 +126,9 @@ def _read(job_id, found, where, unread, sender, subject, when, thread):
     listed = [{key: item[key] for key in ("from", "at", "subject")} for item in emails]       # all that is kept
     if not emails:
         asked = " ".join(filter(None, ["unread" if unread else "", f"from {sender}" if sender else "", f"about {subject}" if subject else "", when]))
-        return _said(job_id, MAIL_KIND, f"I found no emails {asked}".rstrip() + f" in {where}.", "completed", count=0, emails=[])
+        return _said(job_id, MAIL_KIND, f"I found no emails {asked}".rstrip() + f" in {where}.", "completed", count=0, emails=[], looked_in=looked_in)
     count = len(emails)
-    answer = _said(job_id, MAIL_KIND, f"Read {count} email{'' if count == 1 else 's'} from {where}.", "completed", count=count, emails=listed,
+    answer = _said(job_id, MAIL_KIND, f"Read {count} email{'' if count == 1 else 's'} from {where}.", "completed", count=count, emails=listed, looked_in=looked_in,
                    thread=thread)
     answer["_carry"] = {"emails": emails}          # their words: sent to the desk unit once, never stored (worker._execute)
     return answer
@@ -276,19 +277,22 @@ def run_calendar(job_id, params, ctx):
     read = [row for row in rows if row not in got.failed]
     where, time_ = _where(read), period(when, start)
     but = f"I couldn’t read {_together([calendars.called(row) for row in got.failed][:4])} just now, so there may be more." if got.failed else ""
+    # Kept with the answer, for "which calendar did you get that from?": what was really read, and what wasn't.
+    looked_in = (_together([calendars.called(row) + (f" ({row['address']})" if row["main"] else "") for row in read])
+                 + (f"; not {_together([calendars.called(row) for row in got.failed][:4])}, which couldn’t be read" if got.failed else ""))[:200]
     if want in ("next", "join"):
         found = [e for e in found if e["ends"] > now.timestamp() and e["at"]]
     if want == "join":
         found = sorted((e for e in found if e["link"] and all(w in e["subject"].casefold() for w in words)), key=lambda e: not e["own"])[:1]
         if not found:
-            return _said(job_id, CALENDAR_KIND, " ".join(filter(None, [f"I can’t find a meeting with a link to join in {where} in the coming week.", but])), "completed", events=[])
+            return _said(job_id, CALENDAR_KIND, " ".join(filter(None, [f"I can’t find a meeting with a link to join in {where} in the coming week.", but])), "completed", events=[], looked_in=looked_in)
         ctx.step("Opening the meeting")
         if ctx.simulated:
             return _said(job_id, CALENDAR_KIND, "This is practice, so nothing opens.", "completed", events=found)
         if not safe_link(found[0]["link"]) or not webbrowser.open(found[0]["link"]):
             raise JobError("I couldn’t open the meeting link on your PC.")
         return _said(job_id, CALENDAR_KIND, f"I’ve opened the {found[0]['service']} link for “{found[0]['subject']}” on your PC.", "completed",
-                     events=found, opened=True)
+                     events=found, opened=True, looked_in=looked_in)
     if want == "next":
         found = found[:1]
     if len(rows) == 1:
@@ -300,5 +304,5 @@ def run_calendar(job_id, params, ctx):
         said = f"There’s nothing in {where} for {time_}."
     else:
         said = f"{count} appointment{'' if count == 1 else 's'} in {where} for {time_}." + (" " + but if but else "")
-    return _said(job_id, CALENDAR_KIND, said, "completed", events=found[:20], want=want, when=when, but=but, count=count,
+    return _said(job_id, CALENDAR_KIND, said, "completed", events=found[:20], want=want, when=when, but=but, count=count, looked_in=looked_in,
                  lead=f"In {where}" + ("" if want == "next" else ", in the coming week" if time_ == "the coming week" else f", {time_}"))

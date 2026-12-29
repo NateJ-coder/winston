@@ -26,7 +26,7 @@ ARGS = {"look_at_screen": ("what is on my screen", {"question": "What does this 
         "write_email": ("draft an email to Bob saying hello", {"to": "Bob", "subject": "Hello", "message": "Hello"}),
         "prepare_azores_draft": ("draft the Azores report for 2022", {"year": "2022"}),
         "check_pc": ("is my wifi all right", {"what": "wifi"})}
-OTHER = {"get_status", "get_help", "get_results", "look_up_online", "work_it_out", "keep_that_tool", "send_last_draft"}      # these submit nothing that waits
+OTHER = {"about_last_answer", "get_status", "get_help", "get_results", "look_up_online", "work_it_out", "keep_that_tool", "send_last_draft"}      # these submit nothing that waits
 
 
 class AskFirst(unittest.TestCase):

@@ -111,6 +111,7 @@ class Reading(unittest.TestCase):
         self.assertEqual(email["text"], "Hi Craige,\n\nThe plumber quoted R4 500 for the geyser at Genesis.")       # no signature, no quoted history
         self.assertRegex(email["at"], r"^\w{3} \d\d \w{3} 09:30$")                                                 # Johannesburg time
         self.assertEqual(out["job_status"], "completed")
+        self.assertEqual(out["summary"]["looked_in"], "the inbox of " + ME)
 
     def test_today_unread_subject_and_thread(self):
         subjects = lambda out: [e["subject"] for e in out["_carry"]["emails"]]

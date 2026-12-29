@@ -139,6 +139,8 @@ class WhatsappStore:
             db.execute("CREATE TABLE IF NOT EXISTS desk_lines (sid TEXT PRIMARY KEY, him INTEGER NOT NULL)")      # whether it was his voice
             # When an email or invitation was read to him, and who and what it was about. Never what it said.
             db.execute("CREATE TABLE IF NOT EXISTS mail_reads (sender TEXT NOT NULL, role TEXT NOT NULL, at REAL NOT NULL, note TEXT NOT NULL)")
+            # What Winston did and told him, so a question about it is answered from here instead of by doing it again. Kept for a day.
+            db.execute("CREATE TABLE IF NOT EXISTS records (sender TEXT NOT NULL, role TEXT NOT NULL, at REAL NOT NULL, note TEXT NOT NULL, detail TEXT NOT NULL, others INTEGER NOT NULL)")
             # Requests that wait for his yes on the PC. They become a job, and are tracked like any other, only when he gives it.
             db.execute("""CREATE TABLE IF NOT EXISTS awaiting_yes (approval TEXT PRIMARY KEY, sender TEXT NOT NULL, role TEXT NOT NULL,
                           label TEXT NOT NULL, asked REAL NOT NULL)""")
@@ -460,8 +462,10 @@ class WhatsappGateway:
                 WHERE recipient=? AND role=? AND event='command_reply' AND created>?
                 AND state IN ('sent','submitted','delivered','read')
                 UNION ALL SELECT 'assistant',note,at FROM mail_reads WHERE sender=? AND role=? AND at>?
-                ) ORDER BY created DESC LIMIT 8""",
-                (item["sender"], item["role"], since, item["sender"], item["role"], since, item["sender"], item["role"], since)).fetchall()
+                UNION ALL SELECT 'assistant',note,at FROM records WHERE sender=? AND role=? AND at>?
+                ) ORDER BY created DESC LIMIT 12""", (item["sender"], item["role"], since) * 4).fetchall()
+            records = db.execute("SELECT at,detail,others FROM records WHERE sender=? AND role=? AND at>? ORDER BY at DESC LIMIT 3",
+                                 (item["sender"], item["role"], since)).fetchall()
         if self.mishears and item["sender"] == DESK:
             self.dialogue.mishears = self.mishears
         self.dialogue.manner = self._preferences().get("manner_prompt", "")
@@ -472,6 +476,10 @@ class WhatsappGateway:
         try:
             plan = plan or self.dialogue.plan(item["role"], [(r[0], r[1]) for r in reversed(history)], body, **({"spoken": True} if item["sender"] == DESK else {}),
                                               **({"walk": walk} if (walk := self.fallback.walking(item["sender"])) else {}))
+            if plan[0] == "about_last_answer":
+                plan = ("followed_up", {"text": self.dialogue.follow_up(plan[1]["question"], body, [(r[0], r[1]) for r in reversed(history)], [r["detail"] for r in records],
+                                                                        spoken=item["sender"] == DESK), "others": any(r["others"] for r in records)}
+                        ) if records else ("reply", {"text": "I don't have a record of what that's about. What would you like me to look at?"})
         except (OSError, ValueError, KeyError, TypeError, TimeoutError) as error:
             print("WhatsApp dialogue unavailable:", type(error).__name__, getattr(error, "code", ""), flush=True)
             plan = (None if self.local_first else self._local_plan(item, body, before)) or ("offline", {})
@@ -662,6 +670,11 @@ class WhatsappGateway:
                         "an unsent Azores Unit 3 draft. You review sends in Winston on your PC.")
             return knowledge_module().explain(topic, RELEASE_TOOLS, channel="whatsapp", role=item["role"])["answer"]
         if name == "reply":
+            return args["text"]
+        if name == "followed_up":                 # Winston's own step, never one the model can name: the answer was made without any tools
+            if args["others"]:                    # it may repeat other people's words, so it counts as reading to him
+                db.execute("INSERT INTO mail_reads(sender,role,at,note) VALUES(?,?,?,?)", (item["sender"], item["role"], time.time(),
+                                                                                         "[Winston read him more about what he was told before.]"))
             return args["text"]
         if name == "get_results" and item["role"] == "operator":
             if not conversation or not conversation["job_id"]:
@@ -1033,9 +1046,35 @@ class WhatsappGateway:
                 )
             db.execute("UPDATE inbound SET state='done' WHERE sid=?", (item["sid"],))
             db.execute("DELETE FROM dialogue_plans WHERE sid=?", (item["sid"],))
-            self._queue_reply(db, item["sender"], item["role"], reply,
-                              "opt_out_ack" if force_reply else "command_reply", force=force_reply)
+            # An answer about something he was told may repeat other people's words, so it stays out of what the next plan is made from.
+            self._queue_reply(db, item["sender"], item["role"], reply, "opt_out_ack" if force_reply else
+                              "job_completed" if planned_sid == item["sid"] and plan and plan[0] == "followed_up" else "command_reply", force=force_reply)
             return True
+
+    WHERE = {"calendar": "the main calendar of the Microsoft mailbox connected on his PC. No shared or other calendars were checked",
+             "screen_observe": "one picture of his PC's screen, taken when he said yes",
+             "doc_search": "the documents folder on his PC", "filepath_search": "the file index on his PC", "pc_check": "his PC itself",
+             "lookup": "the public web"}
+
+    def _record(self, db, sender, role, kind, asked, state, told, where="", others=True):
+        """Keep what was asked, where Winston looked, how it ended and what he said. The short note that goes with later messages
+        has only Winston's own words in it; the rest is used only by follow_up, which carries no tools."""
+        at, what = time.time(), {"outlook_read": "email look", "calendar": "calendar look", "screen_observe": "look at his screen", "lookup": "web search"}.get(kind, kind.replace("_", " "))
+        where = where or self.WHERE.get(kind, "")
+        clock = time.strftime("%H:%M", time.localtime(at))
+        note = f"[Winston's record: {what}, {state} at {clock}, and he was told the result.]"
+        detail = f"What: {what}\nHe asked for: {asked[:500]}\nWhere: {where or 'not recorded'}\nWhen: {clock}\nEnded: {state}\nWhat he was told: {told[:2500]}"
+        db.execute("INSERT INTO records(sender,role,at,note,detail,others) VALUES(?,?,?,?,?,?)", (sender, role, at, note, detail, int(others)))
+        db.execute("DELETE FROM records WHERE at<?", (at - 86400,))
+
+    def _record_job(self, db, conversation, message):
+        job = self._job(conversation)
+        if not job:
+            return
+        params = {k: v for k, v in (job.get("params") or {}).items() if not k.startswith("_") and v not in ("", None, [])}
+        mailbox = {"fuzio": "the inbox of the fuzio.co.za mailbox", "proton": "the inbox of the Proton mailbox"}.get(str(params.get("mailbox")), "the inbox of the main Microsoft mailbox connected on his PC")
+        where = str((job.get("result") or {}).get("looked_in") or "")[:200] or (mailbox if job["kind"] == "outlook_read" else "")
+        self._record(db, conversation["sender"], conversation["role"], job["kind"], json.dumps(params, ensure_ascii=False), job["state"], message, where)
 
     @staticmethod
     def _search_result(status):
@@ -1076,6 +1115,7 @@ class WhatsappGateway:
         with self.store.connect() as db:
             if db.execute("UPDATE lookups SET state='done' WHERE sid=? AND state='running'", (row["sid"],)).rowcount:      # he may have stopped it
                 self._queue_reply(db, row["sender"], row["role"], reply)
+                self._record(db, row["sender"], row["role"], "lookup", row["question"], "completed", reply)
 
     # ---- tools he makes himself (winston_workshop.py)
     def _ask_claude(self, payload):
@@ -1310,6 +1350,7 @@ class WhatsappGateway:
                             "a PC job failed or was rejected",
                         )
                     self._queue_reply(db, conversation["sender"], conversation["role"], message, "job_completed")
+                    self._record_job(db, conversation, message)
         for conversation, asked, wrong in retry:
             self.fallback.add(conversation["sender"], conversation["role"], minimize("He asked for the " + asked), minimize(wrong))
         return len(completed)
@@ -1659,7 +1700,7 @@ def main():
     dialogue = None
     if key:
         from whatsapp_dialogue import Dialogue
-        dialogue = Dialogue(key, os.environ.get("WINSTON_WHATSAPP_MODEL", "claude-haiku-4-5-20251001"))
+        dialogue = Dialogue(key, os.environ.get("WINSTON_WHATSAPP_MODEL", "claude-sonnet-5-6"))
     gateway = WhatsappGateway(
         state_dir=args.state_dir, private_dir=args.private_dir, contact_file=args.contacts,
         public_base_url=public_url, auth_token=auth, sender=sender,

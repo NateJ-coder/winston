@@ -100,6 +100,12 @@ class Desk(unittest.TestCase):
         self.assertEqual(self.cards, [], "looking in a calendar asks nothing")
         return self.said[-1]
 
+    def record(self):
+        """What Winston can tell him when he asks "which calendar was that from?": taken from the job's own report."""
+        with self.g.store.connect() as db:
+            detail = db.execute("SELECT detail FROM records ORDER BY at DESC LIMIT 1").fetchone()[0]
+        return detail.split("Where: ")[1].split("\n")[0]
+
     def test_his_own_calendar_is_named(self):
         self.tick("calendar_read")
         self.put("c-main", event("Trustees", 0, 14, location={"displayName": "Boardroom"}), event("Bank", 0, 9), event("Lunch", 0, 12))
@@ -124,6 +130,7 @@ class Desk(unittest.TestCase):
         self.assertEqual(said, "In your Section Alts calendar and the 2 shared ones, today: 5 appointments. In the Maintenance calendar, 08:00 to 09:00: Geyser at Genesis. "
                                "In Zerilda Hattingh’s calendar, 09:00 to 10:00: busy. 10:00 to 11:00: Trustees. In the Maintenance calendar, 15:00 to 16:00: Lift service. "
                                "In Zerilda Hattingh’s calendar, 16:00 to 17:00: Leave form.")
+        self.assertEqual(self.record(), f"your Section Alts calendar ({ME}), the Maintenance calendar and Zerilda Hattingh’s calendar")
         kept = json.dumps([self.worker.store.get(j["id"]) for j in desk.wj.list_jobs(desk.STATE, desk.DEVICE)], default=str)
         self.assertNotIn("Dentist", kept + said)
         self.assertNotIn("Naidoo", kept)
@@ -133,6 +140,7 @@ class Desk(unittest.TestCase):
         self.microsoft.broken = {"c-mnt"}
         self.assertEqual(self.ask(), "In your Section Alts calendar and Zerilda Hattingh’s calendar, today: 1 appointment. 10:00 to 11:00: Trustees. "
                                      "I couldn’t read the Maintenance calendar just now, so there may be more.")
+        self.assertEqual(self.record(), f"your Section Alts calendar ({ME}) and Zerilda Hattingh’s calendar; not the Maintenance calendar, which couldn’t be read")
         self.put("c-main")
         self.assertEqual(self.ask(), "I found nothing in your Section Alts calendar and Zerilda Hattingh’s calendar for today, but I couldn’t read the Maintenance calendar just now, so there may be more.")
         self.microsoft.broken = {"list"}
