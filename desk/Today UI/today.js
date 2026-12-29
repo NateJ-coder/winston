@@ -316,7 +316,22 @@ function liveSays() {
   if (missed) return [h("p", {}, `I asked about “${missed.title}” but the time ran out, so I didn't do it. Ask me again if you still want it.`), hide("missed." + missed.id, "All right")];
   if (day.calendar.state === "problem") return [h("p", {}, "I couldn't read your calendar just now. I'll try again.")];
   if (day.calendar.state === "off" && !keep.get("calendar")) return [h("p", {}, "Shall I show your appointments here? I need you to sign in to Microsoft once."), settings("Open Settings"), hide("calendar", "Not now")];
-  return [];
+  return signingIn(hide);
+}
+/** Signing in to Winston: how long it lasts, or the offer, only when his face is known so that it would do something. */
+function signingIn(hide) {
+  const now = day.signin;
+  if (!now) return [];
+  if (now.on) return [h("p", {}, now.camera ? `You're signed in until ${now.until}, but my camera can't see you just now, so I still ask.` : `You're signed in until ${now.until}. I won't ask about everyday things while I can see it's you.`),
+    button("Sign out", async () => { await api("signin-end").catch(() => {}); await load(true); tell("You're signed out. I'll ask each time."); }, "link")];
+  if (now.camera || keep.get("signin") === day.brief.date) return [];
+  const go = button("Sign in", async () => {
+    go.disabled = true;
+    tell("Windows is asking for your fingerprint or PIN.");
+    try { const done = await api("signin-begin"); await load(true); tell(`You're signed in until ${done.until}.`); } catch (error) { go.disabled = false; tell(error.message); }
+  }, "link");
+  return [h("p", {}, "Sign in once, and for five hours I won't ask about everyday things while I can see it's you."), go,
+    button("Not today", () => { keep.set("signin", day.brief.date); draw(); }, "link")];
 }
 
 /** The only thing allowed to interrupt. It leads Today until he answers, and stays in sight on the other pages. */

@@ -137,6 +137,7 @@ def main(argv=None):
             app.audio.shutdown()
         except CaptureError as exc:
             worker.event(f"Microphone did not stop cleanly: {exc}", "warn")
+        app.signin.end("Winston closed")
         worker.event("Quit requested by user")
         try:
             desktop.stop()

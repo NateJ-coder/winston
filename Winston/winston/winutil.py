@@ -137,6 +137,23 @@ def find_windows(title=WINDOW_TITLE):
     return found
 
 
+def window_titles() -> list:
+    """The titles of the windows that are open and not minimised. Read just before a look at the screen, never kept."""
+    found = []
+    EnumProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def cb(hwnd, _):
+        if user32.IsWindowVisible(hwnd) and not user32.IsIconic(hwnd):
+            buf = ctypes.create_unicode_buffer(400)
+            if user32.GetWindowTextW(hwnd, buf, 400):
+                found.append(buf.value)
+        return True
+
+    if not user32.EnumWindows(EnumProc(cb), 0):
+        raise OSError("the windows can't be listed")
+    return found
+
+
 def focus_window(hwnd):
     SW_RESTORE = 9
     if user32.IsIconic(hwnd):

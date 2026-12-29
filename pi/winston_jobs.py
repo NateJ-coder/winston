@@ -425,8 +425,13 @@ def submit_email(state_dir, device, words, channel, at, *, to="", subject="", me
 
 
 def submit_call(state_dir, device, tool_name, inputs, *, request_id=None,
-                approved=False, approval_version=1):
-    """Submit one registered capability through the controlled, model-facing entry point."""
+                approved=False, approval_version=1, origin=""):
+    """Submit one registered capability through the controlled, model-facing entry point.
+
+    `origin` is "craige" only when the gateway itself established that this is his own request. It is never one of the inputs, so
+    no model, email or document can write it, and it is no permission: his PC decides whether it still asks him."""
+    if origin not in ("", "craige"):
+        raise JobToolError("Unknown origin")
     if tool_name in UNAVAILABLE_TOOLS:
         return {
             "ok": False, "state": "unavailable", "tool": tool_name,
@@ -515,13 +520,14 @@ def submit_call(state_dir, device, tool_name, inputs, *, request_id=None,
         proposal = {
             "id": approval_id, "request_id": request_id, "device": device,
             "tool": tool_name, "kind": spec["kind"], "params": params,
-            "scope_sha256": scope, "state": "pending", "created": time.time(),
+            "scope_sha256": scope, "state": "pending", "created": time.time(), "origin": origin,
             "catalog_version": CATALOG_VERSION,
             "expires_at": time.time() + (60 if tool_name in QUICK else 600),
         }
         created = st.publish_new("approvals", approval_id, proposal)
         existing = st.read("approvals", approval_id)
-        immutable = ("request_id", "device", "tool", "kind", "params", "scope_sha256")
+        immutable = ("request_id", "device", "tool", "kind", "params", "scope_sha256", "origin")
+        existing.setdefault("origin", "")                  # one from before this was written down
         if not created and any(existing.get(k) != proposal.get(k) for k in immutable):
             raise JobToolError(
                 f"Request ID {request_id!r} was already proposed with different inputs"

@@ -4,7 +4,10 @@
     busy            at the PC, but on a call, presenting, or it is a time to be quiet
     away            the PC is locked, or nobody has touched it for a while
 
-No camera is used. What waits while he is away is told once, together, when he is back. Anything private is never said aloud when
+When those signs say "away" and there is something to tell him, the desk camera may take one look, if he switched the camera on
+and taught Winston his face. Seeing him means he is there, for two minutes. Not seeing him means nothing at all: the room can be
+dark or he can be turned away, so the other signs decide as before. It is only ever about where he is. It never signs him in,
+makes a sign-in longer or answers a question. What waits while he is away is told once, together, when he is back. Anything private is never said aloud when
 someone else's voice was just heard, and WhatsApp gets one of a few fixed sentences that are kept on the desk unit, so nothing
 from an email or a document can go out that way.
 """
@@ -20,6 +23,7 @@ import uuid
 from . import paths, preferences, quiet, release
 
 RECENT, OTHERS, MOST_HELD = 5 * 60, 3 * 60, 12
+SEEN, LOOK_AGAIN = 2 * 60, 3 * 60            # how long seeing him counts; the least time between two looks
 
 
 def look() -> tuple:
@@ -38,6 +42,7 @@ class Reach:
         self.app, self.clock, self._look = app, clock, look
         self._presenting = presenting
         self.sign = 0.0                                  # when he last tapped, or was recognised by his voice
+        self.face, self._last_look = 0.0, float("-inf")  # when the camera last saw him, and when it last looked
         self.lock = threading.RLock()
         self.file = paths.data_dir() / "held.json"
         self.last = ""
@@ -73,11 +78,25 @@ class Reach:
             idle, locked = float("inf"), True
         voices = self._voices() if voices is None else voices
         near = max(self.sign, float(voices.get("him") or 0))
-        if (locked or idle > RECENT) and not 0 <= now - near <= RECENT:
+        if (locked or idle > RECENT) and not 0 <= now - near <= RECENT and not 0 <= now - self.face <= SEEN:
             return "away"
         if quiet.reason(self.app.cfg) or self._show():
             return "busy"
         return "desk"
+
+    def _see(self) -> bool:
+        """One look by the desk camera, because there is something to tell him and nothing else says he is there."""
+        now, look = self.clock(), getattr(self.app.worker, "face_check", None)
+        if look is None or 0 <= now - self._last_look < LOOK_AGAIN or self.app.worker.face_ready():
+            return False
+        self._last_look = now
+        try:
+            seen = look() == "match"
+        except Exception:                                # the camera is a help, never a reason not to tell him
+            seen = False
+        if seen:
+            self.face = self.clock()
+        return seen
 
     def _show(self) -> bool:
         if self._presenting is not None:
@@ -93,6 +112,8 @@ class Reach:
         `matters` is for what can't wait until he is back. `minor` is only worth saying while he is there."""
         voices = self._voices()
         state, cfg = self.state(voices), self.app.cfg
+        if state == "away" and not minor and self._see():
+            state = self.state(voices)
         if state == "away":
             if minor:
                 return "dropped"

@@ -110,6 +110,17 @@
     </details>
 
     <h2>Winston</h2>
+    <details class="card" id="signin">
+      <summary>Signing in to me<span class="now" id="signinNow"></span></summary>
+      <p id="signinAbout"></p>
+      <div class="row"><button class="button primary" id="signinBegin" type="button">Sign in for 5 hours</button><button class="button secondary" id="signinEnd" type="button" hidden>Sign out of Winston</button></div>
+      <p class="bad-text" id="signinTrouble" role="status"></p>
+      <h3>What goes ahead while I can see it’s you</h3>
+      <ul class="notes" id="signinGoes"></ul>
+      <h3>What I still ask you each time</h3>
+      <ul class="notes" id="signinAsks"></ul>
+      <p class="muted">You sign in with Windows: your fingerprint, face or PIN. It ends after five hours, or sooner when this PC is locked, asleep or switched off. If I can’t see you, I ask as I do now. No picture is kept.</p>
+    </details>
     <details class="card" id="likes">
       <summary>How you like things<span class="now">My voice, my cards, quiet times</span></summary>
       <p>Change anything here, or tell me what you don’t like. You can say the same to me in Ask Winston.</p>
@@ -212,7 +223,7 @@
       <summary>Recognising your face<span class="now" id="cameraTag"></span></summary>
       <p id="cameraStatus"></p>
       <label class="switch"><input type="checkbox" id="cameraChecks"><span></span>Use my camera to check it’s you</label>
-      <p class="muted">A photo can fool a camera, so your face alone never lets anything important happen. I still ask you first.</p>
+      <p class="muted">It also tells me you’re at your desk when I have something for you. A photo can fool a camera, so your face alone never signs you in and never lets anything important happen.</p>
       <div class="row">
         <button class="button secondary" id="learnFace" type="button">Teach me your face</button>
         <button class="text-button danger" id="deleteFace">Delete my face from Winston</button>

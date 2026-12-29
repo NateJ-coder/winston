@@ -243,6 +243,7 @@ def view(app) -> dict:
         "working": current, "jobs": jobs, "midnight": midnight.timestamp(),
         "link": {"ok": ok, "says": says, "paused": bool(status.get("paused")), "code": status["code"]},
         "folders": bool(cfg["roots"] or fileindex.roots()),
+        "signin": {k: v for k, v in app.signin.view().items() if k in ("on", "until", "camera")} if getattr(app, "signin", None) is not None and not demo else None,
     }
 
 

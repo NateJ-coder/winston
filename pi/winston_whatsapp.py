@@ -22,7 +22,7 @@ from whatsapp_dialogue import minimize
 from winston_jobs import (JobToolError, RELEASE_TOOLS, State, decide_approval, device_last_seen, forget_text, job_status, knowledge_module, submit_call,
                           submit_email, request_stop)
 import winston_maintenance as maintenance
-from whatsapp_dialogue import ACTS, asks_to_sign, his_own_ask, restore
+from whatsapp_dialogue import ACTS, asks_to_sign, his_own_ask, plain_ask, restore
 import winston_brain
 from winston_phone import APP, Phone
 
@@ -467,7 +467,8 @@ class WhatsappGateway:
         self.dialogue.manner = self._preferences().get("manner_prompt", "")
         self.dialogue.about = str(self._preferences().get("about") or "")[:1200]
         before = next((r[1] for r in history if r[0] == "user"), "")
-        plan = self._local_plan(item, body, before) if self.local_first else None
+        plan = plain_ask(body) if item["role"] == "operator" else None
+        plan = plan or (self._local_plan(item, body, before) if self.local_first else None)
         try:
             plan = plan or self.dialogue.plan(item["role"], [(r[0], r[1]) for r in reversed(history)], body, **({"spoken": True} if item["sender"] == DESK else {}),
                                               **({"walk": walk} if (walk := self.fallback.walking(item["sender"])) else {}))
@@ -603,6 +604,8 @@ class WhatsappGateway:
             return ""
         if time.time() - conversation["updated"] > STUCK_SECONDS:
             return ""
+        if conversation["sender"] == DESK:
+            return "I’m still busy with the last thing you asked. Ask me again once you’ve heard my answer."
         return "I’m still tracking your last request. Text status to check it."
 
     def _drop(self, db, sender, job_id):
@@ -668,6 +671,8 @@ class WhatsappGateway:
                 return LOST
             if current["kind"] in ("doc_search", "filepath_search") and current["state"] in ("completed", "partial"):
                 return self._search_result(current)
+            if current["kind"] == "screen_observe" and current["state"] in FINISHED:
+                return "I’ve finished that look. Say “look at my screen” and I’ll take a fresh one."
             return f"Your last {current['kind'].replace('_', ' ')} is {current['state']}."
         if name == "offline":
             # One alert an hour: every message during an outage would otherwise text Nate again.
@@ -787,7 +792,8 @@ class WhatsappGateway:
             if db.execute("SELECT 1 FROM awaiting_yes WHERE sender=? AND label=?", (item["sender"], label)).fetchone():
                 return "I’m still waiting for your yes on your PC."
         try:
-            result = submit_call(str(self.state_dir), self.device, kind, params, request_id="whatsapp-" + item["sid"])
+            result = submit_call(str(self.state_dir), self.device, kind, params, request_id="whatsapp-" + item["sid"],
+                                 origin="craige" if self._his_own(db, item, name) else "")
         except JobToolError:
             alert = self._incident(db, "technical-submit/" + item["sid"], item["sender"],
                                    "a PC request could not be queued")
@@ -795,7 +801,7 @@ class WhatsappGateway:
         if result.get("ok") and result.get("approval_id") and not result.get("job_id"):      # not refused: it waits for his yes
             db.execute("INSERT OR IGNORE INTO awaiting_yes(approval,sender,role,label,asked) VALUES(?,?,?,?,?)",
                        (result["approval_id"], item["sender"], item["role"], label, time.time()))
-            return ("I’ll take one look at your screen. Say yes on your PC first." if kind == "screen_observe"
+            return ("I’ll take one look at your screen. If your PC asks first, say yes there." if kind == "screen_observe"
                     else f"I can {label}. Say yes on your PC first.")
         if not result.get("ok") or not result.get("job_id"):
             alert = self._incident(db, "technical-submit/" + item["sid"], item["sender"],
@@ -809,6 +815,17 @@ class WhatsappGateway:
         if kind in READING:
             return "I’m opening that meeting on your PC." if params.get("want") == "join" else "One moment, I’m looking." if kind == "calendar" else "One moment, I’m fetching that from your inbox."
         return f"I’ve queued the {label} on your PC. I’ll let you know when it finishes."
+
+    @staticmethod
+    def _his_own(db, item, name):
+        """Whether Craige asked for this himself, in words of his own: his WhatsApp number, a line typed at his PC, or a voice the desk
+        unit recognised as his. Always his own plain words, also when nothing was read to him. Anything unsure is not."""
+        if item["role"] != "operator" or not his_own_ask(name, item["body"]):
+            return False
+        if item["sender"] != DESK:
+            return True
+        known = db.execute("SELECT him FROM desk_lines WHERE sid=?", (item["sid"],)).fetchone()
+        return bool(known and known[0])
 
     @staticmethod
     def _saved_reply(label, more=""):

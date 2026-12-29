@@ -13,10 +13,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-from . import APP_VERSION, audio, browserai, day, fileindex, hello, itshim, lookup_desk, lookup_walk, navindex, notebook, ocr, paths, people, practice, preferences, quiet, reaching, screenoverlay, settingshelp, signature, sshtools, touch, updates, winutil
+from . import APP_VERSION, audio, browserai, day, fileindex, hello, itshim, lookup_desk, lookup_walk, navindex, notebook, ocr, paths, people, practice, preferences, quiet, reaching, screenoverlay, settingshelp, signature, signin, sshtools, touch, updates, winutil
 from .fixtures import create_sample_folder
 from .jobs import azores
 from .outlook import Outlook, ConnectionProblem, MAILBOX
+from .transport import TransientError
 
 log = logging.getLogger("winston")
 
@@ -45,6 +46,7 @@ class App:
         self.updates = worker.updates = updates.Updates(self)
         self.hello = hello.Hello()
         self.signature = signature.Signature()
+        self.signin = worker.signin = signin.SignIn(self)
         self.lookup = lookup_desk.Desk()
         self.walks = lookup_walk.Walks(self.lookup, self._claude_key, lambda do, **more: self.worker.desk_tell(do, **more))
 
@@ -219,6 +221,26 @@ class App:
         reply = w.camera("face_verify", timeout=35)
         return keep(reply, "status", "operation", "reason")
 
+    def release(self, approval_id, if_refused="unresolved"):
+        """Give the desk unit a yes from this PC. `if_refused` is what the question goes back to when the desk unit plainly said no."""
+        w = self.worker
+        screenoverlay.answered(approval_id)
+        if not w.store.approve_request(approval_id):
+            return {"error": "That exact approval is no longer pending"}
+        try:
+            reply = w.approve_pending(approval_id)
+        except Exception as exc:
+            # Only a lost connection leaves it open whether the yes arrived.
+            state = "unresolved" if isinstance(exc, TransientError) else if_refused
+            w.store.finish_approval_request(approval_id, state, str(exc))
+            return {
+                "ok": False, "approval_id": approval_id, "state": state,
+                "error": str(exc) + " Winston will reconcile this with the Pi; it is not approved.",
+            }
+        w.store.finish_approval_request(approval_id, "released")
+        w.event(f"Trusted local approval released {approval_id}")
+        return reply
+
     # ---------------------------------------------------------------- status
     def status(self):
         self.window_seen = time.time()
@@ -252,6 +274,7 @@ class App:
                 "revision": int(cfg.get("camera_choice_revision", 0)),
                 "voiceprint": "learned" if w.voiceid_status()["learned"] else "ready" if w.voiceid_status()["available"] else "not_installed",
             },
+            "signin": self.signin.view(),
             "signature": self.signature.status(),
             "microphone": self.audio.status(),
             "touch": {
@@ -403,6 +426,13 @@ class App:
             return {"handled": True, "said": "I’m on it. My answer will come up on your screen."}
         if name in ("voice-prepare", "voice-preview", "voice-stop"):
             return w.voice_request(name.removeprefix("voice-"), body.get("voice"))
+        if name == "signin-begin":
+            if said := self.signin.begin():
+                return {"error": said}
+            return self.signin.view()
+        if name == "signin-end":
+            self.signin.end()
+            return self.signin.view()
         if name == "camera-refresh":
             return w.camera_status(ask=True)
         if name in ("camera-preview-start", "camera-preview-state", "camera-preview-frame", "camera-preview-stop", "face-enroll", "face-verify"):
@@ -667,23 +697,10 @@ class App:
             approval_id = str(body.get("approval_id", ""))
             if said := itshim.before_yes(self, approval_id):
                 return {"error": said}
-            screenoverlay.answered(approval_id)
-            if not w.store.approve_request(approval_id):
-                return {"error": "That exact approval is no longer pending"}
-            try:
-                reply = w.approve_pending(approval_id)
-            except Exception as exc:
-                w.store.finish_approval_request(approval_id, "unresolved", str(exc))
-                return {
-                    "ok": False, "approval_id": approval_id,
-                    "state": "unresolved",
-                    "error": str(exc) + " Winston will reconcile this with the Pi; it is not approved.",
-                }
-            w.store.finish_approval_request(approval_id, "released")
-            w.event(f"Trusted local approval released {approval_id}")
-            return reply
+            return self.release(approval_id)
         elif name == "approval-decline":
             approval_id = str(body.get("approval_id", ""))
+            self.signin.said_no.add(approval_id)              # his no wins from a look that is still going on
             screenoverlay.answered(approval_id)
             try:
                 reply = w.decline_pending(approval_id)

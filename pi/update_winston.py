@@ -46,6 +46,9 @@ PIPER = {"piper-voice.onnx": "voice.onnx", "piper-voice.onnx.json": "voice.onnx.
 FETCHER = ("winston_update.py", "update_winston.py", "release.py", "release.json")
 FETCHER_UNITS = ("winston-update.service", "winston-update.path", "winston-update.timer")
 GATE_USER, GROUP = "winston-worker", "winston-jobs"
+# Two accounts work in these: the gateway's own and the one that listens for his PC, which turns his yes into a job. On 29 December
+# "requests" belonged to one of them alone, and every yes from his PC failed with "Permission denied".
+SHARED = ("requests", "queue", "approvals", "replies")
 UNITS = {"touch": "winston-touch.service", "whatsapp": "winston-whatsapp.service"}
 
 
@@ -229,9 +232,42 @@ class Updater:
 ReadWritePaths=/var/lib/winston/jobs/phone /var/lib/winston/jobs/approvals
 """
 
+    def _group(self):
+        """The group both accounts are in. On anything but the real Pi, whatever the job folder has."""
+        if self.root == Path("/"):
+            import grp
+            try:
+                return grp.getgrnam(GROUP).gr_gid
+            except KeyError:
+                pass
+        return self.jobs.stat().st_gid
+
+    def _closed(self):
+        """The shared job folders one of the two accounts can't work in. Left out when this account may not look."""
+        try:
+            group, out = self._group(), []
+            for name in SHARED:
+                now = (self.jobs / name).stat() if (self.jobs / name).is_dir() else None
+                if now is None or now.st_gid != group or now.st_mode & 0o2070 != 0o2070:
+                    out.append(name)
+            return out
+        except OSError:
+            return []
+
+    def _open_folders(self):
+        """The group may work in them, and what is made there stays the group's. Owners, files and everybody else's rights stay as they are."""
+        for name in self._closed():
+            place = self.jobs / name
+            place.mkdir(exist_ok=True)
+            if os.geteuid() == 0:
+                os.chown(place, -1, self._group())
+            os.chmod(place, place.stat().st_mode & 0o7777 | 0o2070)
+
     def _around(self):
         """What still has to be put in place, as {name: how}."""
         out = {}
+        if self.jobs.is_dir() and self._closed():
+            out["rights on the job folders"] = self._open_folders
 
         def right(folder, file, text):
             """There, the same, and open to the ordinary accounts. A strict umask on the Pi once made these root's only."""

@@ -91,6 +91,12 @@ class Gate:
     def _face_python(self, root):
         return os.environ.get("WINSTON_FACE_PYTHON") or str(root / ".venv" / "bin" / "python")
 
+    def _face_learned(self):
+        try:
+            return (self._face_root() / "private" / (os.environ.get("WINSTON_FACE_PROFILE", "craig") + ".npy")).is_file()
+        except OSError:
+            return False
+
     def _ticket(self, root):
         return root / "private" / "session.json"
 
@@ -166,16 +172,25 @@ class Gate:
             if done is None:
                 return {"ok": True, "status": "camera_unavailable", "operation": "enroll", "reason": "The preview isn't open."}
             return {"ok": True, **{k: done[k] for k in ("status", "operation", "pose", "saved", "reason") if k in done}}
+        mark = msg.get("for")
+        if mark is not None:
+            # One look for one question his PC is asking right now. The mark goes back with the answer, so it can't serve another.
+            if not isinstance(mark, str) or not re.fullmatch(r"[0-9a-f]{32}", mark):
+                return {"ok": False, "error": "that isn't a mark for one look"}
+            if self._session(root, {"do": "state"}, timeout=1) is not None:          # Welcome has the camera: leave it alone
+                return {"ok": True, "status": "busy", "operation": "verify", "for": mark}
+            result = self._verify(root, profile, purpose="sensitive_request", seconds=6, most=18)
+            return {"ok": True, "status": str(result.get("status")), "operation": "verify", "for": mark}
         # face_verify: one fresh check, by the proven verifier, with the camera to itself
         self._stop_session(root)
         result = self._verify(root, profile)
         return {"ok": True, **{k: result[k] for k in ("status", "operation", "reason", "duration_ms") if k in result}}
 
-    def _verify(self, root, profile):
+    def _verify(self, root, profile, purpose="authorized_retest", seconds=8, most=25):
         try:
-            ran = subprocess.run([self._face_python(root), str(root / "verify.py"), "verify", "--profile", profile, "--purpose", "authorized_retest",
-                                  "--models", str(root / "models"), "--private-dir", str(root / "private"), "--timeout", "8"],
-                                 stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=25)
+            ran = subprocess.run([self._face_python(root), str(root / "verify.py"), "verify", "--profile", profile, "--purpose", purpose,
+                                  "--models", str(root / "models"), "--private-dir", str(root / "private"), "--timeout", str(seconds)],
+                                 stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=most)
             result = json.loads(ran.stdout)
             if not isinstance(result, dict) or not isinstance(result.get("status"), str):
                 raise ValueError
@@ -373,6 +388,7 @@ class Gate:
                 "scope_sha256": item["scope_sha256"],
                 "expires_at": item["expires_at"],
                 "action": {"kind": item["kind"], "inputs": item["params"]},
+                "origin": item.get("origin") or "",           # who asked, as the gateway established it; it grants nothing by itself
             })
         return approvals
 
@@ -583,7 +599,7 @@ class Gate:
             # For Welcome's face step and Settings: plainly, whether a face can be learned here, and why not.
             ready, why = camera_ready([self._face_root()])
             return {"ok": True, "pi_ready": ready, "preview": ready, "preview_transport": "private_link" if ready else None,
-                    "enroll": ready, "verify": ready, "why": why[:200]}
+                    "enroll": ready, "verify": ready, "one_look": ready, "learned": ready and self._face_learned(), "why": why[:200]}
         if op in ("camera_preview_start", "camera_preview_state", "camera_preview_frame", "camera_preview_stop", "face_enroll", "face_verify"):
             return self._camera(op, msg)
         if op == "camera_sync":

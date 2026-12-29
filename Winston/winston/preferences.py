@@ -431,7 +431,8 @@ def understand(app, text: str) -> dict | None:
     if named and len(named[1].split()) <= 4:
         return {"changes": [("name", named[1])]}
     if REFUSED.search(line) and not re.search(r"\b(?:card|tag|notification)", line):
-        return {"no": "I'll always ask before I send, open or change something. That one isn't a setting."}
+        return {"no": "I'll always ask before I send something, and for anything private. For everyday things, like looking at your screen, sign in to me on Today "
+                      "or in Settings, and I won't ask for five hours while I can see it's you."}
     swap = re.fullmatch(r"swap (.+?) (?:and|with) (.+)", line)
     if swap:
         taps = [next((p.key for p in PREFERENCES if p.group == "taps" and _longest(p.names, side)), None) for side in swap.groups()]

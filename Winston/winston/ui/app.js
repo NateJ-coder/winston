@@ -29,6 +29,15 @@
   };
   $("quitBtn").onclick = () => { if (confirm("Turn Winston off?\n\nHe won't do anything on this PC until you open him again.")) api("quit").catch(() => {}); };
   $("deleteSignature").onclick = () => confirm("Delete your signature from this PC?") && act("signature-delete", {}, "Deleted. I don't have your signature any more.");
+  $("signinBegin").onclick = async () => {
+    $("signinBegin").disabled = true;
+    $("signinTrouble").textContent = "";
+    toast("Windows is asking for your fingerprint or PIN.");
+    try { const d = await api("signin-begin"); toast(`You're signed in until ${d.until}.`); } catch (error) { $("signinTrouble").textContent = error.message; }
+    $("signinBegin").disabled = false;
+    refresh();
+  };
+  $("signinEnd").onclick = () => act("signin-end", {}, "You're signed out. I'll ask each time.");
   $("saveAbout").onclick = async () => { await act("welcome-settings", { settings: { about: $("aboutWords").value } }, "Saved. I'll go by that."); delete $("aboutWords").dataset.edited; };
   $("aboutWords").oninput = () => { $("aboutWords").dataset.edited = "1"; };
   $("tapSettings").onclick = () => { location.href = "/Welcome%20UI/taps.html#t=" + encodeURIComponent(token); };
@@ -426,6 +435,23 @@
       pending_disable: "Off on this PC, and nothing here will use it. I'm waiting for my desk unit to let go of the camera.",
       pending_delete: "I've asked for your face to be deleted. It isn't gone until my desk unit confirms.",
     }[status] || "The camera is " + String(status).replaceAll("_", " ") + ".";
+
+    const inside = s.signin || { on: false, goes_ahead: [], still_asks: [] };
+    now("signinNow", inside.on ? `Signed in until ${inside.until}` : "Not signed in", inside.on ? "ok" : "");
+    $("signinAbout").textContent = (inside.on ? `You're signed in until ${inside.until}. I won't ask about everyday things while I can see it's you.`
+      : "Sign in once, and for five hours I won't ask about everyday things while my camera can see it's you.") + ({
+      off: " First switch on “Use my camera to check it’s you” below, under Recognising your face.",
+      "not learned": " First teach me your face, below, under Recognising your face.",
+      "no camera": " My camera isn't ready on my desk unit, so I'll keep asking.",
+      old: " My desk unit needs its update first, so I'll keep asking.",
+      away: " I can't reach my desk unit just now, so I'll keep asking.",
+    }[inside.camera] || "");
+    $("signinBegin").textContent = inside.on ? "Start the 5 hours again" : "Sign in for 5 hours";
+    $("signinEnd").hidden = !inside.on;
+    for (const [id, rows] of [["signinGoes", inside.goes_ahead], ["signinAsks", inside.still_asks]]) {
+      const lines = rows.map((line) => `<li>${esc(line)}</li>`).join("");
+      if ($(id).innerHTML !== lines) $(id).innerHTML = lines;
+    }
 
     const signed = s.signature?.saved === true;
     now("signatureNow", signed ? "Saved" : "Not saved", signed ? "ok" : "");

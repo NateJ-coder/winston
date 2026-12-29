@@ -123,6 +123,9 @@ class Worker:
         self._voice_retry_after = 0.0
         self._voiceid = {"available": False, "learned": False}
         self._camera = {"reached": False, "why": ""}          # what the desk unit says about its camera, for Welcome's face step
+        self._looking = threading.Lock()                      # one look by the camera at a time
+        self.signin = None                                    # signin.py, set by the app
+        self.passed = {}                                      # approval -> the note to show, for what went ahead on his sign-in
         self._shared, self._share_retry_after = None, 0.0
         self._voice_status = {
             "say": False, "preview": False, "catalog": [],
@@ -339,7 +342,39 @@ class Worker:
         self._camera = {"reached": True, "pi_ready": reply.get("pi_ready") is True, "why": str(reply.get("why") or "")[:200],
                         "preview": reply.get("preview") is True and reply.get("preview_transport") in ("pi_screen", "private_link"),
                         "preview_transport": reply.get("preview_transport") if reply.get("preview") is True else None,
-                        "enroll": reply.get("enroll") is True, "verify": reply.get("verify") is True}
+                        "enroll": reply.get("enroll") is True, "verify": reply.get("verify") is True,
+                        "one_look": reply.get("one_look") is True, "learned": reply.get("learned") is True}
+
+    def face_ready(self) -> str:
+        """Why one look by the desk camera can't say whether it's him: "off", "away", "old", "no camera", "not learned", or nothing."""
+        if not self.cfg.get("camera_checks_enabled", False):
+            return "off"
+        transport = self.transport
+        if transport is None or transport.simulated or self.state.get("code") != "connected" or not self._camera.get("reached"):
+            return "away"
+        if not self._camera.get("pi_ready"):
+            return "no camera"
+        if not self._camera.get("one_look"):
+            return "old"
+        return "" if self._camera.get("learned") else "not learned"
+
+    def face_check(self) -> str:
+        """One fresh look, for the one thing that needs to know now. "match" only when it is clearly him; anything else says why not.
+        The mark goes there and back, so an answer to another question can never count for this one. No picture comes here."""
+        if why := self.face_ready():
+            return why
+        if not self._looking.acquire(blocking=False):
+            return "busy"
+        try:
+            mark = uuid.uuid4().hex
+            reply = self.transport.request({"op": "face_verify", "for": mark}, timeout=40)
+            if reply.get("for") != mark:
+                return "old"
+            return str(reply.get("status") or "inconclusive")
+        except (TransportError, AttributeError):
+            return "away"
+        finally:
+            self._looking.release()
 
     def camera(self, op, timeout=15, **fields):
         """One camera request to the desk unit, for Welcome's face step. Raises in plain words when it can't be asked."""
@@ -655,9 +690,16 @@ class Worker:
             self.event(
                 f"Approval needed locally: {item['tool']} for request {item['request_id']}"
             )
-            from .asks import QUICK, approval_view
-            title = approval_view({**item, "status": "pending", "created": time.time()}, time.time())["title"]
-            self._needs_him(item["id"], title, "I need your OK", 60 if item["tool"] in QUICK else 600)
+            if self.signin is None or not self.signin.take(item):
+                self.ask_ok(item)
+
+    def ask_ok(self, item, spent=0.0):
+        """Put the question to him. `spent` is how much of its time has gone already."""
+        if not any(row["id"] == item["id"] and row["status"] == "pending" for row in self.store.approval_requests(100)):
+            return                                            # answered meanwhile
+        from .asks import QUICK, approval_view
+        title = approval_view({**item, "status": "pending", "created": time.time()}, time.time())["title"]
+        self._needs_him(item["id"], title, "I need your OK", max(5, (60 if item["tool"] in QUICK else 600) - spent))
 
     def _needs_him(self, key: str, title: str, label: str, seconds: float):
         """Tell him something waits for his answer. While he presents, Windows holds the message for later."""
@@ -892,6 +934,8 @@ class Worker:
         from .day import doing, job_view
         screenoverlay.answered(job["id"])
         screenoverlay.activity("working", doing(job), fresh=True, task={"expected": self._typical_steps(job["kind"])})
+        if note := self.passed.pop(((job["params"] or {}).get("_permission") or {}).get("approval_id"), ""):
+            screenoverlay.notice("", note)                    # beside the work it is about
         try:
             result = runner(job["id"], job["params"], ctx)
             carry = result.pop("_carry", None)       # other people's words, for the desk unit to read to him once: never written down here

@@ -154,6 +154,12 @@ def lines(status: dict, cfg, connector=None, ping=None, report: Path | None = No
     camera, learn = status.get("camera") or {}, ((status.get("welcome_runtime") or {}).get("camera") or {})
     say("Camera for Welcome: " + ("ready." if learn.get("pi_ready") else "NOT READY: the desk unit says its camera or face program is not available."))
     say("Face check at a waking touch: " + ("on." if camera.get("requested") else "off (Settings, Recognising your face)."))
+    inside = status.get("signin") or {}
+    say("Signed in to Winston (everyday things don't ask): " + (f"yes, until {inside.get('until')}." if inside.get("on") else "no; every one of them asks."))
+    say("Seeing that it's him, for that and for whether he is at his desk: " + {
+        "": "ready.", "off": "NOT READY: “Use my camera to check it’s you” is off (Settings, Recognising your face).", "not learned": "NOT READY: his face hasn't been learned yet (Settings, Teach me your face).",
+        "old": "NOT READY: the desk unit needs build six.", "no camera": "NOT READY: the desk unit says its camera or face program is not available."}.get(
+            str(inside.get("camera", "away")), "NOT READY: the desk unit is not connected."))
     say("WhatsApp: runs on the desk unit and cannot be seen from this PC. “2 Test the Pi” checks it.")
     say("Nate’s alert number typed in Settings: " + ("yes." if status.get("nate_alert_number") else "no; the number from the first pairing is used."))
     say("Starts when he signs in to Windows: " + ("yes." if status.get("start_at_sign_in") else "NO (Settings, “Start by myself when this PC is turned on”)."))

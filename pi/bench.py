@@ -94,6 +94,37 @@ def camera_ready(roots, cameras=None):
 FACE_ROOTS = ("/var/lib/winston/face",)
 
 
+SHARED = ("requests", "queue", "approvals", "replies")          # the same list as in update_winston.py; a test keeps the two the same
+
+
+def group_of(number):
+    try:
+        import grp
+        return grp.getgrgid(number).gr_name
+    except (ImportError, KeyError):
+        return str(number)
+
+
+def yes_can_land(group="winston-jobs"):
+    """Whether a yes from his PC can become a job: (fine, what is wrong). His PC's account and the gateway's own both write in these
+    folders, so the group they share must own them and may write. Looks at the folders only."""
+    wrong = []
+    for name in SHARED:
+        try:
+            now = (JOBS / name).stat()
+        except FileNotFoundError:
+            wrong.append(f"{name} is missing")
+            continue
+        except OSError:
+            wrong.append(f"{name} can't be looked at")
+            continue
+        if group_of(now.st_gid) != group:
+            wrong.append(f"{name} belongs to the group {group_of(now.st_gid)}")
+        elif now.st_mode & 0o2070 != 0o2070:
+            wrong.append(f"{name} is closed to the group")
+    return not wrong, "; ".join(wrong)
+
+
 # ------------------------------------------------------------------ 1
 def health():
     good = True
@@ -106,6 +137,9 @@ def health():
     # A Pi 5 runs at 50 to 60 C when it is working and only slows itself at 80 C, so nothing is said below 65.
     say("  temperature:", heat + ("  (warm: worth a look if it stays above 65)" if degrees and float(degrees[1]) >= 65 else "  (normal)" if degrees else ""))
     say("  heat and power:", warnings(shell("vcgencmd", "get_throttled")))
+    fine, wrong = yes_can_land()
+    say("  a yes from his PC can start work:", "yes" if fine else f"NO, because {wrong}. Run the update again; it puts this right.")
+    good = good and fine
     ready, why = camera_ready([os.environ["WINSTON_FACE_ROOT"]] if os.environ.get("WINSTON_FACE_ROOT") else FACE_ROOTS)
     say("  Camera for Welcome:", "ready (the face program, both models, OpenCV and a camera are here)" if ready else f"not ready, because {why}.")
     say("  memory:", next((" of ".join((p[6] + " MB free", p[1] + " MB")) for line in shell("free", "-m").splitlines() if (p := line.split()) and p[0] == "Mem:"), "unknown"))
@@ -557,6 +591,9 @@ def exercise(warm=None):
         now = shell("systemctl", "is-active", name) or "unknown"
         result("service " + name, "desk unit", "PASS" if now == "active" else "FAIL", now)
         good = good and now == "active"
+    fine, wrong = yes_can_land()
+    result("a yes from his PC can start work", "all routes", "PASS" if fine else "FAIL", wrong or "both accounts can write in the job folders")
+    good = good and fine
     warm = warm or Heat().watch()
     before = warm.now()
     result("heat before the tests", "desk unit", "PASS" if before is not None and before < 65 else "NOT READY", f"{before} C" if before is not None else "unknown")

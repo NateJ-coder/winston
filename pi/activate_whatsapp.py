@@ -153,10 +153,13 @@ def main():
     link.unlink(missing_ok=True)
     link.symlink_to(target)
     link.replace(app / "current")
-    for name in ("audit", "approvals", "maintenance-feedback"):
+    for name in ("audit", "approvals", "maintenance-feedback", "requests", "queue", "replies"):
         directory = jobs / name
         if not directory.exists():
             run("install", "-d", "-o", "winstonadmin", "-g", "winston-jobs", "-m", "2770", str(directory))
+        elif name in ("approvals", "requests", "queue", "replies"):      # his PC's account works in these too
+            run("chgrp", "winston-jobs", str(directory))
+            run("chmod", "g+rwxs", str(directory))
     run("install", "-m", "0644", str(stage / "winston-whatsapp.service.template"),
         "/etc/systemd/system/winston-whatsapp.service")
     if (creds / "ANTHROPIC_API_KEY").is_file() and (target / "whatsapp_dialogue.py").is_file():

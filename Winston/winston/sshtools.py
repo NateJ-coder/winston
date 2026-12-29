@@ -98,7 +98,8 @@ def normalise_fingerprint(text: str) -> str:
     return "SHA256:" + t.rstrip("=")
 
 
-def ssh_base_args(host: str, port: int, user: str) -> list[str]:
+def ssh_base_args(host: str, port: int, user: str, pinned_as: str = "") -> list[str]:
+    """`pinned_as` is the enrolled address when the Pi is reached by another name: its key must still be exactly the pinned one."""
     return [
         tool("ssh"),
         "-F", "none",                                   # ignore user ssh config
@@ -115,6 +116,7 @@ def ssh_base_args(host: str, port: int, user: str) -> list[str]:
         "-o", "ConnectTimeout=10",
         "-o", "ServerAliveInterval=15",
         "-o", "ServerAliveCountMax=2",
+        *(["-o", f"HostKeyAlias={known_hosts_entry(pinned_as, port)}"] if pinned_as else []),
         "-T",
         "-p", str(int(port)),
         f"{user}@{host}",
