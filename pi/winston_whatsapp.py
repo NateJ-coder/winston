@@ -139,6 +139,9 @@ class WhatsappStore:
             db.execute("CREATE TABLE IF NOT EXISTS desk_lines (sid TEXT PRIMARY KEY, him INTEGER NOT NULL)")      # whether it was his voice
             # When an email or invitation was read to him, and who and what it was about. Never what it said.
             db.execute("CREATE TABLE IF NOT EXISTS mail_reads (sender TEXT NOT NULL, role TEXT NOT NULL, at REAL NOT NULL, note TEXT NOT NULL)")
+            # Requests that wait for his yes on the PC. They become a job, and are tracked like any other, only when he gives it.
+            db.execute("""CREATE TABLE IF NOT EXISTS awaiting_yes (approval TEXT PRIMARY KEY, sender TEXT NOT NULL, role TEXT NOT NULL,
+                          label TEXT NOT NULL, asked REAL NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS saved_requests (job_id TEXT PRIMARY KEY, sender TEXT NOT NULL,
                           role TEXT NOT NULL, state TEXT NOT NULL, asked REAL NOT NULL, finished REAL)""")
 
@@ -608,6 +611,12 @@ class WhatsappGateway:
 
     def _cancel(self, db, item, conversation, everything=False):
         sender, jobs, away = item["sender"], self._open(db, item["sender"]), self._pc_away()
+        if asked := db.execute("SELECT * FROM awaiting_yes WHERE sender=? ORDER BY asked DESC", (sender,)).fetchall():
+            for row in asked if everything else asked[:1]:
+                self._withdraw(row["approval"])
+                db.execute("DELETE FROM awaiting_yes WHERE approval=?", (row["approval"],))
+            if not (everything and jobs):
+                return "Cancelled. You don’t have to answer the question on your PC."
         if everything and jobs:
             busy = False
             for job in jobs:
@@ -772,12 +781,22 @@ class WhatsappGateway:
             kind = "azores_financials_draft"
             params = {"building": "Azores", "unit": "3", "years": [int(year)], "root_id": root}
             label = f"Azores Unit 3 draft for {year}"
+        if RELEASE_TOOLS[kind]["approval"] == "ask":
+            if self._pc_away():                      # the question would run out long before he is back at it
+                return f"Your PC looks off or asleep, so I can’t {label} now. Ask me again when it’s on."
+            if db.execute("SELECT 1 FROM awaiting_yes WHERE sender=? AND label=?", (item["sender"], label)).fetchone():
+                return "I’m still waiting for your yes on your PC."
         try:
             result = submit_call(str(self.state_dir), self.device, kind, params, request_id="whatsapp-" + item["sid"])
         except JobToolError:
             alert = self._incident(db, "technical-submit/" + item["sid"], item["sender"],
                                    "a PC request could not be queued")
             return "I couldn’t queue that request. Check the enrolled PC and its approved documents folder in Winston. " + alert
+        if result.get("ok") and result.get("approval_id") and not result.get("job_id"):      # not refused: it waits for his yes
+            db.execute("INSERT OR IGNORE INTO awaiting_yes(approval,sender,role,label,asked) VALUES(?,?,?,?,?)",
+                       (result["approval_id"], item["sender"], item["role"], label, time.time()))
+            return ("I’ll take one look at your screen. Say yes on your PC first." if kind == "screen_observe"
+                    else f"I can {label}. Say yes on your PC first.")
         if not result.get("ok") or not result.get("job_id"):
             alert = self._incident(db, "technical-submit/" + item["sid"], item["sender"],
                                    "a PC request was not accepted")
@@ -787,8 +806,6 @@ class WhatsappGateway:
             return self._saved_reply(label, " It won’t be sent until you say “send it”." if kind == "azores_financials_draft" else "")
         if kind == "azores_financials_draft":
             return "I’m getting that email ready. I’ll tell you who it’s for, and it won’t be sent until you say “send it”."
-        if kind == "screen_observe":
-            return "I’ll take one look at your screen. Say yes on your PC first."
         if kind in READING:
             return "I’m opening that meeting on your PC." if params.get("want") == "join" else "One moment, I’m looking." if kind == "calendar" else "One moment, I’m fetching that from your inbox."
         return f"I’ve queued the {label} on your PC. I’ll let you know when it finishes."
@@ -1155,6 +1172,26 @@ class WhatsappGateway:
                     f"Your PC is back on. I’m starting on {what if len(jobs) == 1 else 'the ' + what} now."), "job_completed")
         return len(news)
 
+    def follow_yes(self):
+        """What became of the questions on his PC. A yes becomes the job he asked for, and whoever asked hears its answer. A no,
+        or no answer in time, is said in a sentence; neither is a fault, so nobody is alerted."""
+        with self.store.connect() as db:
+            for row in db.execute("SELECT * FROM awaiting_yes ORDER BY asked").fetchall():
+                found = State(str(self.state_dir)).read("approvals", row["approval"]) or {}
+                state = found.get("state")
+                if state in ("pending", "offered") and time.time() < found.get("expires_at", 0) + 1:
+                    continue
+                db.execute("DELETE FROM awaiting_yes WHERE approval=?", (row["approval"],))
+                if state == "approved" and found.get("job_id"):
+                    self._track(db, row["sender"], row["role"], found["job_id"])
+                    continue
+                if state == "withdrawn":                     # he cancelled it himself, and was told so then
+                    continue
+                self._queue_reply(db, row["sender"], row["role"], (
+                    f"All right, I won’t {row['label']}." if state == "declined" else
+                    f"Your PC went off before you could say yes, so I didn’t {row['label']}." if self._pc_away() else
+                    f"I didn’t get your yes on your PC in time, so I didn’t {row['label']}. Ask me again if you still want it."), "job_completed")
+
     def complete_jobs(self):
         completed = []
         with self.store.connect() as db:
@@ -1212,7 +1249,7 @@ class WhatsappGateway:
                         + (f" with {attachment}." if attachment else ".")
                         + " Review the exact details in Winston before confirming send."
                     )
-                elif status["state"] == "rejected" and re.search(r"switched (?:this )?off", str(status.get("message") or "")):
+                elif status["state"] in ("rejected", "failed") and re.search(r"switched (?:this )?off", str(status.get("message") or "")):
                     completed.append((conversation, str(status["message"])[:300], "off"))    # his own choice, not a fault for Nate
                     continue
                 else:
@@ -1380,7 +1417,7 @@ class WhatsappGateway:
         """Each stage stands alone: a fault in one must never stop the others, or end the loop."""
         while not stop.is_set():
             self.last_cycle = time.monotonic()
-            stages = [self.process_one, self.look_up, self.make_tools, self.pc_watch, self.complete_jobs, self.incident_followups, self.send_pending]
+            stages = [self.process_one, self.look_up, self.make_tools, self.pc_watch, self.follow_yes, self.complete_jobs, self.incident_followups, self.send_pending]
             if time.monotonic() >= self._next_maintenance:
                 self._next_maintenance = time.monotonic() + 60
                 stages[6:6] = [lambda: maintenance.accept_reach(self, time.time()),

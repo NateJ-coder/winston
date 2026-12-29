@@ -198,6 +198,39 @@ def documents(worker):
     check("file_ocr reads a scan", "2022" in (read.get("result") or {}).get("text", ""), read)
 
 
+def spoken_look(worker):
+    """The same look, asked aloud at the desk: the gateway, the gate, this PC's own card and yes, and the sentence he hears."""
+    from unittest.mock import Mock
+    import winston_whatsapp as ww
+    contacts = TMP / "spoken-contacts.json"
+    contacts.write_text(json.dumps({"contacts": [{"name": "o", "role": "operator", "e164": "+12025550101", "events": []}]}), encoding="utf-8")
+    desk = ww.WhatsappGateway(state_dir=STATE, private_dir=TMP / "spoken", contact_file=contacts, public_base_url="https://example.test", auth_token="x",
+                              sender="+12025550103", transport=Mock(), device=DEVICE)
+    desk.dialogue = Mock(plan=lambda *a, **k: ("look_at_screen", {"question": "What does it say?"}))
+    after = ww.desk_request(desk, {"op": "news", "after": -1})["last"]
+    known = {a["id"] for a in worker.store.approval_requests()}
+    ww.desk_request(desk, {"op": "say", "text": "Look at my screen", "him": True})
+    said = []
+
+    def turn():
+        nonlocal after
+        for stage in (desk.process_one, desk.follow_yes, desk.complete_jobs):
+            stage()
+        found = ww.desk_request(desk, {"op": "news", "after": after})
+        after = found["last"]
+        said.extend(found["items"])
+        return said
+    turn()
+    card = until(lambda: next((a for a in worker.store.approval_requests() if a["id"] not in known), None), 40, "the card on the PC")
+    worker.store.approve_request(card["id"])
+    worker.approve_pending(card["id"])
+    worker.store.finish_approval_request(card["id"], "released")
+    until(lambda: len(turn()) > 1, 60, "the spoken answer")
+    check("asked aloud, he says yes on his PC and hears the answer, with no bug report", "Say yes on your PC first" in said[0] and "didn’t accept" not in " ".join(said)
+          and "Nate" not in " ".join(said), said)
+    print("     he heard:", ascii(said), flush=True)
+
+
 def screen(worker):
     off = [ask(worker, tool, inputs) for tool, inputs in (("screen_observe", {"question": "What does it say?"}),
                                                           ("screen_watch", {"question": "What changed?", "duration": 1, "interval": 0.5}),
@@ -207,6 +240,7 @@ def screen(worker):
     worker.cfg.set("screen_analysis_enabled", True)
     seen = ask(worker, "screen_observe", {"question": "What does it say?"})
     check("screen_observe reads the words on the screen", "404" in (seen.get("result") or {}).get("observed_text", ""), seen)
+    spoken_look(worker)
     watched = ask(worker, "screen_watch", {"question": "What changed?", "duration": 1, "interval": 0.5})
     check("screen_watch watches and stops by itself", (watched.get("result") or {}).get("frames"), watched)
     latest = ask(worker, "screen_describe_latest", {"question": "What was that?"})
