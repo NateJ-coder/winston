@@ -1225,7 +1225,7 @@ class WhatsappGateway:
                     message, conversation["read"] = self._read_to_him(conversation, status)
                     conversation.pop("lead", None)
                 elif status["kind"] == "screen_observe" and status["state"] in ("completed", "partial"):
-                    seen = result.get("summary") if isinstance(result.get("summary"), dict) else {}
+                    seen = result if "summary" not in result else result["summary"] or {}      # the PC sends the summary itself as the result
                     message = str((seen.get("vision") or {}).get("answer") or seen.get("vision_error") or "I’ve looked, but I couldn’t make out an answer to that.")[:900]
                     conversation["read"] = "I looked at his screen once and told him what was showing."   # what was on his screen may be someone else's words: only his own ask acts on it
                 elif status["kind"] in ("pc_check", "print_file", "pdf_sign") and status["state"] in ("completed", "partial"):

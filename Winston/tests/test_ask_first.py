@@ -90,7 +90,7 @@ class AskFirst(unittest.TestCase):
         job = self.poll()["job"]
         self.assertEqual(job["kind"], "screen_observe")
         self.assertIn("_permission", job["params"])
-        self.finish(job, summary={"vision": {"answer": "It says the attachment is too large."}})
+        self.finish(job, vision={"answer": "It says the attachment is too large."})
         self.assertIn("It says the attachment is too large.", self.heard())
         self.assertEqual(self.heard(), "", "once")
         self.assertEqual(self.alerts(), [])
@@ -146,7 +146,7 @@ class AskFirst(unittest.TestCase):
         self.g.store = type(self.g.store)(self.g.store.path) if hasattr(self.g.store, "path") else self.g.store
         self.gate.handle({"op": "approval_confirm", "id": card["id"]})
         self.heard()
-        self.finish(self.poll()["job"], summary={"vision": {"answer": "A letter."}})
+        self.finish(self.poll()["job"], vision={"answer": "A letter."})
         self.assertIn("A letter.", self.heard())
 
     def test_every_tool_he_can_ask_for_is_accepted_by_the_real_line_to_the_pc(self):
