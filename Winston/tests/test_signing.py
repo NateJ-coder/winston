@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "Winston"))
 sys.path.insert(0, str(ROOT / "pi"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pdfmake import pdf, signature_png  # noqa: E402
+import unseen  # noqa: E402,F401 - nothing here is drawn on the real screen
 from winston import docsearch, signature  # noqa: E402
 from winston.config import Config  # noqa: E402
 from winston.jobs import signing  # noqa: E402

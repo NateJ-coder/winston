@@ -23,6 +23,7 @@ import requests  # noqa: E402
 import winston_phone  # noqa: E402
 import winston_whatsapp as wa  # noqa: E402
 from playwright.sync_api import sync_playwright  # noqa: E402
+import unseen  # noqa: E402,F401 - nothing here is drawn on the real screen
 from winston import asks, hello, itshim, passkey  # noqa: E402
 from winston.server import App  # noqa: E402
 

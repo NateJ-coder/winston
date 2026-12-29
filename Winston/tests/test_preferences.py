@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT))
 os.environ.setdefault("WINSTON_HOME", tempfile.mkdtemp(prefix="winston-preferences-"))
 os.environ["WINSTON_IGNORE_CALLS"] = "1"
 
+import unseen  # noqa: E402,F401 - nothing here is drawn on the real screen
 from winston import commands, hud, preferences, quiet, screenoverlay, touch  # noqa: E402
 from winston.config import Config  # noqa: E402
 from winston.screenui import answer_layout, reading_time, under  # noqa: E402

@@ -17,6 +17,7 @@ spec = importlib.util.spec_from_file_location("winston_touch", ROOT.parent / "pi
 winston_touch = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(winston_touch)
 
+import unseen  # noqa: E402,F401 - nothing here is drawn on the real screen
 from winston.desktop import DesktopHelper  # noqa: E402
 from winston.config import Config  # noqa: E402
 from winston.server import App as ServerApp  # noqa: E402

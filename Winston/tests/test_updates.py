@@ -17,6 +17,7 @@ os.environ["WINSTON_IGNORE_CALLS"] = "1"
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "Winston"), str(ROOT / "pi"), str(Path(__file__).resolve().parent)]
 from fake_releases import GitHub, Key, pi_files  # noqa: E402
+import unseen  # noqa: E402,F401 - nothing here is drawn on the real screen
 from winston import release, report, screenoverlay, updates  # noqa: E402
 sys.modules["release"] = release                       # on the Pi it lies beside winston_update.py
 import winston_job_gate  # noqa: E402

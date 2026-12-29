@@ -13,6 +13,7 @@ os.environ.setdefault("WINSTON_HOME", tempfile.mkdtemp(prefix="winston-reading-"
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "Winston"), str(ROOT / "core")]
 
+import unseen  # noqa: E402,F401 - nothing here is drawn on the real screen
 from winston import mailtext, outlook  # noqa: E402
 from winston.jobs import reading  # noqa: E402
 from winston.jobs.azores import JobError  # noqa: E402

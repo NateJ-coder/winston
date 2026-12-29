@@ -32,6 +32,7 @@ import test_browser_task as practice_web  # noqa: E402  (its pages and its serve
 import release_acceptance as ra  # noqa: E402  (its documents and its stand-in hands; it picks a temporary home)
 import winston_jobs as wj  # noqa: E402
 from PIL import Image, ImageDraw, ImageFont, ImageGrab  # noqa: E402
+import unseen  # noqa: E402,F401 - nothing here is drawn on the real screen
 from winston import browser as br, commands, docsearch, fileindex, outlook, preferences, showme  # noqa: E402
 from winston import worker as wmod  # noqa: E402
 from winston.config import Config  # noqa: E402

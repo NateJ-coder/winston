@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import unseen  # noqa: E402,F401 - nothing here is drawn on the real screen
 from winston.desktop import DesktopHelper  # noqa: E402
 from winston.store import Store  # noqa: E402
 

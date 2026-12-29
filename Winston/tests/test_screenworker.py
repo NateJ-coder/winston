@@ -10,6 +10,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import unseen  # noqa: E402,F401 - nothing here is drawn on the real screen
 from winston import docsearch  # noqa: E402
 from winston.desktop import DesktopHelper, UnsupportedDesktopAction  # noqa: E402
 from winston.jobs import azores, files  # noqa: E402

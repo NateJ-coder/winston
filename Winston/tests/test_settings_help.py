@@ -14,6 +14,7 @@ os.environ["WINSTON_HOME"] = tempfile.mkdtemp(prefix="winston-settings-help-")
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "Winston"))
 
+import unseen  # noqa: E402,F401 - nothing here is drawn on the real screen
 from winston import commands, preferences, settingshelp, winutil  # noqa: E402
 from winston.config import Config  # noqa: E402
 from winston.jobs import writemail  # noqa: E402

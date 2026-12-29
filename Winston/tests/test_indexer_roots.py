@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import unseen  # noqa: E402,F401 - nothing here is drawn on the real screen
 from winston.indexer import IndexWorker
 
 

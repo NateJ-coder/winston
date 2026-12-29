@@ -13,6 +13,7 @@ sys.path[:0] = [str(ROOT / "Winston"), str(ROOT / "pi"), str(ROOT / "core")]
 import winston_jobs as jobs  # noqa: E402
 import winston_job_gate as gate_module  # noqa: E402
 from winston_core import toollibrary  # noqa: E402
+import unseen  # noqa: E402,F401 - nothing here is drawn on the real screen
 from winston import hello  # noqa: E402
 from winston.worker import _permission_error  # noqa: E402
 from winston.server import App  # noqa: E402

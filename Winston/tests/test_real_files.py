@@ -20,6 +20,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).res
 import openpyxl  # noqa: E402
 from PIL import Image  # noqa: E402
 from pdfmake import pdf, signature_png  # noqa: E402
+import unseen  # noqa: E402,F401 - nothing here is drawn on the real screen
 from winston import commands, outlook, signature  # noqa: E402
 from winston.config import Config  # noqa: E402
 from winston.jobs import printing, signing, writemail  # noqa: E402

@@ -25,6 +25,7 @@ sys.path[:0] = [str(ROOT / "Winston"), str(ROOT / "pi"), str(ROOT / "pi" / "brie
 import face_fake_engine  # noqa: E402
 import session as face_session  # noqa: E402
 import winston_job_gate as gate_module  # noqa: E402
+import unseen  # noqa: E402,F401 - nothing here is drawn on the real screen
 from winston import browser as br  # noqa: E402
 from winston.config import Config  # noqa: E402
 from winston.server import App  # noqa: E402

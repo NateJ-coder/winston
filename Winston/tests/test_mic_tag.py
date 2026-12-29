@@ -15,6 +15,7 @@ from unittest.mock import patch
 os.environ["WINSTON_HOME"] = tempfile.mkdtemp(prefix="winston-mic-")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import unseen  # noqa: E402,F401 - nothing here is drawn on the real screen
 from winston import hud, screenoverlay  # noqa: E402
 from winston.desktop import DesktopHelper  # noqa: E402
 from winston.screenoverlay import OverlayController  # noqa: E402
