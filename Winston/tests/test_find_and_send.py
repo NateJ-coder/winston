@@ -157,6 +157,17 @@ class FindAndSend(real.RealFiles):
                 self.assertIn("Practice note.pdf", found)
                 self.assertFalse([p for p in found if "old" in p or "AppData" in p], found)
 
+    def test_the_natural_way_to_ask_never_drops_the_file(self):
+        (self.work / "Candy test.txt").write_text("made just now", encoding="utf-8")
+        for words in ("Send the Candy test file to Nate", "Please send the candy test to Nate.", "Email the candy test to Nate", "Send Nate the candy test file",
+                      "Send candy test file to Nate", "Can you email my candy test document to Nate please"):
+            with self.subTest(words):
+                self.assertIn("with Candy test.txt", self.mail_it(words))
+        self.assertEqual(self.mail.sent, [], "he hears which file it is before anything goes")
+        for words in ("Send thanks to Nate", "Send an email to Nate", "Send the email to Nate", "Send the draft to Nate", "Send that file to Nate", "Send it to Nate",
+                      "Send the second one to Nate", "Email Nate the lift is fixed", "Send my regards", "Send an email to Nate saying send the lease to Bob"):
+            self.assertIsNone(mailwords.file_only(words), words)
+
     def test_nate_is_nathan(self):
         os.remove(writemail._book_file())
         writemail.remember("Nathan", "nathan@example.invalid")

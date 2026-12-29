@@ -171,7 +171,7 @@ def email(app, text: str) -> dict | None:
                 return {"handled": True, "said": "That one has already gone. Please look in Outlook before sending it again."}
             worker.email_request(text=text, from_job=last["id"])
             return {"handled": True, "said": "Sending it. Say “stop” in the next few seconds if you change your mind."}
-        found = mailwords.request(text)
+        found = None if mailwords.that_file(text) else mailwords.request(text)      # "email that file to Nate": the desk unit knows which file
         if found is None:
             return None
         if not found["to"] or not found["message"]:

@@ -110,14 +110,23 @@ def _without_asides(message: str) -> str:
 FILE_ONLY = re.compile(r"^\W*(?:winston\W+)?(?:(?:please|can you|could you|will you|would you)\s+)*(?:e-?mail|send|forward)\s+(?:to\s+)?"
                        r"(?P<who>(?!(?:me|us|an?|the|it|this|that|them|my|our|off)\b)[\w.'@+-]+(?:\s+(?!(?:the|my|our)\b)[\w.'@+-]+){0,4}?)\s+"
                        r"(?:the|my|our)\s+(?P<file>[^,.;:!?\n]{3,80}?)(?:\s+please)?\s*[.!?]*\s*$", re.I)
+# "Send the Candy test file to Nate": the same, the other way round. "The", "my" or a word like "file" has to be there: "send thanks to Nate" is no file.
+FILE_TO = re.compile(r"^\W*(?:winston\W+)?(?:(?:please|can you|could you|will you|would you)\s+)*(?:e-?mail|send|forward)\s+"
+                     rf"(?P<file>(?:(?:the|my|our)\s+(?!(?:first|second|third|one|file|draft|e-?mail|mail)\s+to\b)[^,.;:!?\n]{{3,80}}?|(?!(?:that|this|the|it|an?)\b)[^,.;:!?\n]{{2,80}}?\s{FILE}))\s+to\s+"
+                     r"(?P<who>(?!(?:me|us|the|it|this|that|them|my|our)\b)[\w.'@+-]+(?:\s+[\w.'@+-]+){0,3}?)(?:\s+please)?\s*[.!?]*\s*$", re.I)
 SAYS = re.compile(r"\b(?:is|are|was|were|will|has|have|had|can|must|should|that|saying|telling|asking|about|came|comes?|needs?|isn'?t|won'?t|an?|with|e-?mail|message|attach\w*|enclos\w*)\b", re.I)
 WITH_FILE = re.compile(r"[\s,]+with\s+[^,]{2,80}?\s+(?:attached|enclosed)\b|[\s,]+(?:and\s+)?(?:attach|enclos)(?:e|ing)?\b.*$", re.I)
 
 
 def file_only(text: str):
     """(who, which file) when that is all he said, or None."""
-    found = FILE_ONLY.match(_straight(text))
-    return (found["who"], found["file"]) if found and not SAYS.search(found["who"] + " " + found["file"]) else None
+    text = _straight(text)
+    if that_file(text) or send_last(text):
+        return None
+    for found in (FILE_ONLY.match(text), FILE_TO.match(text)):
+        if found and not SAYS.search(found["who"] + " " + found["file"]) and not DRAFT.search(found["file"]):
+            return found["who"], re.sub(r"^(?:the|my|our)\s+", "", found["file"], flags=re.I)
+    return None
 
 
 def request(text: str) -> dict | None:
