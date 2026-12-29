@@ -76,3 +76,12 @@ test("reopening resumes where Craige was, and a finished Welcome opens on Finish
   assert.equal(F.next("feedback"), "finish");
   assert.equal(F.previous("hello"), "hello");
 });
+
+test("a face step that can't be done says why", () => {
+  assert.match(F.cameraTrouble({ reached: false }), /^I can't reach my camera just now, so I can't learn your face\. Try again/);
+  assert.equal(F.cameraTrouble({ reached: true, ready: false, why: "no camera is plugged into this Pi." }),
+    "I can't learn your face yet: no camera is plugged into this Pi. Nate has to finish that.");
+  assert.match(F.cameraTrouble({ reached: true, why: "" }), /^I can't learn your face yet\. Nate has/);
+  assert.match(F.cameraTrouble(null, false), /opened from the Winston app/);
+  assert.match(F.VOICES_UNREACHED, /^I can't reach my voices on the desk just now\./);
+});

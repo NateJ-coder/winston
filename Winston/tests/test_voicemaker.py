@@ -211,6 +211,19 @@ class Asked(unittest.TestCase):
         self.assertFalse(refused["ok"])
         self.assertIn("copy", refused["error"])
 
+    def test_the_list_of_voices_survives_a_bad_moment_and_is_fetched_when_it_is_missing(self):
+        with patch.dict(Gate.VOICE_WAITS, {"six": 20}):
+            self.assertTrue(self.ask(do="six")["ok"])
+        listed = self.jobs / "talk" / "voices-list.json"
+        listed.unlink()                                   # the talking program started before the voices were made
+        status = self.gate.handle({"op": "voice_status"})
+        self.assertEqual([v["name"] for v in status["catalog"]], list(m.SIX))
+        with patch.object(self.voice, "made", return_value={}):          # the voice account can't be read for a moment
+            self.talk._tell_voices()
+            self.assertLess(self.talk._voices_told, self.clock() - 200)   # it looks again within a minute
+        self.assertEqual(len(json.loads(listed.read_text())["voices"]), 6)
+        self.assertEqual(len(self.gate.handle({"op": "voice_status"})["catalog"]), 6)
+
     def test_only_what_is_asked_properly_gets_through(self):
         for wrong in ({"do": "delete"}, {"do": "describe"}, {"do": "describe", "description": "x" * 1001}, {"do": "list", "key": "x"},
                       {"do": "choose", "voice": ""}, {"do": "play", "voice": 3}):

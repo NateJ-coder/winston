@@ -11,6 +11,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import unseen  # noqa: E402,F401 - nothing here is drawn on the real screen
 from winston.screenoverlay import OverlayController  # noqa: E402
 from winston.screencoord import ScreenBounds  # noqa: E402
 from winston.screenui import answer_layout  # noqa: E402

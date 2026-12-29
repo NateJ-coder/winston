@@ -30,6 +30,7 @@ DEFAULTS = {
     "camera_choice_revision": 0,
     "listening_available": False,
     "meeting_prompt_pending": False,
+    "meeting_prompt_at": 0,
     "meeting_recording": False,
     "idle_minutes": 15,
     "vision_provider_url": "",

@@ -1,6 +1,7 @@
 """Drive the actual webhook and Twilio transport with an isolated queue and synthetic contacts."""
 import json
 import os
+os.environ["WINSTON_NATE_TEMPLATES"] = "0"      # these tests are about notes with no approved wording; the built-in ones are tested in test_talk.py
 from pathlib import Path
 import sys
 import tempfile
@@ -526,7 +527,7 @@ class Pilot(unittest.TestCase):
         self.assertEqual([job["params"]["description"] for job in done], asked, "in the order he asked")
         self.assertIsNone(gate.handle({"op": "poll", "wait": 0})["job"])
         self.gateway.complete_jobs(); self.gateway.complete_jobs()
-        results = [m for m in self.sent() if "Your search returned" in m]
+        results = [m for m in self.sent() if "find a file like" in m]
         self.assertEqual(len(results), 4)
         for text, message in zip(asked, results):
             self.assertTrue(message.startswith(f"Search for “{text}”: "), message)

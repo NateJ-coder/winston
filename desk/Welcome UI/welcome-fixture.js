@@ -91,7 +91,7 @@ const WelcomeFixture = (() => {
           ] },
           camera: { preview: true, preview_transport: "private_link", enroll: true, verify: true },
           speaker_verification: true,
-        } : {},
+        } : { camera: { reached: true, pi_ready: false, why: "no camera is plugged into this Pi" } },
         microsoft365: m365Status(),
       };
     },
@@ -161,6 +161,8 @@ const WelcomeFixture = (() => {
       await wait(1800);
       return { status: db.face.profile ? "match" : "not_enrolled", operation: "verify" };
     },
+    async "camera-refresh"() { await wait(600); return { reached: true, pi_ready: false, why: "no camera is plugged into this Pi" }; },
+    async "voice-refresh"() { await wait(600); return wired ? { voices: [{ id: "fixture-valet", name: "Fixture valet" }], reached: true } : { voices: [], reached: false }; },
     async "voiceid-begin"() { db.voiceLines = 0; keep(); return { available: true, learned: false }; },
     async "voiceid-listen"() {
       await wait(1500);

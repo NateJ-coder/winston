@@ -52,6 +52,18 @@ class Parts(unittest.TestCase):
     def state(self, **more):
         (self.jobs / "talk" / "state.json").write_text(json.dumps({"state": "waiting", "at": time.time(), "voice": "", "mic": "", **more}))
 
+    def test_heat_and_power_are_said_in_plain_words(self):
+        self.assertEqual(bench.warnings("throttled=0x0"), "no warnings")
+        past = bench.warnings("throttled=0xe0000")                 # what his Pi reported on 28 December
+        self.assertTrue(past.startswith("It has been too hot since it was switched on and slowed itself down. It is not slowed right now."), past)
+        self.assertIn("check the fan", past)
+        self.assertTrue(past.endswith("(throttled=0xe0000)"))
+        self.assertNotIn("power supply", past)
+        self.assertTrue(bench.warnings("throttled=0xe0008").startswith("It is too hot right now and has slowed itself down."))
+        self.assertIn("power supply is too weak right now", bench.warnings("throttled=0x50005"))
+        self.assertEqual(bench.warnings("throttled=0x10000"), "Its power supply has dipped since it was switched on. (throttled=0x10000)")
+        self.assertEqual((bench.warnings(""), bench.warnings("VCHI initialization failed")), ("unknown", "VCHI initialization failed"))
+
     def test_words_are_scored(self):
         self.assertEqual(bench.score("Find the Azores levy", "find the azores levy."), 100)
         self.assertEqual(bench.score("Find the Azores levy", "find the others levy"), 75)
@@ -98,7 +110,7 @@ class Parts(unittest.TestCase):
 
     def test_the_touch_pad(self):
         import hardware_check as h
-        taps = iter([[], [.1], [.1, .1], [.1] * 3, [2.0]])
+        taps = iter([[], [.1], [.1, .1], [.1] * 3, [3.0]])
         with patch.object(h, "pin", lambda: False), patch.object(h, "watch", lambda seconds, idle: next(taps)), patch.object(h, "run", lambda *a, **k: (0, "active")), \
              patch.object(h, "service_saw", lambda since: None), patch.object(bench.time, "sleep"):
             self.assertTrue(bench.hardware("touch"), self.said)
@@ -106,6 +118,17 @@ class Parts(unittest.TestCase):
             taps = iter([[]] * 5)
             self.assertFalse(bench.hardware("touch"))
         self.assertIn("check pin 11", " ".join(self.said))
+
+    def test_heavy_tests_wait_for_him_to_cool_and_are_left_out_when_he_does_not(self):
+        temps, slept, said = iter([70, 66, 61, 80] + [78] * 50), [], []
+        heat = bench.Heat(lambda: f"temp={next(temps)}'C", slept.append, wait=20)
+        with patch.object(bench, "say", said.append):
+            self.assertTrue(heat.may("Piper", "voice"))
+            self.assertEqual(slept, [5, 5])
+            self.assertFalse(heat.may("Qwen", "all routes"))
+        self.assertIn("SKIPPED|78 C after waiting 20 s", said[0])
+        self.assertEqual(heat.highest, 80)
+        self.assertTrue(bench.Heat(lambda: "").may("Piper", "voice"), "a Pi that doesn't say is tested as before")
 
     def test_a_broken_part_does_not_stop_the_others(self):
         with patch.dict(bench.TESTS, {"5": ("x", lambda: 1 / 0)}):

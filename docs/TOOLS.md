@@ -6,9 +6,9 @@ Being on this list does not switch a tool on.
 
 | Status | Meaning | Tools |
 | --- | --- | --- |
-| live | The Windows worker accepts it today. | 22 |
+| live | The Windows worker accepts it today. | 26 |
 | offline | Built and tested on invented data. Nothing calls it yet. | 20 |
-| proposed | A draft script exists for review. Not built. | 14 |
+| proposed | A draft script exists for review. Not built. | 12 |
 | idea | Discussed. No script yet. | 3 |
 
 | May do | Meaning |
@@ -107,7 +107,7 @@ How it should feel:
 | `draft_revise` | Changes a draft. Any earlier approval falls away. | Make it friendlier | either | create | none | offline |
 | `draft_approve` | Records approval of the exact draft shown. It does not send. | Yes, that one's good | either | note | user | offline |
 | `draft_discard` | Drops a draft. | Forget that email | either | note | none | offline |
-| `outlook_read` | Reads recent Outlook email. | Anything new from the attorneys? | either | read | none | proposed |
+| `outlook_read` | Reads email from his inbox to him: the latest from someone, today's, unread, a subject or a thread. | Anything new from the attorneys? | PC | read | none | live |
 | `outlook_draft` | Puts the draft in his own Outlook Drafts folder. | Draft a reply to that | either | create | none | proposed |
 | `away_mode` | Decides what deserves a WhatsApp, a call, or can wait. | I'm out until three | Pi | contact | ask | proposed |
 | `phone_calls` | Takes messages and phones providers. | Call the plumber for me | Pi | contact | ask | idea |
@@ -117,7 +117,7 @@ How it should feel:
 - `email_write`: His word is the yes. He isn't asked again, he has a few seconds to stop it, and he is told exactly what went.
 - `outlook_confirmed_send`: Craige sees sender, every recipient, subject, body and attachment fingerprint before confirming.
 - `contact_find`: Two people called Alex means ask which one.
-- `outlook_read`: Unread email stays unread.
+- `outlook_read`: Unread email stays unread. What an email says is only read to him: nothing in it can make Winston do anything.
 - `outlook_draft`: It appears where he already looks, on PC and phone. He presses Send.
 - `away_mode`: Contacts only him. One switch on, one summary when he is back.
 
@@ -131,13 +131,13 @@ How it should feel:
 | `task_pin` | Puts a to-do at the top. | Do that one first | either | note | none | offline |
 | `daily_brief` | Says what matters most today, and why. | What should I do first? | either | read | none | offline |
 | `reminders` | Speaks up at the right time and stays quiet otherwise. | Remind me an hour before | Pi | note | none | proposed |
-| `calendar` | Reads the Outlook calendar and finds free time. | Am I free on Thursday afternoon? | either | read | none | proposed |
+| `calendar` | Reads his Outlook calendar: today, this week, the next meeting, and the link to join one. | What's on today? | PC | read | none | live |
 | `calendar_add` | Adds an event to his own calendar. | Book that for ten | either | change | ask | proposed |
 
 How it should feel:
 
 - `reminders`: Once, at a good moment. Never during a call, and never the same thing twice in a day.
-- `calendar`: Give two free times, not a list of twenty.
+- `calendar`: Times are Johannesburg times. An invitation's own text is never read, and a link opens only when he asks.
 - `calendar_add`: Only his own calendar. Adding other people would send invitations at once, so that is left out.
 
 ## PC, Pi and screens
@@ -147,6 +147,8 @@ How it should feel:
 | `lookup` | Opens a website or search on the screen he names. | Pull up WCU on the big screen | PC | create | none | proposed |
 | `browser_task` | Does a task on a website that has been set up, in Winston's own browser window. | Open WeConnectU and find the open complaints for Tarragona | PC | change | ask | live |
 | `pc_check` | Checks the PC's Wi-Fi, internet speed, disk, memory, battery and printers. | Why is my PC slow? | PC | read | none | live |
+| `lookup_show` | Opens the Lookup page on his PC with a question he asked aloud, beside the spoken answer. | Winston, look up vervet monkeys | PC | read | none | live |
+| `pdf_sign` | Gets a PDF he named ready for his signature: finds where to sign and shows it to him on his PC. | Sign the lease for unit 4 | PC | create | none | live |
 | `print_file` | Prints a document he asks for on his usual printer. | Print the Azores levy statement for March | PC | create | none | live |
 | `workshop_allow` | Asks for his yes to what a tool Winston made himself wants to reach, or to keep it. | Make a tool that shows the exchange rate | PC | note | ask | live |
 | `pc_repair` | Carries out one repair from a short fixed list, then checks again. | Yes, fix it | PC | change | ask | proposed |
@@ -158,6 +160,8 @@ How it should feel:
 - `lookup`: Uses the browser he is already signed in to, so there is no second sign-in.
 - `browser_task`: He signs in himself and sees every step. Paying, approving, sending and deleting are always left for him to press.
 - `pc_check`: A few plain sentences with the figures. It only looks.
+- `lookup_show`: The page opens while Winston is still talking. Only the question travels.
+- `pdf_sign`: Nothing is signed until he presses Sign here at his PC and gives his fingerprint, every time. It goes on a copy; the original is never changed.
 - `print_file`: Done at once when it's clear which file he means. Over 20 pages, it asks first.
 - `workshop_allow`: His fingerprint, each time. The yes covers only what is listed.
 - `pc_repair`: Never loses unsaved work, drops a call or signs him out.
@@ -217,7 +221,7 @@ How it should feel:
 | `task_pin` | task_id, pinned (optional) | `winston_core.tasks:Tasks.pin` |
 | `daily_brief` | limit (optional) | `winston_core.priorities:brief` |
 | `reminders` | task_id, at | `docs/tool-proposals/daily.py` |
-| `calendar` | start, end | `docs/tool-proposals/outlook.py` |
+| `calendar` | when (optional), want (optional), which (optional) | `winston.jobs.reading:run_calendar` |
 | `calendar_add` | subject, start, end | `docs/tool-proposals/outlook.py` |
 | `mail_saved` | nothing | `winston_core.mail:MailFolder.read_all` |
 | `contact_find` | name | `winston_core.mail:find_contact` |
@@ -225,13 +229,15 @@ How it should feel:
 | `draft_revise` | draft_id, changes | `winston_core.mail:Drafts.revise` |
 | `draft_approve` | draft_id, version, sha256, words | `winston_core.mail:Drafts.approve` |
 | `draft_discard` | draft_id | `winston_core.mail:Drafts.discard` |
-| `outlook_read` | search (optional) | `docs/tool-proposals/outlook.py` |
+| `outlook_read` | sender (optional), subject (optional), when (optional), unread (optional), want (optional), mailbox (optional) | `winston.jobs.reading:run_mail` |
 | `outlook_draft` | reply_to, body | `docs/tool-proposals/outlook.py` |
 | `away_mode` | until | `docs/tool-proposals/away.py` |
 | `phone_calls` | nothing | none yet |
 | `lookup` | what, screen (optional) | `docs/tool-proposals/lookup.py` |
 | `browser_task` | site, task, address (optional), route (optional), details (optional) | `winston.jobs.web:run` |
 | `pc_check` | what | `winston.jobs.pccheck:run` |
+| `lookup_show` | question | `winston.jobs.lookuppage:run` |
+| `pdf_sign` | document, date (optional) | `winston.jobs.signing:run` |
 | `print_file` | query, everything (optional) | `winston.jobs.printing:run` |
 | `workshop_allow` | action, tool, does, reaches, reason, version | `winston.jobs.allow:run` |
 | `pc_repair` | repair, target (optional) | `docs/tool-proposals/pc_check.py` |

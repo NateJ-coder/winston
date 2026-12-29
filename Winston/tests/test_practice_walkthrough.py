@@ -13,6 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import unseen  # noqa: E402,F401 - nothing here is drawn on the real screen
 from winston.config import Config  # noqa: E402
 from winston.practice import Practice  # noqa: E402
 from winston.server import App  # noqa: E402
@@ -45,9 +46,9 @@ def main():
               root.is_dir() and "Antonio Sample" in (root / "Owners register.csv").read_text()
               and paths.config_file().parent == home)
         coverage = json.loads((ROOT / "winston" / "ui" / "Practice" / "coverage.json").read_text())
-        check("coverage inventory contains all 59 tools and 22 release handlers",
-              coverage["baseline"] == {"total": 59, "registered": 22}
-              and len([row for row in coverage["rows"] if row["catalog_status"] != "ui_or_hardware"]) == 59)
+        check("coverage inventory contains all 61 tools and 26 release handlers",
+              coverage["baseline"] == {"total": 61, "registered": 26}
+              and len([row for row in coverage["rows"] if row["catalog_status"] != "ui_or_hardware"]) == 61)
         check("unmatched and UI-only entries remain visibly inventoried",
               len(coverage["rows"]) > 52
               and any(row["name"] == "voice" and row["status"] == "proposed" for row in coverage["rows"]))

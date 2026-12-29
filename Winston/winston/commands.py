@@ -43,6 +43,7 @@ PATTERNS = {name: re.compile(pattern) for name, pattern in {
     "today": r"(?:(?:open|show)(?: me)? )?(?:today|my day|(?:my |the )?briefing)|what'?s next",
     "look": r"look(?: at (?:this|that|my screen|the screen))?|(?:select|show you)(?: (?:my |the )?screen| part of my screen)?|screen|what'?s this|explain this",
     "meeting": r"(?:record )?(?:this |the |a )?meeting|record(?: this)?|take minutes",
+    "setting": r"(?:yes,? )?(?:please )?(?:open|show)(?: me)? (?:that|the|this|my) settings?(?: for me)?|(?:open|show)(?: me)?(?: your| my)? settings",
     "one": r"(?:one|1|single) taps?|tap(?: once)?",
     "two": r"(?:two|2|double) taps?|double-tap|tap twice",
     "three": r"(?:three|3|triple) taps?|tap three times",
@@ -144,6 +145,9 @@ def run(app, name: str, said: dict | None = None) -> str:
     elif name == "bar":
         open_bar(app)
         return ""
+    elif name == "setting":
+        from . import settingshelp
+        text = settingshelp.open_last(app)
     else:
         _queue(app, KINDS[name])
         return ""                                              # the microphone, Today and the screen show themselves
@@ -202,7 +206,10 @@ def say(app, text: str) -> dict:
     if SHOW_ME.match(text.strip()):
         result = app.action("show-me", {"question": text.strip()})
         return {"handled": True, "said": result.get("error", ""), "command": "show-me"}
-    return {"handled": False, "said": "I don't know that one. Try quiet, stop, today or look, or “draft an email to ...”."}
+    worker = getattr(app, "worker", None)
+    if worker is not None and getattr(worker, "desk_type", None) and worker.desk_type(text):
+        return {"handled": True, "command": "ask", "said": "I’m on it. My answer will come up on your screen."}
+    return {"handled": False, "said": "I don't know that one in this box. Try quiet, stop, today or look, or “draft an email to ...”. For anything else, ask me aloud or on WhatsApp."}
 
 
 def open_bar(app):

@@ -33,6 +33,7 @@ import json
 import os
 import re
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -43,8 +44,31 @@ LEASE_SECONDS = 300
 APPROVAL_REOFFER_SECONDS = 30
 MOMENT_SECONDS = 120         # a tap or a spoken line means something only at the time; never replay it later
 MOMENTS = {"touch_pressed", "touch_double_pressed", "touch_triple_pressed", "touch_held", "touch_interrupt",
-           "winston_wake", "winston_said"}
+           "winston_wake", "winston_said", "update_answer"}
 KEEP_EVENTS_SECONDS = 7 * 86400
+
+
+def camera_ready(roots, cameras=None):
+    """Whether this Pi could learn and check a face at all: (ready, why not). Looks at files only; the camera is never opened.
+    The same lines are in pi/bench.py for the tester; a test keeps the two the same."""
+    root = next((Path(r) for r in roots if (Path(r) / "verify.py").is_file()), None)
+    if root is None:
+        return False, "the face program was never installed on this Pi"
+    if not (root / "session.py").is_file():
+        return False, "the face program on this Pi is the old one, from before Welcome could use it"
+    if not all((root / "models" / name).is_file() for name in ("yunet.onnx", "sface.onnx")):
+        return False, "the two face models are missing on this Pi"
+    if not (root / ".venv" / "bin" / "python").is_file():
+        return False, "the camera tools (OpenCV) are not installed on this Pi"
+    if not (list(Path("/dev").glob("video*")) if cameras is None else cameras):
+        return False, "no camera is plugged into this Pi"
+    return True, ""
+
+
+# Where Welcome's face step lives: beside the job folder, in a place this gate's own account may write his template.
+# The folder from the 7 December trial belongs to another account, so it is only a source for the installer.
+FACE_ROOTS = ("/var/lib/winston/face",)
+FACE_POSES = ("front", "left", "right", "up")
 
 
 class Gate:
@@ -58,6 +82,121 @@ class Gate:
         self._finished = {}        # done job file -> when it was written, so a waiting poll reads it once
         for d in ("queue", "results", "checkins", "events", "replies"):
             (self.dir / d).mkdir(parents=True, exist_ok=True)
+
+    # ---- Welcome's face step. Only this gate can ask: it speaks to his paired PC and to nothing else, so no message from
+    # WhatsApp, an email or the desk voice can open the camera or save a face.
+    def _face_root(self):
+        return Path(os.environ.get("WINSTON_FACE_ROOT", str(Path(self.dir).parent / "face")))
+
+    def _face_python(self, root):
+        return os.environ.get("WINSTON_FACE_PYTHON") or str(root / ".venv" / "bin" / "python")
+
+    def _face_learned(self):
+        try:
+            return (self._face_root() / "private" / (os.environ.get("WINSTON_FACE_PROFILE", "craig") + ".npy")).is_file()
+        except OSError:
+            return False
+
+    def _ticket(self, root):
+        return root / "private" / "session.json"
+
+    def _session(self, root, msg, timeout=4.0):
+        """One question to the program that holds the camera for the preview. None when there is no such program."""
+        try:
+            ticket = json.loads(self._ticket(root).read_text(encoding="utf-8"))
+            with socket.create_connection(("127.0.0.1", int(ticket["port"])), timeout=timeout) as line:
+                line.settimeout(timeout)
+                line.sendall((json.dumps({**msg, "token": ticket["token"]}) + "\n").encode())
+                data = b""
+                while not data.endswith(b"\n"):
+                    part = line.recv(262144)
+                    if not part:
+                        break
+                    data += part
+            reply = json.loads(data)
+            return reply if isinstance(reply, dict) and "error" not in reply else None
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def _stop_session(self, root):
+        """The camera has one owner at a time: the preview lets go before a check, and when the page closes."""
+        self._session(root, {"do": "stop"})
+        end = time.time() + 4
+        while self._ticket(root).exists() and time.time() < end:
+            time.sleep(0.1)
+        if self._ticket(root).exists() and self._session(root, {"do": "state"}, timeout=1) is None:
+            self._ticket(root).unlink(missing_ok=True)       # left behind by a session that died
+        child = getattr(self, "_face_child", None)
+        if child is not None:
+            try:
+                child.wait(timeout=3)                        # it has let go of the camera; nothing of it is left behind
+            except subprocess.TimeoutExpired:
+                pass
+
+    def _camera(self, op, msg):
+        root = self._face_root()
+        ready, why = camera_ready([root])
+        if not ready:
+            return {"ok": False, "error": ("My camera can't be used yet: " + why)[:200]}
+        profile = os.environ.get("WINSTON_FACE_PROFILE", "craig")
+        if op == "camera_preview_start":
+            if self._session(root, {"do": "state"}) is None:
+                self._ticket(root).unlink(missing_ok=True)
+                (root / "private").mkdir(mode=0o700, exist_ok=True)
+                command = [self._face_python(root), str(root / "session.py"), "--root", str(root), "--profile", profile, "--ticket", str(self._ticket(root))]
+                if os.environ.get("WINSTON_FACE_ENGINE"):         # tests only: a pretend camera
+                    command += ["--engine", os.environ["WINSTON_FACE_ENGINE"]]
+                self._face_child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                end = time.time() + 12
+                while not self._ticket(root).exists() and time.time() < end:
+                    time.sleep(0.1)
+                try:
+                    ticket = json.loads(self._ticket(root).read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    ticket = {"error": "the camera didn't start in time"}
+                if "error" in ticket:
+                    self._ticket(root).unlink(missing_ok=True)
+                    return {"ok": True, "active": False, "status": "camera_unavailable", "reason": str(ticket["error"])[:200]}
+            return {"ok": True, "active": True, "transport": "private_link"}
+        if op == "camera_preview_stop":
+            self._stop_session(root)
+            return {"ok": True, "active": False}
+        if op in ("camera_preview_state", "camera_preview_frame"):
+            now = self._session(root, {"do": "frame" if op.endswith("frame") else "state"})
+            return {"ok": True, **(now or {"active": False})}
+        if op == "face_enroll":
+            # Only with his own yes on his PC, one of Welcome's poses, and the preview open: he is looking at himself when it happens.
+            if msg.get("consent") is not True or msg.get("pose") not in FACE_POSES:
+                return {"ok": False, "error": "learning a face needs his yes and one of the poses"}
+            done = self._session(root, {"do": "pose", "pose": msg["pose"], "final": msg["pose"] == FACE_POSES[-1]}, timeout=15)
+            if done is None:
+                return {"ok": True, "status": "camera_unavailable", "operation": "enroll", "reason": "The preview isn't open."}
+            return {"ok": True, **{k: done[k] for k in ("status", "operation", "pose", "saved", "reason") if k in done}}
+        mark = msg.get("for")
+        if mark is not None:
+            # One look for one question his PC is asking right now. The mark goes back with the answer, so it can't serve another.
+            if not isinstance(mark, str) or not re.fullmatch(r"[0-9a-f]{32}", mark):
+                return {"ok": False, "error": "that isn't a mark for one look"}
+            if self._session(root, {"do": "state"}, timeout=1) is not None:          # Welcome has the camera: leave it alone
+                return {"ok": True, "status": "busy", "operation": "verify", "for": mark}
+            result = self._verify(root, profile, purpose="sensitive_request", seconds=6, most=18)
+            return {"ok": True, "status": str(result.get("status")), "operation": "verify", "for": mark}
+        # face_verify: one fresh check, by the proven verifier, with the camera to itself
+        self._stop_session(root)
+        result = self._verify(root, profile)
+        return {"ok": True, **{k: result[k] for k in ("status", "operation", "reason", "duration_ms") if k in result}}
+
+    def _verify(self, root, profile, purpose="authorized_retest", seconds=8, most=25):
+        try:
+            ran = subprocess.run([self._face_python(root), str(root / "verify.py"), "verify", "--profile", profile, "--purpose", purpose,
+                                  "--models", str(root / "models"), "--private-dir", str(root / "private"), "--timeout", str(seconds)],
+                                 stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=most)
+            result = json.loads(ran.stdout)
+            if not isinstance(result, dict) or not isinstance(result.get("status"), str):
+                raise ValueError
+            return result
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return {"status": "camera_unavailable", "operation": "verify", "reason": "The check didn't finish."}
 
     def _write(self, path: Path, data):
         tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
@@ -190,6 +329,35 @@ class Gate:
             return "tap"
         return False
 
+    def _release(self, do, msg):
+        """An update Nate published. The PC only names a version here; winston_update.py, as root, checks Nate's signature itself
+        and decides. "ask" makes the desk ask him, in words that are kept on the Pi."""
+        if do == "status":
+            out = {"ok": True, "available": (self.dir / "release").is_dir()}
+            place = Path(os.environ.get("WINSTON_UPDATE_STATE", "/var/lib/winston-update"))
+            for name in ("status", "installed"):
+                try:
+                    found = json.loads((place / f"{name}.json").read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    found = {}
+                out[name] = {k: found[k] for k in ("state", "version", "says", "at", "request", "number") if isinstance(found.get(k), (str, int, float))} if isinstance(found, dict) else {}
+            return out
+        key = msg.get("id")
+        if not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{32}", key):
+            return {"ok": False, "error": "invalid request"}
+        if do == "ask":
+            if not (self.dir / "talk").is_dir():
+                return {"ok": False, "error": "the desk can't speak"}
+            self._write(self.dir / "talk" / "update.json", {"id": key, "at": time.time()})
+            return {"ok": True}
+        version = msg.get("version")
+        if not isinstance(version, str) or not re.fullmatch(r"[0-9a-f]{12}", version):
+            return {"ok": False, "error": "invalid version"}
+        if not (self.dir / "release").is_dir():
+            return {"ok": False, "error": "this desk unit can't fetch updates yet"}
+        self._write(self.dir / "release" / "request.json", {"id": key, "do": do, "version": version, "at": time.time()})
+        return {"ok": True}
+
     def _next_approvals(self, limit=8):
         approvals = []
         folder = self.dir / "approvals"
@@ -220,6 +388,7 @@ class Gate:
                 "scope_sha256": item["scope_sha256"],
                 "expires_at": item["expires_at"],
                 "action": {"kind": item["kind"], "inputs": item["params"]},
+                "origin": item.get("origin") or "",           # who asked, as the gateway established it; it grants nothing by itself
             })
         return approvals
 
@@ -241,7 +410,7 @@ class Gate:
 
     VOICE_WAITS = {"list": 20, "describe": 110, "choose": 60, "play": 60, "stop": 5, "six": 3, "progress": 0}
 
-    def _voices_ask(self, msg):
+    def _voices_ask(self, msg, wait=None):
         do, folder = msg.get("do"), self.dir / "talk"
         fields = {"describe": {"description": 1000}, "choose": {"voice": 160, "name": 40}, "play": {"voice": 160}}.get(do, {})
         if do not in self.VOICE_WAITS or set(msg) - {"op", "rid", "do", *fields}:
@@ -268,7 +437,7 @@ class Gate:
             return {"ok": False, "error": "My voice isn't running"}
         mark = uuid.uuid4().hex
         self._write(folder / "voices-ask.json", {"id": mark, "do": do, "at": time.time(), **ask})
-        until = time.time() + self.VOICE_WAITS[do]
+        until = time.time() + (self.VOICE_WAITS[do] if wait is None else wait)
         while time.time() < until:
             found = read_answer()
             if found.get("id") == mark and "ok" in found:
@@ -296,6 +465,9 @@ class Gate:
                 return {"ok": False, "error": "Unexpected voice request fields"}
             if op == "voice_status":
                 found, ready = self._voices_made(), self._talking()
+                if ready and not found:          # the list isn't here yet: ask the talking program to read the account now
+                    self._voices_ask({"op": "voices", "do": "list"}, wait=8)
+                    found = self._voices_made()
                 return {"ok": True, "catalog": [{**voice, "playable": True} for voice in found], "preview": ready, "say": False,
                         "reason": None if ready and found else "No voices have been made for me yet" if ready else "My voice isn't running", "pending": []}
             if op == "voice_prepare":
@@ -332,8 +504,8 @@ class Gate:
             # What he chose on the PC, for everything here that speaks, writes to him or waits for a tap.
             wanted = msg.get("preferences")
             rules = {"name": str, "manner": str, "manner_prompt": str, "voice": str, "quiet": bool, "idle_minutes": int}
-            wanted = {"about": "", **wanted} if isinstance(wanted, dict) else wanted       # a PC from before he could add his own words
-            rules["about"] = str
+            wanted = {"about": "", "rest": True, **wanted} if isinstance(wanted, dict) else wanted       # a PC from before he could add his own words, or choose whether Winston rests
+            rules["about"], rules["rest"] = str, bool
             if not isinstance(wanted, dict) or set(wanted) != set(rules) or any(type(wanted[k]) is not kind for k, kind in rules.items()):
                 return {"ok": False, "error": "invalid preferences"}
             if any(len(v) > (1200 if k == "about" else 300) for k, v in wanted.items() if isinstance(v, str)) or not 2 <= wanted["idle_minutes"] <= 120:
@@ -345,11 +517,14 @@ class Gate:
         if op == "talk":
             # A tap, or a word typed on the PC, for the microphones on the desk.
             do, folder = msg.get("do"), self.dir / "talk"
-            if do not in ("status", "toggle", "wake", "close", "tell", "hush"):
+            if do not in ("status", "toggle", "wake", "close", "tell", "hush", "hear", "type"):
                 return {"ok": False, "error": "unknown request"}
             walk, lines = msg.get("walk"), msg.get("lines")
             if do == "tell" and not (isinstance(walk, str) and re.fullmatch(r"[0-9a-f]{32}", walk) and isinstance(lines, list) and 0 < len(lines) <= 8
                                      and all(isinstance(line, str) and 0 < len(line.strip()) <= 700 for line in lines) and sum(map(len, lines)) <= 2000):
+                return {"ok": False, "error": "nothing to say"}
+            typed = msg.get("text")
+            if do == "type" and not (isinstance(typed, str) and 0 < len(typed.strip()) <= 600):
                 return {"ok": False, "error": "nothing to say"}
             try:
                 state = json.loads((folder / "state.json").read_text(encoding="utf-8"))
@@ -359,11 +534,39 @@ class Gate:
             now = state.get("state")
             if available and do in ("tell", "hush"):      # an explanation of what is on his screen, line by line; "hush" ends it
                 self._write(folder / "tell.json", {"walk": walk, "lines": lines, "anyway": msg.get("anyway") is True, "at": time.time()} if do == "tell" else {"walk": None, "at": time.time()})
+            elif available and do == "type":              # typed in Ask Winston on his PC: the same conversation as a spoken line
+                self._write(folder / "typed.json", {"id": uuid.uuid4().hex, "text": typed.strip(), "at": time.time()})
             elif available and do != "status":
                 self._write(folder / "ask.json", {"id": uuid.uuid4().hex, "do": do, "at": time.time()})
-                now = "closed" if do == "close" or do == "toggle" and now == "open" else "open"
+                now = now if do == "hear" else "closed" if do == "close" or do == "toggle" and now == "open" else "open"
             return {"ok": True, "available": available, "state": now if available else "off", "voice": str(state.get("voice") or "")[:200],
-                    "telling": state.get("telling") if available else None}
+                    "telling": state.get("telling") if available else None, "resting": state.get("state") == "resting",
+                    # when he, or somebody else, was last heard: decides how Winston reaches him. Never what was said.
+                    "who": {k: state["who"].get(k) for k in ("him", "other") if isinstance(state["who"].get(k), (int, float))} if isinstance(state.get("who"), dict) else {},
+                    # for the listening test: when a voice was last heard and whether it was clear. Never the words.
+                    "heard": {k: state["heard"].get(k) for k in ("at", "clear")} if isinstance(state.get("heard"), dict) else None, "now": time.time(),
+                    "piper": Path(os.environ.get("WINSTON_PIPER", "/var/lib/winston/piper")).joinpath("voice.onnx").is_file()}
+        if op == "maintainer_number":
+            # Typed by a person in Settings on his paired PC, under "For Nate". The WhatsApp service reads it, checks it again and
+            # only then uses it; nothing a message, an email or the desk voice says can reach this.
+            number = msg.get("number")
+            if not isinstance(number, str) or not re.fullmatch(r"\+[1-9][0-9]{7,14}", number):
+                return {"ok": False, "error": "invalid number"}
+            directory = self.dir / "maintenance-feedback" / self.device
+            directory.mkdir(parents=True, exist_ok=True)
+            self._write(directory / "maintainer-number.set", {"number": number, "at": time.time()})
+            return {"ok": True}
+        if op in ("release_status", "release_install", "release_confirm", "release_back", "release_ask"):
+            return self._release(op[8:], msg)
+        if op == "reach_him":
+            # Something his PC wants him to know while he is away. Only which one: the words are kept in winston_whatsapp.py.
+            key, what = msg.get("id"), msg.get("what")
+            if not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{32}", key) or what not in ("update", "limit", "waiting"):
+                return {"ok": False, "error": "nothing to say"}
+            directory = self.dir / "maintenance-feedback" / self.device
+            directory.mkdir(parents=True, exist_ok=True)
+            self._write(directory / "reach-him.set", {"id": key, "what": what, "at": time.time()})
+            return {"ok": True}
         if op == "maintenance_feedback":
             try:
                 key = uuid.UUID(str(msg.get("id")))
@@ -392,6 +595,13 @@ class Gate:
                     j["state"] = "queued"
                     self._write(f, j)
             return {"ok": True, "server": "winston-pi"}
+        if op == "camera_status":
+            # For Welcome's face step and Settings: plainly, whether a face can be learned here, and why not.
+            ready, why = camera_ready([self._face_root()])
+            return {"ok": True, "pi_ready": ready, "preview": ready, "preview_transport": "private_link" if ready else None,
+                    "enroll": ready, "verify": ready, "one_look": ready, "learned": ready and self._face_learned(), "why": why[:200]}
+        if op in ("camera_preview_start", "camera_preview_state", "camera_preview_frame", "camera_preview_stop", "face_enroll", "face_verify"):
+            return self._camera(op, msg)
         if op == "camera_sync":
             revision = msg.get("revision")
             enabled = msg.get("enabled")

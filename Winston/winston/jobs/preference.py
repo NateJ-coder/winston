@@ -17,6 +17,10 @@ def run(job_id, params, ctx):
     text = params.get("request")
     if not isinstance(text, str) or not text.strip() or len(text) > 500:
         raise JobError("Tell me what you'd like different, in a sentence.")
+    from .. import commands
+    if commands.PATTERNS["setting"].fullmatch(text.strip().rstrip(".!?").casefold()):       # "open that setting", said aloud or on WhatsApp
+        ctx.w.store.enqueue_desktop_request("setting:" + job_id, "open_setting", {"source": "asked"})
+        return _answer(job_id, "Settings is open on your PC.")
     ctx.step("Finding the setting you mean")
     result = preferences.say(ctx.w, text)
     if not result["handled"]:

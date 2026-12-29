@@ -114,9 +114,9 @@ UNAVAILABLE_TOOLS = {
     "pdf_merge": "offline", "file_job": "proposed", "filing": "proposed",
     "task_add": "offline", "task_status": "offline", "task_due": "offline",
     "task_pin": "offline", "daily_brief": "offline", "reminders": "proposed",
-    "calendar": "proposed", "calendar_add": "proposed", "mail_saved": "offline",
+    "calendar_add": "proposed", "mail_saved": "offline",
     "contact_find": "offline", "draft_create": "offline", "draft_revise": "offline",
-    "draft_approve": "offline", "draft_discard": "offline", "outlook_read": "proposed",
+    "draft_approve": "offline", "draft_discard": "offline",
     "outlook_draft": "proposed", "away_mode": "proposed", "phone_calls": "idea",
     "lookup": "proposed", "pc_repair": "proposed",
     "pi_check": "proposed", "screen_select": "idea", "conversation": "proposed",
@@ -132,6 +132,10 @@ RELEASE_TOOLS["browser_task"] = {
                "address": ("text", False)},           # a website he has not used with Winston before; always the finger itself
 }
 RELEASE_TOOLS["pc_check"] = {"kind": "pc_check", "access": "read", "approval": "none", "inputs": {"what": ("text", True)}}
+# His question, asked aloud at the desk, opened as a Lookup page on his PC. It opens Winston's own window and nothing else.
+RELEASE_TOOLS["lookup_show"] = {"kind": "lookup_show", "access": "read", "approval": "none", "inputs": {"question": ("text", True)}}
+# Only opens the page on his PC that shows where his signature would go. Signing happens there, with his fingerprint.
+RELEASE_TOOLS["pdf_sign"] = {"kind": "pdf_sign", "access": "create", "approval": "none", "inputs": {"document": ("text", True), "date": ("yes/no", False)}}
 RELEASE_TOOLS["print_file"] = {"kind": "print_file", "access": "create", "approval": "none", "inputs": {"query": ("text", True), "everything": ("yes/no", False)}}
 # His yes to something a tool from the sandbox wants (winston_workshop.py). Nothing but that yes comes back.
 RELEASE_TOOLS["workshop_allow"] = {
@@ -141,6 +145,16 @@ RELEASE_TOOLS["workshop_allow"] = {
 RELEASE_TOOLS["preference_change"] = {
     "kind": "preference_change", "access": "note", "approval": "none",
     "inputs": {"request": ("text", True)},
+}
+# Reading only. What other people wrote comes back once, to be read to him, and forget_text() then takes it out of the record.
+RELEASE_TOOLS["outlook_read"] = {
+    "kind": "outlook_read", "access": "read", "approval": "none",
+    "inputs": {"sender": ("text", False), "subject": ("text", False), "when": ("text", False), "unread": ("text", False), "want": ("text", False),
+               "mailbox": ("text", False)},
+}
+RELEASE_TOOLS["calendar"] = {
+    "kind": "calendar", "access": "read", "approval": "none",
+    "inputs": {"when": ("text", False), "want": ("text", False), "which": ("text", False), "calendar": ("text", False)},
 }
 RELEASE_TOOLS["outlook_confirmed_send"] = {
     "kind": "outlook_confirmed_send", "access": "contact", "approval": "ask",
@@ -392,7 +406,7 @@ def _permission_payload(tool_name, device, inputs, *, approval_id, approval_vers
 QUICK = {"screen_open_file", "screen_observe", "screen_watch", "screen_describe_latest", "screen_point", "file_ocr"}
 
 
-def submit_email(state_dir, device, words, channel, at, *, to="", subject="", message="", from_job="", request_id=None):
+def submit_email(state_dir, device, words, channel, at, *, to="", subject="", message="", from_job="", found="", request_id=None):
     """An email he asked for himself. `words` are exactly what he said, newest first, and travel with the job: his "send" is
     the only thing that lets the PC send it, and the PC reads them again itself. Only two callers may use this, both of which know
     it is him: the job gate for his own PC, and the WhatsApp gateway after checking the sender. submit_call can only ever draft."""
@@ -406,13 +420,20 @@ def submit_email(state_dir, device, words, channel, at, *, to="", subject="", me
         params = {key: value.strip() for key, value in (("to", to), ("subject", subject), ("message", message)) if value.strip()}
         if set(params) < {"to", "message"} or len(message) > 5000 or len(to) > 500 or len(subject) > 200:
             raise JobToolError("Say who the email is for and what it should say")
+        if found:                 # "that file": which search he was just told about. The PC takes the file from its own record of it.
+            params["_found"] = {"job": _name(found, "job ID")}
     params["_consent"] = {"channel": channel, "words": [str(w)[:4000] for w in words], "at": at}
     return _submit(st, request_id, device, "email_write", params, {"catalog_version": CATALOG_VERSION, "tool": "email_write", "approval_version": 0})
 
 
 def submit_call(state_dir, device, tool_name, inputs, *, request_id=None,
-                approved=False, approval_version=1):
-    """Submit one registered capability through the controlled, model-facing entry point."""
+                approved=False, approval_version=1, origin=""):
+    """Submit one registered capability through the controlled, model-facing entry point.
+
+    `origin` is "craige" only when the gateway itself established that this is his own request. It is never one of the inputs, so
+    no model, email or document can write it, and it is no permission: his PC decides whether it still asks him."""
+    if origin not in ("", "craige"):
+        raise JobToolError("Unknown origin")
     if tool_name in UNAVAILABLE_TOOLS:
         return {
             "ok": False, "state": "unavailable", "tool": tool_name,
@@ -501,13 +522,14 @@ def submit_call(state_dir, device, tool_name, inputs, *, request_id=None,
         proposal = {
             "id": approval_id, "request_id": request_id, "device": device,
             "tool": tool_name, "kind": spec["kind"], "params": params,
-            "scope_sha256": scope, "state": "pending", "created": time.time(),
+            "scope_sha256": scope, "state": "pending", "created": time.time(), "origin": origin,
             "catalog_version": CATALOG_VERSION,
             "expires_at": time.time() + (60 if tool_name in QUICK else 600),
         }
         created = st.publish_new("approvals", approval_id, proposal)
         existing = st.read("approvals", approval_id)
-        immutable = ("request_id", "device", "tool", "kind", "params", "scope_sha256")
+        immutable = ("request_id", "device", "tool", "kind", "params", "scope_sha256", "origin")
+        existing.setdefault("origin", "")                  # one from before this was written down
         if not created and any(existing.get(k) != proposal.get(k) for k in immutable):
             raise JobToolError(
                 f"Request ID {request_id!r} was already proposed with different inputs"
@@ -848,6 +870,18 @@ def job_status(state_dir, job_id):
         out["message"] = res.get("message")
         out["result"] = res.get("result")   # unchanged: evidence, coverage, pending, ambiguity, warnings
     return out
+
+
+def forget_text(state_dir, job_id):
+    """Take other people's words out of a finished reading job. Who each email is from, its subject and its date stay."""
+    st = State(state_dir)
+    res = st.read("results", _name(job_id, "job ID"))
+    result = (res or {}).get("result")
+    if not isinstance(result, dict) or not any("text" in item for item in result.get("emails") or [] if isinstance(item, dict)):
+        return False
+    result["emails"] = [{key: item.get(key) for key in ("from", "at", "subject")} for item in result["emails"] if isinstance(item, dict)]
+    st.replace("results", job_id, res)
+    return True
 
 
 def withdraw_job(state_dir, job_id) -> bool:

@@ -14,8 +14,8 @@ import time
 import uuid
 from pathlib import Path
 
-from . import helper, itshim, notebook, preferences, quiet, screenoverlay, touch, winutil
-from .jobs import allow, azores, documents, files, microsoft, pccheck, preference, printing, sendmail, troubleshoot, web, writemail
+from . import helper, itshim, notebook, preferences, quiet, report, screenoverlay, touch, winutil
+from .jobs import allow, azores, documents, files, lookuppage, microsoft, pccheck, preference, printing, reading, sendmail, signing, troubleshoot, web, writemail
 from .store import TERMINAL, Store
 from .transport import (AuthFailed, DemoTransport, IdentityChanged, NotEnrolled, SimulatedPi, SshTransport,
                         TransientError, TransportError)
@@ -35,7 +35,8 @@ JOB_KINDS = {azores.KIND: azores.run, documents.SEARCH_KIND: documents.run_searc
              files.POINT_KIND: files.run_point,
              troubleshoot.KIND: troubleshoot.run, microsoft.KIND: microsoft.run,
              sendmail.KIND: sendmail.run, web.KIND: web.run, preference.KIND: preference.run,
-             writemail.KIND: writemail.run, pccheck.KIND: pccheck.run, printing.KIND: printing.run, allow.KIND: allow.run}
+             writemail.KIND: writemail.run, reading.MAIL_KIND: reading.run_mail, reading.CALENDAR_KIND: reading.run_calendar,
+             pccheck.KIND: pccheck.run, printing.KIND: printing.run, allow.KIND: allow.run, lookuppage.KIND: lookuppage.run, signing.KIND: signing.run}
 JOB_APPROVALS = {files.OPEN_KIND: "ask", files.EDIT_KIND: "ask", files.OCR_KIND: "ask",
                  files.OBSERVE_KIND: "ask", files.WATCH_KIND: "ask",
                  files.POINT_KIND: "ask", files.DESCRIBE_KIND: "ask", troubleshoot.KIND: "ask", sendmail.KIND: "ask",
@@ -62,9 +63,13 @@ TASK_TITLES = {
     web.KIND: "Working on a website",
     preference.KIND: "Changing how I do things",
     writemail.KIND: "Writing your email",
+    reading.MAIL_KIND: "Reading your email",
+    reading.CALENDAR_KIND: "Looking at your calendar",
     pccheck.KIND: "Checking your PC",
     printing.KIND: "Printing",
+    signing.KIND: "Getting a document ready to sign",
     allow.KIND: "Passing on your OK",
+    lookuppage.KIND: "Opening Lookup",
 }
 STOP_CHECK_SECONDS = 3.0   # how often a long step asks the Pi whether his head was tapped
 
@@ -106,6 +111,7 @@ class Worker:
         self._stop = False
         self._lock = threading.RLock()
         self.events = collections.deque(maxlen=200)
+        report.WORKER = self
         self.state = {"code": "starting", "label": STATE_LABELS["starting"], "detail": "", "attempt": 0,
                       "next_retry_at": None, "simulated": cfg.get("mode") == "demo", "since": time.time()}
         self.current = None   # {"id", "steps": [...], "step"}
@@ -116,6 +122,10 @@ class Worker:
         self._camera_retry_after = 0.0
         self._voice_retry_after = 0.0
         self._voiceid = {"available": False, "learned": False}
+        self._camera = {"reached": False, "why": ""}          # what the desk unit says about its camera, for Welcome's face step
+        self._looking = threading.Lock()                      # one look by the camera at a time
+        self.signin = None                                    # signin.py, set by the app
+        self.passed = {}                                      # approval -> the note to show, for what went ahead on his sign-in
         self._shared, self._share_retry_after = None, 0.0
         self._voice_status = {
             "say": False, "preview": False, "catalog": [],
@@ -225,6 +235,38 @@ class Worker:
             return ""
         return str(reply.get("state") or "") if reply.get("ok") and reply.get("available") else ""
 
+    def desk_type(self, text) -> bool:
+        """A typed line this PC has no short command for, handed to the conversation on the desk unit. False when it can't be."""
+        transport = self.transport
+        if transport is None or transport.simulated or self.state.get("code") != "connected" or not 0 < len(text.strip()) <= 600:
+            return False
+        try:
+            reply = transport.request({"op": "talk", "do": "type", "text": text.strip()}, timeout=8)
+        except TransportError:
+            return False
+        return bool(reply.get("ok") and reply.get("available"))
+
+    def desk_hear(self, seconds=11, pause=time.sleep) -> str:
+        """The listening test: the desk unit hears for ten seconds and says whether a voice reached it. "clear", "unclear",
+        "nothing", "old" for a desk unit from before the test, or "" when it can't be asked. The words never come here."""
+        transport = self.transport
+        if transport is None or transport.simulated or self.state.get("code") != "connected":
+            return ""
+        try:
+            began = transport.request({"op": "talk", "do": "hear"}, timeout=8)
+            if not began.get("ok"):
+                return "old"
+            if not began.get("available") or "now" not in began:
+                return "" if "now" in began else "old"
+            for _ in range(int(seconds)):
+                pause(1)
+                heard = transport.request({"op": "talk", "do": "status"}, timeout=8).get("heard") or {}
+                if float(heard.get("at") or 0) >= float(began["now"]) - 0.5:
+                    return "clear" if heard.get("clear") else "unclear"
+        except (TransportError, TypeError, ValueError):
+            return ""
+        return "nothing"
+
     def desk_tell(self, do, **more) -> dict:
         """Have the desk unit say something line by line ("tell"), stop it ("hush"), or say where it is ("status").
         {} when it can't: not connected, an older one, not listening, or he wants quiet. Quiet evenings are for what he
@@ -278,10 +320,93 @@ class Worker:
                 self._voice_status = {**self._voice_status, "catalog": [{**v, "playable": True} for v in reply["voices"] if isinstance(v, dict)]}
         return reply
 
+    def camera_status(self, ask=False):
+        """Whether Welcome can use the camera on the desk unit, and the plain reason when it can't. `ask` asks the desk unit now."""
+        transport = self.transport
+        if transport is None or self.state.get("code") != "connected" or transport.simulated:
+            return {"preview": False, "enroll": False, "verify": False, "reached": False, "pi_ready": False, "why": "I can’t reach my camera just now."}
+        if ask:
+            self._ask_camera(transport)
+        return {"preview": False, "enroll": False, "verify": False, "pi_ready": False, **self._camera}
+
+    def _ask_camera(self, transport):
+        try:
+            reply = transport.request({"op": "camera_status"}, timeout=10)
+        except TransientError:
+            raise
+        except TransportError as exc:
+            old = "unsupported operation" in str(exc)        # a desk unit from before this question existed
+            self._camera = {"reached": old, "pi_ready": False,
+                            "why": "My desk unit needs its update before I can use my camera here." if old else "I can’t reach my camera just now."}
+            return
+        self._camera = {"reached": True, "pi_ready": reply.get("pi_ready") is True, "why": str(reply.get("why") or "")[:200],
+                        "preview": reply.get("preview") is True and reply.get("preview_transport") in ("pi_screen", "private_link"),
+                        "preview_transport": reply.get("preview_transport") if reply.get("preview") is True else None,
+                        "enroll": reply.get("enroll") is True, "verify": reply.get("verify") is True,
+                        "one_look": reply.get("one_look") is True, "learned": reply.get("learned") is True}
+
+    def face_ready(self) -> str:
+        """Why one look by the desk camera can't say whether it's him: "off", "away", "old", "no camera", "not learned", or nothing."""
+        if not self.cfg.get("camera_checks_enabled", False):
+            return "off"
+        transport = self.transport
+        if transport is None or transport.simulated or self.state.get("code") != "connected" or not self._camera.get("reached"):
+            return "away"
+        if not self._camera.get("pi_ready"):
+            return "no camera"
+        if not self._camera.get("one_look"):
+            return "old"
+        return "" if self._camera.get("learned") else "not learned"
+
+    def face_check(self) -> str:
+        """One fresh look, for the one thing that needs to know now. "match" only when it is clearly him; anything else says why not.
+        The mark goes there and back, so an answer to another question can never count for this one. No picture comes here."""
+        if why := self.face_ready():
+            return why
+        if not self._looking.acquire(blocking=False):
+            return "busy"
+        try:
+            mark = uuid.uuid4().hex
+            reply = self.transport.request({"op": "face_verify", "for": mark}, timeout=40)
+            if reply.get("for") != mark:
+                return "old"
+            return str(reply.get("status") or "inconclusive")
+        except (TransportError, AttributeError):
+            return "away"
+        finally:
+            self._looking.release()
+
+    def camera(self, op, timeout=15, **fields):
+        """One camera request to the desk unit, for Welcome's face step. Raises in plain words when it can't be asked."""
+        transport = self.transport
+        if transport is None or self.state.get("code") != "connected" or transport.simulated:
+            raise RuntimeError("I can’t reach my camera just now.")
+        try:
+            return transport.request({"op": op, **fields}, timeout=timeout)
+        except TransportError as exc:
+            raise RuntimeError("My desk unit needs its update before I can use my camera here." if "unsupported operation" in str(exc)
+                               else str(exc)[:200] or "I can’t reach my camera just now.") from None
+
+    def refresh_voices(self):
+        """He pressed "Try again" where the voices are chosen: ask the desk unit for them now. Never raises; the page shows what came back."""
+        transport = self.transport
+        if transport is not None and self.state.get("code") == "connected" and not transport.simulated:
+            try:
+                self._ask_voices(transport)
+            except Exception as exc:                 # the line dropped while asking: he is told the voices can't be reached
+                with self._lock:
+                    self._voice_status = {"say": False, "preview": False, "catalog": [], "reason": str(exc)[:200] or "The Pi voice service is unavailable"}
+        return self.voice_status()
+
     def _sync_voice(self, transport):
         if transport.simulated or time.monotonic() < self._voice_retry_after:
             return
         self._voice_retry_after = time.monotonic() + 30
+        self._ask_voices(transport)
+        self._ask_camera(transport)
+        self.refresh_voiceid(transport)
+
+    def _ask_voices(self, transport):
         try:
             reply = transport.request({"op": "voice_status"}, timeout=15)
         except TransientError:
@@ -297,7 +422,6 @@ class Worker:
                       "reason": reply.get("error") or "The Pi voice service is unavailable"}
         with self._lock:
             self._voice_status = status
-        self.refresh_voiceid(transport)
 
     def refresh_voiceid(self, transport=None):
         """Whether the desk unit can learn his voice, and whether it knows it already."""
@@ -409,6 +533,8 @@ class Worker:
         entry = {"t": time.time(), "text": text, "level": level}
         self.events.append(entry)
         getattr(log, "warning" if level == "warn" else "info")(text)
+        if level != "info":                       # what went wrong, for Nate's report: a kind and a reason, nothing of his
+            report.add(level, text)
 
     def status(self):
         with self._lock:
@@ -564,9 +690,16 @@ class Worker:
             self.event(
                 f"Approval needed locally: {item['tool']} for request {item['request_id']}"
             )
-            from .asks import QUICK, approval_view
-            title = approval_view({**item, "status": "pending", "created": time.time()}, time.time())["title"]
-            self._needs_him(item["id"], title, "I need your OK", 60 if item["tool"] in QUICK else 600)
+            if self.signin is None or not self.signin.take(item):
+                self.ask_ok(item)
+
+    def ask_ok(self, item, spent=0.0):
+        """Put the question to him. `spent` is how much of its time has gone already."""
+        if not any(row["id"] == item["id"] and row["status"] == "pending" for row in self.store.approval_requests(100)):
+            return                                            # answered meanwhile
+        from .asks import QUICK, approval_view
+        title = approval_view({**item, "status": "pending", "created": time.time()}, time.time())["title"]
+        self._needs_him(item["id"], title, "I need your OK", max(5, (60 if item["tool"] in QUICK else 600) - spent))
 
     def _needs_him(self, key: str, title: str, label: str, seconds: float):
         """Tell him something waits for his answer. While he presents, Windows holds the message for later."""
@@ -654,22 +787,45 @@ class Worker:
             if event_id:
                 transport.request({"op": "event_ack", "id": event_id}, timeout=10)
             return
+        if kind == "winston_resting":
+            # Nobody has needed him for the time he chose. One small note that goes by itself, and his window shows him at rest.
+            self.resting = True
+            reach = getattr(self, "reach", None)
+            if reach is None:
+                screenoverlay.notice("", "I'm having a rest. Touch my case when you need me.")
+            else:                                             # only worth a card while he is there; never spoken, he is closing his microphones
+                reach.tell("rest", "I'm having a rest. Touch my case when you need me.", speak=False, minor=True)
+            self.event("Winston is resting")
+            if event_id:
+                transport.request({"op": "event_ack", "id": event_id}, timeout=10)
+            return
+        if kind == "update_answer":
+            updates = getattr(self, "updates", None)          # his spoken answer to the one question an update asks
+            if event_id:
+                transport.request({"op": "event_ack", "id": event_id}, timeout=10)
+            if updates is not None:
+                updates.heard(event.get("payload") or {})
+            return
+        if getattr(self, "reach", None) is not None and kind in touch.EVENT_GESTURES | {"winston_wake": 1}:
+            self.reach.seen()                                 # a tap on Winston's head: somebody is at the desk
         if kind == "winston_wake":
+            self.resting = False
             payload = event.get("payload") or {}
+            # His face decides only when he switched the face check on for this PC. Whatever the desk unit made of its
+            # camera otherwise (none fitted, nothing set up yet, a choice left over from another PC) never blocks a tap.
             camera_requested = bool(self.cfg.get("camera_checks_enabled", False))
-            presence_ok = payload.get("wake_allowed") is True
-            if camera_requested and payload.get("status") != "match":
-                presence_ok = False
+            # And when the desk unit says it isn't checking faces at taps at all ("disabled": that part isn't set up there),
+            # a tap goes through: a face learned in Welcome must never be the reason his taps stop working.
+            presence_ok = (not camera_requested or payload.get("status") == "disabled"
+                           or (payload.get("wake_allowed") is True and payload.get("status") == "match"))
             if self.touch_practice_active():
                 desktop_kind = "touch_practice"
             elif not presence_ok:
-                # Opening the microphone may need his face; closing it never does.
+                # Opening the microphone may need his face; closing it never does. A tap that is refused says why on his screen.
                 desktop_kind = ("touch_listen_off" if payload.get("wake_gesture") == "one"
-                                and self.cfg.get("listening_available", False) else "touch_noop")
-            elif payload.get("wake_gesture") == "one":
-                desktop_kind = touch.ACTION_KINDS[touch.normalize_shortcuts(self.cfg.get("touch_shortcuts"))["one"]]
+                                and self.cfg.get("listening_available", False) else "touch_refused")
             else:
-                desktop_kind = "touch_listen_wake"
+                desktop_kind = "touch_listen_wake"       # a touch while he rests only wakes him, whatever that tap is set to do
             request_id = f"pi-event:{event_id}"
             created = self.store.enqueue_desktop_request(request_id, desktop_kind, {
                 "gesture": "wake",
@@ -681,7 +837,8 @@ class Worker:
             wake_outcome = (
                 "recorded tutorial gesture" if desktop_kind == "touch_practice"
                 else "woke Winston" if presence_ok
-                else "closed the microphone" if desktop_kind == "touch_listen_off" else "stayed quiet"
+                else "closed the microphone" if desktop_kind == "touch_listen_off"
+                else f"refused, face check said {str(payload.get('status', 'unknown'))[:30]}"
             )
             self.event(
                 f"Wake event {event_id}: {wake_outcome}"
@@ -772,12 +929,16 @@ class Worker:
         self.current = {"id": job["id"], "kind": job["kind"], "steps": [], "step": None, "started": time.time()}
         self.link_lost_during_job = False
         ctx = JobContext(self, transport, job)
+        carry = None
         self.store.update(job["id"], status="running", message="Running")
         from .day import doing, job_view
         screenoverlay.answered(job["id"])
         screenoverlay.activity("working", doing(job), fresh=True, task={"expected": self._typical_steps(job["kind"])})
+        if note := self.passed.pop(((job["params"] or {}).get("_permission") or {}).get("approval_id"), ""):
+            screenoverlay.notice("", note)                    # beside the work it is about
         try:
             result = runner(job["id"], job["params"], ctx)
+            carry = result.pop("_carry", None)       # other people's words, for the desk unit to read to him once: never written down here
             reused = bool(result.get("reused_existing_output"))
             status = result.get("job_status", "completed")
             if "draft_file" in result:
@@ -833,7 +994,7 @@ class Worker:
                 self.event("Connection was lost during the job; result kept locally and will be reported "
                            "after reconnecting")
                 raise TransientError("connection lost during job")
-            self._report(transport, job)
+            self._report(transport, job, carry)
 
     def _write_down(self, job, steps):
         """Keep it in the notebook. When it failed, Claude works out what he can do, without holding anything up."""
@@ -860,9 +1021,12 @@ class Worker:
         except Exception as exc:
             self.event(f"No help for job {job['id']}: {exc}", "warn")
 
-    def _report(self, transport, job):
+    def _report(self, transport, job, carry=None):
+        result = _summary(job["result"])
+        if carry and isinstance(result, dict):
+            result = result | carry
         reply = transport.request({"op": "result", "id": job["id"], "status": job["status"],
-                                   "message": job["message"], "result": _summary(job["result"])})
+                                   "message": job["message"], "result": result})
         self.store.update(job["id"], reported=1)
         dup = " (Pi already had it — duplicate ignored)" if reply.get("duplicate") else ""
         self.event(f"Reported result of {job['id']} to {'simulated ' if transport.simulated else ''}Pi{dup}")

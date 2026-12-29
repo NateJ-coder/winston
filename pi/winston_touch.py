@@ -22,10 +22,11 @@ EVENTS = {
     "three": "touch_triple_pressed",
     "hold": "touch_held",
     "wake": "winston_wake",
+    "rest": "winston_resting",   # he has gone to rest (nobody needed him for the time chosen on the PC): the PC shows a small note
     "interrupt": "touch_interrupt",
 }
 DEFAULT_BETWEEN_SECONDS = 0.5
-DEFAULT_HOLD_SECONDS = 0.8
+DEFAULT_HOLD_SECONDS = 2.5      # a hold has to be meant: moving the unit or resting a hand on it used to count as one
 
 
 class Gestures:
@@ -144,8 +145,10 @@ class WakeBoundary:
         self.idle_after = idle_after
         self.last_deliberate = 0.0
 
-    def resting(self, now: float) -> bool:
-        return not self.last_deliberate or now - self.last_deliberate >= self.idle_after
+    def resting(self, now: float, used: float = 0.0) -> bool:
+        """`used` is when he was last spoken with at the desk: talking to him keeps him awake as a touch does."""
+        last = max(self.last_deliberate, used)
+        return not last or now - last >= self.idle_after
 
     def wake(self, now: float):
         self.last_deliberate = now
@@ -163,14 +166,34 @@ def idle_seconds(state: Path, device: str, default: float) -> float:
         return default
 
 
+def rest_wanted(state: Path, device: str) -> bool:
+    """"Rest when I'm not needed", as chosen on the PC. On unless he switched it off."""
+    try:
+        return json.loads((state / "preferences" / f"{device}.json").read_text(encoding="utf-8")).get("rest") is not False
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
+def last_used(state: Path) -> float:
+    """When he was last spoken with at the desk (winston_talk.py notes it)."""
+    try:
+        return float(json.loads((state / "talk" / "used.json").read_text(encoding="utf-8"))["at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0.0
+
+
+def rest_event(when: float, *, device: str) -> dict:
+    return {"id": f"rest-{uuid.uuid4().hex}", "kind": EVENTS["rest"], "at": when, "device": device, "state": "pending", "acked_by": [], "payload": {}}
+
+
 def event_for_gesture(
     found: str, when: float, *, device: str, idle_level: int,
-    wake: WakeBoundary, presence,
+    wake: WakeBoundary, presence, used: float = 0.0, rest: bool = True,
 ) -> dict:
-    """Resolve one recognised gesture through the rest/wake boundary."""
+    """Resolve one recognised gesture through the rest/wake boundary. A touch while he rests only wakes him."""
     wake_result = None
     original_gesture = found
-    if wake.resting(when):
+    if rest and wake.resting(when, used):
         wake_result = presence()
         found = "wake"
         if wake_result.get("wake_allowed") is True:
@@ -228,9 +251,45 @@ def _interrupt_voice_async(socket_path):
         print(f"Voice interruption unavailable: {exc}", file=sys.stderr, flush=True)
 
 
-def _presence(provider_path: Path, *, profile: str, root: Path) -> dict:
-    if not profile:
+def camera_asked(state: Path, device: str) -> bool:
+    """Whether his PC switched the face check on. The job gate writes this down when the PC tells it (camera_sync)."""
+    try:
+        return json.loads((Path(state) / "camera-sync" / f"{device}.json").read_text(encoding="utf-8")).get("enabled") is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+WELCOME_FACE = Path(os.environ.get("WINSTON_FACE_ROOT", "/var/lib/winston/face"))
+FACE_ANSWERS = ("match", "no_match", "no_face", "inconclusive")
+
+
+def _welcome_face(root: Path = None, run=subprocess.run) -> dict:
+    """One look for the face he taught in Welcome, when his PC has the face check switched on. A real answer from the
+    camera decides; anything that stops the check from running at all (no template, a file this account can't read, no
+    camera) lets the tap through and is written in the log, so a face learned in Welcome never stops his taps working."""
+    root = Path(root or WELCOME_FACE)
+    profile = os.environ.get("WINSTON_FACE_PROFILE", "craig")
+    python = os.environ.get("WINSTON_FACE_PYTHON") or str(root / ".venv" / "bin" / "python")
+    try:
+        ran = run([python, str(root / "verify.py"), "verify", "--profile", profile, "--purpose", "touch_wake",
+                   "--models", str(root / "models"), "--private-dir", str(root / "private"), "--timeout", "8"],
+                  stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+        status = json.loads(ran.stdout).get("status")
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError) as error:
+        status = f"not run ({type(error).__name__})"
+    if status not in FACE_ANSWERS:
+        print(f"FACE CHECK SKIPPED: {str(status)[:60]}", flush=True)
         return {"enabled": False, "status": "disabled", "wake_allowed": True}
+    return {"enabled": True, "status": status, "wake_allowed": status == "match"}
+
+
+def _presence(provider_path: Path, *, profile: str, root: Path, asked: bool = True) -> dict:
+    # Until his PC asks for the face check, a tap is never held back by the camera: not by a missing one, and not by a
+    # choice left on this Pi by an earlier test. His PC applies the same rule, so the two always agree.
+    if not asked:
+        return {"enabled": False, "status": "disabled", "wake_allowed": True}
+    if not profile:
+        return _welcome_face()
     verifier_file = provider_path / "verify.py"
     if not verifier_file.is_file():
         return {"enabled": True, "status": "camera_unavailable", "wake_allowed": False}
@@ -263,7 +322,7 @@ def main():
     parser.add_argument("--double-tap-seconds", type=float, default=DEFAULT_BETWEEN_SECONDS,
                         help="Maximum quiet interval between taps (default: 0.5; tune after the hardware check)")
     parser.add_argument("--hold-seconds", type=float, default=DEFAULT_HOLD_SECONDS,
-                        help="Time before a held touch is recognised (default: 0.8)")
+                        help="Time before a held touch is recognised (default: 2.5)")
     parser.add_argument("--idle-after", type=float, default=15 * 60,
                         help="Seconds without a deliberate touch before the next gesture is a wake")
     parser.add_argument("--voice-socket", type=Path,
@@ -312,15 +371,17 @@ def main():
     resting, waiting = Resting(idle, time.time()), ""
     gestures = Gestures(args.double_tap_seconds, args.hold_seconds)
     wake = WakeBoundary(args.idle_after)
+    wake.last_deliberate = time.time()           # after a power cut he starts awake, and rests again when the time is up
+    told_resting = None
     selector = selectors.DefaultSelector()
     selector.register(monitor.stdout, selectors.EVENT_READ)
 
     def publish(found: str, when: float):
         wake.idle_after = idle_seconds(state, device, args.idle_after)
         event = event_for_gesture(
-            found, when, device=device, idle_level=resting.idle, wake=wake,
+            found, when, device=device, idle_level=resting.idle, wake=wake, used=last_used(state), rest=rest_wanted(state, device),
             presence=lambda: _presence(
-                args.face_provider, profile=args.face_profile, root=args.face_root
+                args.face_provider, profile=args.face_profile, root=args.face_root, asked=camera_asked(state, device)
             ),
         )
         event["payload"]["gpio"] = args.line
@@ -333,7 +394,8 @@ def main():
     try:
         while monitor.poll() is None:
             edges = []
-            if selector.select(gestures.next_due(time.time())):
+            due = gestures.next_due(time.time())
+            if selector.select(5.0 if due is None else min(due, 5.0)):
                 data = os.read(monitor.stdout.fileno(), 65536)
                 if not data:
                     break                       # gpiomon has gone; systemd starts this again
@@ -352,6 +414,19 @@ def main():
             now = time.time()
             for found in gestures.due(now):
                 publish(found, now)
+            # Whether he is resting, for the desk microphones (which close) and for his PC (which says so once).
+            wake.idle_after = idle_seconds(state, device, args.idle_after)
+            is_resting = rest_wanted(state, device) and wake.resting(now, last_used(state))
+            if is_resting != told_resting:
+                try:
+                    write_atomic(state / "talk" / "rest.json", {"resting": is_resting, "at": now})
+                    if is_resting and told_resting is not None:
+                        event = rest_event(now, device=device)
+                        write_atomic(events / f"{event['id']}.json", event)
+                        print("RESTING: nobody has needed him for a while", flush=True)
+                    told_resting = is_resting
+                except OSError:
+                    pass
     finally:
         selector.close()
         monitor.terminate()

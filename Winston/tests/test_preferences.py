@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT))
 os.environ.setdefault("WINSTON_HOME", tempfile.mkdtemp(prefix="winston-preferences-"))
 os.environ["WINSTON_IGNORE_CALLS"] = "1"
 
+import unseen  # noqa: E402,F401 - nothing here is drawn on the real screen
 from winston import commands, hud, preferences, quiet, screenoverlay, touch  # noqa: E402
 from winston.config import Config  # noqa: E402
 from winston.screenui import answer_layout, reading_time, under  # noqa: E402
@@ -195,7 +196,7 @@ def main():
     check("something he switched off isn't done", "switched this off" in preferences.switched_off(cfg, "browser_task") and not preferences.switched_off(cfg, "doc_search"))
     shared = preferences.for_pi(app)
     check("the desk unit is told his name, manner, voice, quiet and resting time",
-          set(shared) == {"name", "manner", "manner_prompt", "voice", "about", "quiet", "idle_minutes"} and shared["about"] == "" and shared["name"] == "Boss" and shared["voice"] == "v1")
+          set(shared) == {"name", "manner", "manner_prompt", "voice", "about", "quiet", "idle_minutes", "rest"} and shared["rest"] is True and shared["about"] == "" and shared["name"] == "Boss" and shared["voice"] == "v1")
 
     sent = []
     link = SimpleNamespace(simulated=False, request=lambda message, timeout=0: sent.append(message) or {"ok": True})

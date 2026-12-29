@@ -13,6 +13,7 @@ sys.path[:0] = [str(ROOT / "Winston"), str(ROOT / "pi"), str(ROOT / "core")]
 import winston_jobs as jobs  # noqa: E402
 import winston_job_gate as gate_module  # noqa: E402
 from winston_core import toollibrary  # noqa: E402
+import unseen  # noqa: E402,F401 - nothing here is drawn on the real screen
 from winston import hello  # noqa: E402
 from winston.worker import _permission_error  # noqa: E402
 from winston.server import App  # noqa: E402
@@ -36,7 +37,7 @@ def main():
     catalog = jobs.discover_tools(state, device)
     check(
         "discovery exposes only the registered release tools",
-        len(catalog["tools"]) == 22
+        len(catalog["tools"]) == 26
         and {item["name"] for item in catalog["tools"]}
         == {tool.name for tool in toollibrary.TOOLS if tool.status == "live"}
         and {item["name"] for item in catalog["tools"]}.issuperset(

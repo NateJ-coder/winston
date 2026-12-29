@@ -34,6 +34,7 @@ from docsearch_fixtures import build  # noqa: E402
 
 import winston_job_gate  # noqa: E402
 import winston_jobs as wj  # noqa: E402
+import unseen  # noqa: E402,F401 - nothing here is drawn on the real screen
 from winston import docsearch, worker as wmod  # noqa: E402
 from winston.config import Config  # noqa: E402
 from winston.jobs import azores  # noqa: E402

@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from PIL import Image  # noqa: E402
 
+import unseen  # noqa: E402,F401 - nothing here is drawn on the real screen
 from winston import browserai, hud, screenoverlay, screenui, showme  # noqa: E402
 from winston.config import Config  # noqa: E402
 from winston.server import App  # noqa: E402

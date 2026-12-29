@@ -29,7 +29,7 @@ const WelcomeRuntime = (() => {
     }
   }
 
-  let caps = { narration: false, voicePreview: false, voiceDescribe: false, voices: [], cameraPreview: false, previewTransport: null,
+  let caps = { narration: false, voicePreview: false, voiceDescribe: false, voices: [], camera: { reached: false, ready: false, why: "" }, cameraPreview: false, previewTransport: null,
     faceEnroll: false, faceVerify: false, speakerVerification: false };
   let status = null;
 
@@ -59,6 +59,8 @@ const WelcomeRuntime = (() => {
       previewTransport: rt.camera?.preview_transport || null,
       faceEnroll: rt.camera?.enroll === true,
       faceVerify: rt.camera?.verify === true,
+      // Why the camera can't be used, in the desk unit's own plain words; `reached` is false when it didn't answer at all.
+      camera: { reached: rt.camera?.reached === true, ready: rt.camera?.pi_ready === true, why: String(rt.camera?.why || "") },
       // The worker reports voiceprint "not_installed" until a local speaker-verification backend exists.
       speakerVerification: rt.speaker_verification === true && status.camera?.voiceprint !== "not_installed",
     };
@@ -106,14 +108,20 @@ const WelcomeRuntime = (() => {
     describe(words) { return api("voice-describe", { words }, { timeout: 130000 }); },
     /** Keeps the sample he picked as his voice. Resolves with { voice: { id, name } }. */
     keep(voice) { return api("voice-keep", { voice }, { timeout: 80000 }); },
+    /** Asks the desk unit for its voices again. Resolves with { voices, reached }; `refresh()` afterwards shows them. */
+    again() { return api("voice-refresh", {}, { timeout: 30000 }); },
   };
 
   // ------------------------------------------------------------ the Pi camera. Preview, enroll and verify are separate.
   const camera = {
     /** Starts the live preview. Returns { url } for this page to show. */
+    /** Asks the desk unit about its camera again. `refresh()` afterwards shows what it said. */
+    again() { return api("camera-refresh", {}, { timeout: 20000 }); },
     previewStart() { return api("camera-preview-start"); },
     /** { active, faces, exclusive }. `faces` is only what the Pi's detector reports. */
     previewState() { return api("camera-preview-state"); },
+    /** One frame of the live picture, { jpeg, faces, box }, when the preview comes as frames instead of a link. */
+    frame() { return api("camera-preview-frame", {}, { timeout: 5000 }); },
     previewStop() { return connected ? api("camera-preview-stop").catch(() => {}) : Promise.resolve(); },
     /** Saves a face profile on the Pi. Only called after Craige chose "Learn my face". */
     /** One pose of his face, taken from the live preview's own frames: "front" first, then the rest. */

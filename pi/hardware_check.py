@@ -177,7 +177,7 @@ def watch(seconds, idle, read=pin, clock=time.monotonic, nap=time.sleep):
 
 def judge_taps(wanted, touches):
     if wanted == "hold":
-        good = len(touches) == 1 and touches[0] >= 0.8
+        good = len(touches) == 1 and touches[0] >= 2.5        # the same as winston_touch.py: a hold has to be meant
         return good, f"held for {max(touches, default=0):.1f} seconds" + ("" if len(touches) < 2 else f", but it let go {len(touches) - 1} time(s)") + "."
     return len(touches) == wanted, f"felt {len(touches)} of {wanted}" + (f", the shortest {min(touches) * 1000:.0f} ms" if touches else "") + "."
 
@@ -200,7 +200,7 @@ def touch(card):
         show("     the sensor rests high and drops when touched. Winston handles that either way.")
     total = 0
     for name, words, wanted, seconds in (("one tap", "Tap it once.", 1, 4), ("two taps", "Tap it twice.", 2, 4), ("three taps", "Three times.", 3, 5),
-                                         ("press and hold", "Press, and hold for two seconds.", "hold", 6)):
+                                         ("press and hold", "Press, and hold for three seconds.", "hold", 7)):
         say(words, wait=False)
         touches = watch(seconds + 1, idle)
         total += len(touches)

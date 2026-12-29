@@ -37,10 +37,18 @@ $ico = Join-Path $PSScriptRoot "winston.ico"
 $voice = Join-Path $PSScriptRoot "build\DeskVoice.exe"
 & $venvPy (Join-Path $PSScriptRoot "tools\generate_practice_coverage.py")
 if ($LASTEXITCODE -ne 0) { throw "Capability catalog generation failed" }
+# Which build this is, so an update can only ever be newer: the commit, and when it was committed.
+$which = Join-Path $PSScriptRoot "build\build.json"
+$commit, $at = (& git -C $PSScriptRoot show -s --format=%H HEAD), (& git -C $PSScriptRoot show -s --format=%ct HEAD)
+if ($commit -notmatch '^[0-9a-f]{40}$') { throw "Which commit is this? git did not say" }
+[IO.File]::WriteAllText($which, "{`"version`": `"$($commit.Substring(0, 12))`", `"number`": $at}")
+$switcher = Join-Path $PSScriptRoot "tools\pc_release.ps1"
+$source = Join-Path $PSScriptRoot "winston\release.json"
 & (Join-Path $PSScriptRoot ".venv\Scripts\pyinstaller.exe") --noconfirm --clean --windowed --name Winston --icon $ico `
   --add-data "$ui;winston\ui" --add-binary "$voice;winston\ui" --add-data "$welcome;winston\ui\Welcome UI" `
   --add-data "$lookup;winston\ui\Lookup UI" `
   --add-data "$desk;winston\ui\Desk" `
+  --add-data "$which;winston" --add-data "$switcher;winston" --add-data "$source;winston" `
   --add-data "$deskAssets;winston\ui\assets" --paths $core --hidden-import pystray._win32 --collect-all playwright --collect-all pypdfium2 --collect-all pypdfium2_raw `
   --distpath (Join-Path $PSScriptRoot "App") --workpath (Join-Path $PSScriptRoot "build\work") `
   --specpath (Join-Path $PSScriptRoot "build") (Join-Path $PSScriptRoot "launch.py")

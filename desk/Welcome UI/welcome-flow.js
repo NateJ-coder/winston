@@ -130,6 +130,20 @@ const WelcomeFlow = (() => {
   const list = words => words.length < 2 ? words.join("") : words.slice(0, -1).join(", ") + " and " + words.at(-1);
   const topics = keys => PHRASES.filter(([group]) => group.some(k => keys.includes(k))).map(([, word]) => word);
 
+  /**
+   * Why the face step can't be done now, said plainly. `camera` is { reached, ready, why } from the desk unit.
+   * He must never just find the step gone.
+   */
+  function cameraTrouble(camera, connected = true) {
+    if (!connected) return "My camera can be set up when Welcome is opened from the Winston app.";
+    if (!camera || !camera.reached) return "I can't reach my camera just now, so I can't learn your face. Try again, or do this later from Settings.";
+    const why = String(camera.why || "").trim().replace(/[.\s]+$/, "");
+    return "I can't learn your face yet" + (why ? ": " + why + "." : ".") + " Nate has to finish that.";
+  }
+
+  /** Shown in place of the choice of voices when the desk unit didn't answer with them. */
+  const VOICES_UNREACHED = "I can't reach my voices on the desk just now. Check that I'm switched on, then try again. You can also carry on and choose a voice later in Settings.";
+
   function m365Intro(keys) {
     const asked = topics(keys);
     const first = asked.length ? `I can help with ${list(asked)}. ` : "Choose what I may help with. ";
@@ -180,6 +194,6 @@ const WelcomeFlow = (() => {
   const readingTime = line => Math.max(1800, Math.min(9000, 62 * String(line).length));
 
   return { KNOWN, SIGNATURE_TRIES, ABOUT_MOST, cleanAbout, VOICE_LINES, VOICE_CHECK, voiceTrouble, STAGES, STEP, STEPS, STYLES, EXAMPLE, RECOGNISE, FACE_LINE, HOLLYWOOD, POSES, STRAIGHT, style, voiceChoice, greeting, text, faceOutcome, previewHint,
-    topics, m365Intro, m365Result, resumeAt, next, previous, readingTime };
+    topics, m365Intro, m365Result, resumeAt, next, previous, readingTime, VOICES_UNREACHED, cameraTrouble };
 })();
 if (typeof module === "object") module.exports = WelcomeFlow;

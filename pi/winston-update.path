@@ -1,0 +1,8 @@
+[Unit]
+Description=His PC asked for a Winston update
+
+[Path]
+PathChanged=/var/lib/winston/jobs/release/request.json
+
+[Install]
+WantedBy=multi-user.target

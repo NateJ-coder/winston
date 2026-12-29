@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT.parent / "pi")]
 
 import winston_jobs as jobs  # noqa: E402
+import unseen  # noqa: E402,F401 - nothing here is drawn on the real screen
 from winston.jobs import azores, troubleshoot  # noqa: E402
 from winston.store import Store  # noqa: E402
 

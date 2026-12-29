@@ -1,7 +1,7 @@
 {
   "baseline": {
-    "total": 59,
-    "registered": 22
+    "total": 61,
+    "registered": 26
   },
   "rows": [
     {
@@ -689,22 +689,19 @@
     {
       "name": "calendar",
       "group": "Tasks and the day",
-      "catalog_status": "proposed",
-      "status": "proposed",
-      "entry_point": "not enabled",
-      "target": "either",
+      "catalog_status": "live",
+      "status": "registered",
+      "entry_point": "Pi typed call / local practice demo",
+      "target": "PC",
       "prerequisite": "typed inputs",
-      "test_case": "Am I free on Thursday afternoon?",
-      "expected": "Reads the Outlook calendar and finds free time.",
-      "actual": "Present in catalog as proposed; returns unavailable through release call.",
-      "remaining": "Implement or keep explicitly unavailable",
+      "test_case": "What's on today?",
+      "expected": "Reads his Outlook calendar: today, this week, the next meeting, and the link to join one.",
+      "actual": "Present in worker JOB_KINDS and release dispatcher.",
+      "remaining": "Physical/signed-in acceptance where applicable",
       "aliases": [],
       "approval": "none",
-      "required_inputs": [
-        "start",
-        "end"
-      ],
-      "code": "docs/tool-proposals/outlook.py"
+      "required_inputs": [],
+      "code": "winston.jobs.reading:run_calendar"
     },
     {
       "name": "calendar_add",
@@ -848,19 +845,19 @@
     {
       "name": "outlook_read",
       "group": "Email and messages",
-      "catalog_status": "proposed",
-      "status": "proposed",
-      "entry_point": "not enabled",
-      "target": "either",
+      "catalog_status": "live",
+      "status": "registered",
+      "entry_point": "Pi typed call / local practice demo",
+      "target": "PC",
       "prerequisite": "typed inputs",
       "test_case": "Anything new from the attorneys?",
-      "expected": "Reads recent Outlook email.",
-      "actual": "Present in catalog as proposed; returns unavailable through release call.",
-      "remaining": "Implement or keep explicitly unavailable",
+      "expected": "Reads email from his inbox to him: the latest from someone, today's, unread, a subject or a thread.",
+      "actual": "Present in worker JOB_KINDS and release dispatcher.",
+      "remaining": "Physical/signed-in acceptance where applicable",
       "aliases": [],
       "approval": "none",
       "required_inputs": [],
-      "code": "docs/tool-proposals/outlook.py"
+      "code": "winston.jobs.reading:run_mail"
     },
     {
       "name": "outlook_draft",
@@ -977,6 +974,44 @@
         "what"
       ],
       "code": "winston.jobs.pccheck:run"
+    },
+    {
+      "name": "lookup_show",
+      "group": "PC, Pi and screens",
+      "catalog_status": "live",
+      "status": "registered",
+      "entry_point": "Pi typed call / local practice demo",
+      "target": "PC",
+      "prerequisite": "typed inputs",
+      "test_case": "Winston, look up vervet monkeys",
+      "expected": "Opens the Lookup page on his PC with a question he asked aloud, beside the spoken answer.",
+      "actual": "Present in worker JOB_KINDS and release dispatcher.",
+      "remaining": "Physical/signed-in acceptance where applicable",
+      "aliases": [],
+      "approval": "none",
+      "required_inputs": [
+        "question"
+      ],
+      "code": "winston.jobs.lookuppage:run"
+    },
+    {
+      "name": "pdf_sign",
+      "group": "PC, Pi and screens",
+      "catalog_status": "live",
+      "status": "registered",
+      "entry_point": "Pi typed call / local practice demo",
+      "target": "PC",
+      "prerequisite": "typed inputs",
+      "test_case": "Sign the lease for unit 4",
+      "expected": "Gets a PDF he named ready for his signature: finds where to sign and shows it to him on his PC.",
+      "actual": "Present in worker JOB_KINDS and release dispatcher.",
+      "remaining": "Physical/signed-in acceptance where applicable",
+      "aliases": [],
+      "approval": "none",
+      "required_inputs": [
+        "document"
+      ],
+      "code": "winston.jobs.signing:run"
     },
     {
       "name": "print_file",

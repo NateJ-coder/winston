@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 import urllib.error
 from pathlib import Path
@@ -56,6 +57,79 @@ class Desk(unittest.TestCase):
 
     def prefs(self, **chosen):
         (self.jobs / "preferences" / "pc.json").write_text(json.dumps({"name": "Craige", "manner": "butler", "voice": "", "quiet": False, "at": 1, **chosen}))
+
+    # ---- the one question an update asks
+    def offer(self, key="a" * 32, age=0):
+        (self.jobs / "talk" / "update.json").write_text(json.dumps({"id": key, "at": self.clock() - age}))
+        self.talk._update_question()
+
+    def told_pc(self):
+        rows = [json.loads(p.read_text()) for p in (self.jobs / "events").glob("*.json")]
+        for path in (self.jobs / "events").glob("*.json"):
+            path.unlink()
+        return [r["payload"] for r in rows if r["kind"] == "update_answer"]
+
+    def test_an_update_is_asked_in_fixed_words_and_a_yes_counts_only_in_his_voice(self):
+        self.offer()
+        self.assertEqual(self.said, ["Nate has an update for me. It takes about two minutes. Shall I install it now?"])
+        self.hear("Yes please.")                                 # no name needed: he was just asked
+        self.assertEqual(self.told_pc(), [{"ask": "a" * 32, "answer": "yes"}])
+        self.assertIn("installing it now", self.said[-1])
+        self.mind.say.assert_not_called()
+        self.offer()                                             # the same question isn't asked twice
+        self.assertEqual(len([x for x in self.said if "Shall I" in x]), 1)
+        for him in (Mock(return_value=False), None):             # somebody else, or no voice learned yet
+            self.talk.verify = him
+            self.offer(key=os.urandom(16).hex())
+            self.hear("Yes, go ahead")
+            self.assertEqual(self.told_pc()[0]["answer"], "unsure")
+            self.assertIn("press Install on the card", self.said[-1])
+
+    def test_an_update_yes_is_only_the_very_next_thing_and_only_for_half_a_minute(self):
+        self.offer()
+        self.answers[:] = ["It is noon."]
+        self.hear("What time is it?")                            # something else: an ordinary question, and the update's is over
+        self.assertEqual(self.told_pc(), [])
+        self.mind.say.assert_called_once()
+        self.hear("Yes")
+        self.assertEqual(self.told_pc(), [])
+        self.offer(key="b" * 32)
+        self.clock.now += 40
+        self.talk.open_until = self.clock.now + 5
+        self.hear("Yes")
+        self.assertEqual(self.told_pc(), [])
+        for n, (words, answer) in enumerate((("No thank you", "no"), ("Not now", "no"), ("Do it tonight", "tonight"))):
+            self.talk.open_until = 0
+            self.offer(key=f"{n}" * 32)
+            self.hear(words)
+            self.assertEqual(self.told_pc()[0]["answer"], answer, words)
+
+    def test_an_update_is_not_asked_when_quiet_closed_resting_talking_or_late(self):
+        self.prefs(quiet=True)
+        self.offer("1" * 32)
+        self.prefs()
+        self.talk.wanted = False
+        self.offer("2" * 32)
+        self.talk.wanted = True
+        self.talk.stay()
+        self.offer("3" * 32)
+        self.talk.open_until = 0
+        self.offer("4" * 32, age=60)
+        with patch.object(self.talk, "resting", return_value=True):
+            self.offer("5" * 32)
+        self.offer("../../x")
+        self.assertEqual(self.said, [])
+
+    def test_the_pc_learns_when_he_or_somebody_else_was_heard_and_never_the_words(self):
+        self.hear("Winston, what time is it?")
+        self.talk._tell()
+        state = json.loads((self.jobs / "talk" / "state.json").read_text())
+        self.assertEqual(set(state["who"]), {"him"})
+        self.him.return_value = False
+        self.hear("Winston, and tomorrow?")
+        self.talk._tell()
+        self.assertEqual(set(json.loads((self.jobs / "talk" / "state.json").read_text())["who"]), {"him", "other"})
+        self.assertNotIn("tomorrow", json.dumps(json.loads((self.jobs / "talk" / "state.json").read_text())))
 
     def test_online_listening_only_when_chosen_and_only_for_him(self):
         asked = []
@@ -193,6 +267,34 @@ class Desk(unittest.TestCase):
         self.tap("toggle")
         self.assertFalse(self.mic.closed.is_set())
 
+    def test_the_listening_test_hears_one_line_and_answers_nothing(self):
+        self.answers = ["One."]
+        self.tap("toggle"); self.tap("toggle")                          # the microphones are closed
+        self.assertTrue(self.mic.closed.is_set())
+        self.tap("hear")
+        self.assertFalse(self.mic.closed.is_set(), "they hear for the test, though he had closed them")
+        before = len(self.said)
+        self.hear("Winston, what's on today?")
+        self.mind.say.assert_not_called()
+        self.assertEqual(len(self.said), before, "nothing is said back during the test")
+        self.mic.next.return_value = None
+        self.talk.step(0)
+        state = json.loads((self.jobs / "talk" / "state.json").read_text())
+        self.assertEqual((state["heard"]["clear"], state["state"]), (True, "closed"))
+        self.assertNotIn("what's on", json.dumps(state), "the words stay on the desk")
+        self.assertTrue(self.mic.closed.is_set(), "and they are closed again afterwards")
+
+    def test_a_line_typed_on_his_pc_joins_the_same_conversation_once(self):
+        self.answers = ["Two things today."]
+        t.write(self.jobs / "talk" / "typed.json", {"id": "typed-1", "text": "what's on today?", "at": self.clock()})
+        self.mic.next.return_value = None
+        self.talk.step(0)
+        self.talk.step(0)
+        self.mind.say.assert_called_once_with("what's on today?", True)
+        t.write(self.jobs / "talk" / "typed.json", {"id": "typed-2", "text": "old", "at": self.clock() - 100})
+        self.talk.step(0)
+        self.mind.say.assert_called_once()
+
     def test_touching_him_while_he_speaks_stops_him(self):
         with patch.object(t.threading.Event, "wait", side_effect=[False, False, True]):
             before = {"touch-1.json"}
@@ -200,6 +302,14 @@ class Desk(unittest.TestCase):
                 (self.jobs / "events" / "touch-2.json").write_text(json.dumps({"kind": "touch_interrupt"}))
                 self.talk._watch_for_a_tap(threading.Event())
         self.voice.stop.assert_called_once()
+
+    def test_at_rest_the_microphones_close_until_his_case_is_touched(self):
+        (self.jobs / "talk").mkdir(exist_ok=True)
+        (self.jobs / "talk" / "rest.json").write_text(json.dumps({"resting": True}))
+        self.assertTrue(self.talk.resting())
+        self.assertEqual(self.talk._name(), "resting")
+        (self.jobs / "talk" / "rest.json").write_text(json.dumps({"resting": False}))
+        self.assertNotEqual(self.talk._name(), "resting")
 
     # ---- when things go wrong
     def test_without_the_voice_his_words_still_show_on_the_pc(self):
@@ -337,7 +447,15 @@ class Speaking(unittest.TestCase):
             p.poll.return_value = 0
             p.stdin.write.side_effect = self.played.append
             return p
-        self.voice = t.Voice("KEY", self.folder, limit=60, opener=opener, player=player, clock=Clock())
+        self.voice = t.Voice("KEY", self.folder, limit=60, opener=opener, player=player, clock=Clock(), lead_ms=0)
+        self.player, self.opener = player, opener
+
+    def test_a_moment_of_quiet_comes_before_his_first_word(self):
+        """A Bluetooth speaker dozes and swallows the start of a sentence; 400 ms of silence wakes it."""
+        voice = t.Voice("KEY", self.folder, limit=60, opener=self.opener, player=self.player, clock=Clock())
+        self.assertTrue(voice.say("Hello."))
+        self.assertEqual(self.played[0], b"\0" * (t.RATE * 2 * 400 // 1000))
+        self.assertEqual(sum(map(len, self.played[1:])), 10000)
 
     def spoken(self):
         return [json.loads(r.data) for r in self.sent if r.data]
@@ -382,6 +500,82 @@ class Speaking(unittest.TestCase):
         self.voice.player = lambda: Mock(returncode=0, poll=Mock(return_value=None), stdin=Mock(write=Mock(side_effect=lambda piece: self.voice.stop())))
         self.assertFalse(self.voice.say("Hello there.", keep=True))
         self.assertFalse(list(self.folder.glob("phrases/*")))
+
+
+class StandingIn(unittest.TestCase):
+    """Piper: the free voice on the desk unit that takes over when Winston's own is out. A different voice, and she says so once a day."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.piper, self.own, self.played, self.asked_of_her, self.shown = root / "piper", root / "own", [], [], []
+        self.own.mkdir()
+        (self.piper / ".venv" / "bin").mkdir(parents=True)
+        (self.piper / ".venv" / "bin" / "python").write_text("")
+        (self.piper / "voice.onnx").write_bytes(b"model")
+        (self.piper / "voice.onnx.json").write_text(json.dumps({"audio": {"sample_rate": 22050}}))
+
+        def player():
+            p = Mock(returncode=0)
+            p.poll.return_value = 0
+            p.stdin.write.side_effect = self.played.append
+            return p
+
+        def run(args, **how):
+            maker = Mock(stdout=io.BytesIO(b"\2\0" * 3000))
+            maker.poll.return_value = 0
+            maker.stdin.write.side_effect = lambda words: self.asked_of_her.append((args, words))
+            return maker
+        self.voice = t.Voice("KEY", self.own, player=player, clock=Clock(), lead_ms=0, piper=self.piper, run=run)
+        self.mind = Mock()
+        self.mind._ask.return_value = {"ok": True}
+        self.me = types.SimpleNamespace(voice=self.voice, mind=self.mind, clock=self.voice.clock,
+                                        on_pc=lambda text, done=False, first=True: self.shown.append(text))
+
+    def out(self, text, why="today's speaking limit is used up"):
+        return t.Talk._stand_in(self.me, text, why)
+
+    def said(self):
+        return [words.decode().strip() for _args, words in self.asked_of_her]
+
+    def test_she_says_who_she_is_once_a_day_and_then_just_answers(self):
+        self.assertTrue(self.out("Your meeting is at ten."))
+        self.assertTrue(self.out("It is in the boardroom."))
+        self.assertEqual(self.said(), [t.HER_HELLO, "Your meeting is at ten.", "It is in the boardroom."])
+        self.assertIn("-m", self.asked_of_her[0][0])
+        self.assertEqual(sum(map(len, self.played)), 18000)
+        self.voice.clock.now += 86400
+        self.out("Good morning.")
+        self.assertEqual(self.said()[-2:], [t.HER_HELLO, "Good morning."])
+
+    def test_nate_is_told_once_and_the_note_on_his_screen_comes_once(self):
+        self.out("One.")
+        self.out("Two.")
+        self.mind._ask.assert_called_once_with({"op": "limit", "what": "speaking aloud"})
+        self.assertEqual(self.shown, ["You've reached today's speaking limit. I've WhatsApped Nate. Piper is standing in for my voice."])
+
+    def test_without_her_the_note_says_the_answers_stay_on_the_screen(self):
+        (self.piper / "voice.onnx").unlink()
+        self.assertTrue(self.out("One."))
+        self.assertEqual((self.said(), self.shown), ([], ["You've reached today's speaking limit. I've WhatsApped Nate. I'll answer on your screen until tomorrow."]))
+
+    def test_when_the_service_is_only_out_of_reach_nobody_is_alerted(self):
+        self.out("One.", "the voice service can't be reached (URLError)")
+        self.assertEqual((self.said(), self.shown), ([t.HER_HELLO_AWAY, "One."], []))
+        self.mind._ask.assert_not_called()
+
+    def test_a_fault_at_the_speaker_silences_her_too(self):
+        self.assertTrue(self.out("One.", "the speaker isn't answering"))
+        self.assertEqual((self.said(), self.shown), ([], []))
+
+    def test_a_voice_file_made_for_another_speed_is_not_used(self):
+        (self.piper / "voice.onnx.json").write_text(json.dumps({"audio": {"sample_rate": 16000}}))
+        self.assertFalse(self.voice.stand_in_ready())
+
+    def test_she_is_a_different_voice_and_says_so(self):
+        self.assertIn("Piper here", t.HER_HELLO)
+        self.assertIn("standing in", t.HER_HELLO)
 
 
 class Hearing(unittest.TestCase):
@@ -435,13 +629,39 @@ class DeskLine(unittest.TestCase):
         self.gateway.process_one()
         return " ".join(self.mind.news()["items"])
 
+    def test_a_limit_reached_at_the_desk_goes_to_nate_once_a_day_in_approved_words(self):
+        import winston_maintenance as m
+        self.enterContext(patch.dict(os.environ, {"WINSTON_NATE_TEMPLATES": "1"}))
+        with self.gateway.store.connect() as db:
+            self.assertFalse(self.mind._ask({"op": "limit", "what": "lookups"})["ok"])           # Nate isn't set to get alerts yet: nothing is queued, nothing breaks
+            db.execute("UPDATE contacts SET events=? WHERE role='maintainer'", (json.dumps(list(m.EVENTS)),))
+        self.assertEqual(self.mind._ask({"op": "limit", "what": "speaking aloud"})["state"], "queued")
+        self.assertEqual(self.mind._ask({"op": "limit", "what": "speaking aloud"})["state"], "already recorded")
+        with self.gateway.store.connect() as db:
+            row = dict(db.execute("SELECT * FROM outbox WHERE body LIKE 'Winston limit:%'").fetchone())
+        self.assertEqual((row["role"], row["kind"]), ("maintainer", "maintenance"))
+        self.assertEqual(m.template(row), (m.TEMPLATES["limit"], {"1": m.NAME, "2": "speaking aloud"}))
+        self.assertFalse(self.mind._ask({"op": "limit", "what": "!!"})["ok"])
+
+    def test_the_other_notes_to_nate_have_approved_words_too(self):
+        import winston_maintenance as m
+        self.enterContext(patch.dict(os.environ, {"WINSTON_NATE_TEMPLATES": "1"}))
+        bug = {"event": "maintenance_incident", "body": "Winston technical alert: a PC job failed or was rejected. Reference: technical-job/j1. No client content included."}
+        self.assertEqual(m.template(bug), (m.TEMPLATES["bug"], {"1": m.NAME, "2": "a PC job failed or was rejected (reference technical-job/j1)."}))
+        note = {"event": "operator_feedback", "body": "Craige asked me to let you know: the printer is out of toner"}
+        self.assertEqual(m.template(note), (m.TEMPLATES["message"], {"1": m.NAME, "2": "the printer is out of toner"}))
+        self.assertIsNone(m.template({"event": "maintenance_daily", "body": "Daily report"}))
+        for said in ("Let Nate know the printer is out", "tell Nate that the printer is out", "Send Nate a message saying the printer is out", "message Nate: the printer is out"):
+            self.assertEqual(m.PREFIX.sub("", said, count=1), "the printer is out", said)
+        self.assertIsNone(m.PREFIX.match("tell me about Nate"))
+
     def test_only_its_own_user_can_open_it(self):
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
 
     def test_it_is_the_same_mind_and_nothing_goes_to_twilio(self):
         self.gateway.dialogue = Mock()
         self.gateway.dialogue.plan.return_value = ("search_files", {"query": "Azores"})
-        self.assertIn("queued the search", self.ask("find the Azores file"))
+        self.assertIn("I’m looking", self.ask("find the Azores file"))
         self.assertTrue(self.gateway.dialogue.plan.call_args.kwargs["spoken"])
         self.assertTrue(self.ask("stop"))
         self.pilot.provider.messages.create.assert_not_called()
@@ -529,6 +749,136 @@ class Installing(unittest.TestCase):
         (self.root / "opt/winston/ears/model/model.bin").unlink()
         with self.assertRaisesRegex(self.module.Problem, "speech model"):
             self.installer.apply()
+
+
+class WhileBusy(unittest.TestCase):
+    """A tap and the PC's view of the microphones must not wait for Winston to finish what he is doing."""
+    setUp, prefs = Desk.setUp, Desk.prefs
+
+    def tap(self, do):
+        (self.jobs / "talk" / "ask.json").write_text(json.dumps({"id": os.urandom(8).hex(), "do": do, "at": self.clock()}))
+
+    def state(self):
+        return json.loads((self.jobs / "talk" / "state.json").read_text())
+
+    def busy_with(self, during):
+        """He says something; while Winston is working out the words, `during` runs, the way the pulse would."""
+        self.prefs()
+        self.words = {"status": "heard", "text": "Winston, what is the levy at Azores?"}
+        real = self.talk.ears
+
+        def slow(both):
+            during()
+            return real(both)
+        self.talk.ears = slow
+        self.mic.next.return_value = (np.zeros(16000, dtype="float32"), 1.0)
+        self.talk.step(0)
+
+    def test_the_pc_is_kept_told_while_he_is_busy(self):
+        seen = []
+
+        def during():
+            self.clock.now += 200                         # a long answer: the PC gives up on anything older than 90 seconds
+            self.talk._asked_by_tap(busy=True)
+            self.talk._tell()
+            seen.append(self.state())
+        self.answers = ["It is nine hundred rand."]
+        self.busy_with(during)
+        self.assertEqual(seen[0]["state"], "open")
+        self.assertGreater(seen[0]["at"], NOON + 199)
+        self.assertEqual(self.said[-1], "It is nine hundred rand.")
+
+    def test_a_tap_while_he_is_busy_closes_the_microphones_at_once_and_stops_his_voice(self):
+        def during():
+            self.tap("toggle")
+            self.talk._asked_by_tap(busy=True)
+            self.talk._tell()
+            self.assertEqual(self.state()["state"], "closed")
+        self.answers = ["It is nine hundred rand."]
+        self.busy_with(during)
+        self.assertTrue(self.mic.closed.is_set())
+        self.voice.stop.assert_called()
+        self.assertEqual(self.said, [])                   # what he said as he tapped is dropped, unheard
+        self.mind.say.assert_not_called()
+        self.mic.next.return_value = None
+        self.tap("toggle")                                # and the next tap opens them again, with a greeting
+        self.talk.step(0)
+        self.assertFalse(self.mic.closed.is_set())
+        self.assertEqual(self.state()["state"], "open")
+        self.assertEqual(len(self.said), 1)
+
+    def test_a_tap_during_the_wait_for_an_answer_ends_it(self):
+        self.prefs()
+        self.words = {"status": "heard", "text": "Winston, what is the levy at Azores?"}
+        self.mic.next.return_value = (np.zeros(16000, dtype="float32"), 1.0)
+        polls = []
+
+        def news():
+            polls.append(1)
+            if len(polls) == 3:
+                self.tap("close")
+                self.talk._asked_by_tap(busy=True)
+            return {"items": [], "last": 1}
+        self.mind.news.side_effect = news
+        self.talk.step(0)
+        self.assertLess(len(polls), 6)
+        self.assertFalse(self.talk.wanted)
+        self.assertFalse(self.talk.busy)
+
+    def test_the_pulse_runs_only_while_he_is_busy_and_survives_a_stumble(self):
+        over, calls = threading.Event(), []
+        with patch.object(self.talk, "_asked_by_tap", side_effect=lambda busy=False: calls.append(busy) or (_ for _ in ()).throw(OSError("disk"))), \
+                patch.object(t, "log"):
+            worker = threading.Thread(target=self.talk.pulse, args=(over, .01), daemon=True)
+            worker.start()
+            threading.Event().wait(.08)
+            self.assertEqual(calls, [])                   # idle: the loop itself handles taps, with the greeting
+            self.talk.busy = True
+            threading.Event().wait(.15)
+            over.set()
+            worker.join(2)
+        self.assertGreater(len(calls), 2)
+        self.assertTrue(all(calls))
+        self.assertFalse(worker.is_alive())
+
+
+class FaceCheckOnThePi(unittest.TestCase):
+    """The desk unit holds a tap back for the camera only when his PC switched the face check on."""
+
+    def setUp(self):
+        import winston_touch
+        self.touch = winston_touch
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.state = Path(tmp.name)
+
+    def choice(self, **record):
+        (self.state / "camera-sync").mkdir(exist_ok=True)
+        (self.state / "camera-sync" / "pc.json").write_text(json.dumps({"device": "pc", "revision": 3, **record}))
+
+    def test_the_pc_decides_whether_the_camera_is_asked(self):
+        self.assertFalse(self.touch.camera_asked(self.state, "pc"))         # nothing chosen yet, as before Welcome is finished
+        self.choice(enabled=False)
+        self.assertFalse(self.touch.camera_asked(self.state, "pc"))
+        self.choice(enabled=True)
+        self.assertTrue(self.touch.camera_asked(self.state, "pc"))
+        self.assertFalse(self.touch.camera_asked(self.state, "another-pc"))
+        (self.state / "camera-sync" / "pc.json").write_text("not json")
+        self.assertFalse(self.touch.camera_asked(self.state, "pc"))
+
+    def test_a_missing_camera_holds_nothing_back_until_he_asks_for_the_check(self):
+        nothing = self.state / "no-verifier-here"
+        allowed = self.touch._presence(nothing, profile="craig", root=self.state, asked=False)
+        self.assertEqual(allowed, {"enabled": False, "status": "disabled", "wake_allowed": True})
+        refused = self.touch._presence(nothing, profile="craig", root=self.state, asked=True)
+        self.assertEqual((refused["status"], refused["wake_allowed"]), ("camera_unavailable", False))
+
+    def test_an_allowed_tap_wakes_the_pi_so_the_next_tap_is_an_ordinary_one(self):
+        wake = self.touch.WakeBoundary(900)
+        first = self.touch.event_for_gesture("one", 100, device="pc", idle_level=1, wake=wake,
+                                             presence=lambda: self.touch._presence(self.state / "none", profile="craig", root=self.state, asked=False))
+        second = self.touch.event_for_gesture("one", 105, device="pc", idle_level=1, wake=wake, presence=lambda: self.fail("asked again"))
+        self.assertEqual((first["kind"], first["payload"]["wake_allowed"], second["kind"]), ("winston_wake", True, "touch_pressed"))
 
 
 if __name__ == "__main__":

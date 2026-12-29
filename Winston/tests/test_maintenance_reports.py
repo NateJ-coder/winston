@@ -1,6 +1,7 @@
 """Real gate, gateway and SQLite outbox with invented contacts and an offline transport."""
 import json
 import os
+os.environ["WINSTON_NATE_TEMPLATES"] = "0"      # these tests are about notes with no approved wording; the built-in ones are tested in test_talk.py
 from datetime import datetime
 from pathlib import Path
 import sys
@@ -36,6 +37,21 @@ class Maintenance(unittest.TestCase):
         with self.g.store.connect() as db:
             return db.execute("SELECT * FROM outbox WHERE kind='maintenance' ORDER BY id").fetchall()
 
+    def test_away_he_gets_one_of_three_fixed_lines_only_when_he_wrote_today_and_not_twice(self):
+        def ask(what="update"):
+            answer = self.gate.handle({"op": "reach_him", "rid": 1, "id": uuid.uuid4().hex, "what": what})
+            m.accept_reach(self.g, time.time())
+            with self.g.store.connect() as db:
+                return answer["ok"], [(r["recipient"], r["body"], r["state"]) for r in db.execute("SELECT * FROM outbox ORDER BY id")]
+        self.assertEqual(ask(), (True, []))                      # he hasn't written: nothing may go, and the log says so
+        with self.g.store.connect() as db:
+            db.execute("UPDATE contacts SET last_inbound=? WHERE role='operator'", (time.time(),))
+            db.commit()
+        ok, rows = ask()
+        self.assertEqual(rows, [("+12025550101", m.REACH_HIM["update"], "queued")])
+        self.assertEqual(len(ask()[1]), 1)
+        self.assertEqual(ask("Dear Bob, the levy is R4 000")[0], False)
+
     def test_touching_welcome_sends_nothing_and_feedback_replay_enqueues_once(self):
         self.assertEqual(self.rows(), [])
         msg = {"op": "maintenance_feedback", "id": str(uuid.uuid4()), "message": "Please add bigger captions."}
@@ -54,6 +70,73 @@ class Maintenance(unittest.TestCase):
         self.g.send_pending()
         self.g.send_pending()
         self.transport.send.assert_called_once()
+
+    def note(self):
+        self.assertTrue(self.gate.handle({"op": "maintenance_feedback", "id": str(uuid.uuid4()), "message": "The printer is out of toner."})["ok"])
+        m.accept_desk_notes(self.g, time.time())
+
+    def again(self):
+        with self.g.store.connect() as db:
+            db.execute("UPDATE outbox SET updated=0")
+        return self.g.send_pending()
+
+    def test_wording_whatsapp_has_not_approved_is_tried_once_and_the_note_goes_plainly_when_nate_writes(self):
+        class Refused(Exception):
+            status, code = 400, 63016
+        self.note()
+        self.transport.send.side_effect = Refused()
+        with patch.dict(os.environ, {"WINSTON_TEMPLATE_OPERATOR_FEEDBACK": "HX" + "a" * 32}):
+            self.again()
+            self.assertEqual(self.transport.send.call_args[0][0]["content_sid"], "HX" + "a" * 32)
+            self.assertEqual(self.rows()[0]["state"], "blocked_service_window")
+            self.again(); self.again()
+            self.assertEqual(self.transport.send.call_count, 1, "the refused wording is not tried again and again")
+            self.transport.send.side_effect = None
+            with self.g.store.connect() as db:
+                db.execute("UPDATE contacts SET last_inbound=? WHERE role='maintainer'", (time.time(),))
+            self.again()
+        sent = self.transport.send.call_args[0][0]
+        self.assertFalse(sent.get("content_sid"))
+        self.assertIn("printer is out of toner", sent["body"])
+        self.assertEqual(self.transport.send.call_count, 2)
+
+    def test_wording_whatsapp_takes_and_then_fails_is_kept_for_when_nate_writes(self):
+        self.note()
+        with patch.dict(os.environ, {"WINSTON_TEMPLATE_OPERATOR_FEEDBACK": "HX" + "b" * 32}):
+            self.again()
+            self.assertEqual(self.rows()[0]["provider_sid"], "synthetic-sid")
+            with patch("twilio.request_validator.RequestValidator.validate", return_value=True):
+                self.g.status_callback({"MessageSid": "synthetic-sid", "MessageStatus": "undelivered", "ErrorCode": "63016"}, "sig")
+            row = self.rows()[0]
+            self.assertEqual((row["state"], row["provider_sid"]), ("blocked_service_window", None))
+            self.again()
+            self.assertEqual(self.transport.send.call_count, 1)
+            with self.g.store.connect() as db:
+                db.execute("UPDATE contacts SET last_inbound=? WHERE role='maintainer'", (time.time(),))
+            self.again()
+        self.assertEqual(self.transport.send.call_count, 2)
+        self.assertFalse(self.transport.send.call_args[0][0].get("content_sid"))
+
+    def test_nates_number_typed_in_settings_is_used_and_outlives_a_restart(self):
+        for bad in ("0821234567", "+27 82 123 4567", "+1", None, "+12025550102; DROP"):
+            self.assertFalse(self.gate.handle({"op": "maintainer_number", "number": bad})["ok"], bad)
+        self.assertTrue(self.gate.handle({"op": "maintainer_number", "number": "+12025550101"})["ok"])
+        m.accept_number(self.g, time.time())
+        with self.g.store.connect() as db:
+            self.assertEqual(db.execute("SELECT e164 FROM contacts WHERE role='maintainer'").fetchone()["e164"], "+12025550102", "his dad's own number is never Nate's")
+            db.execute("UPDATE contacts SET last_inbound=?, events='[]' WHERE role='maintainer'", (time.time(),))
+        self.assertTrue(self.gate.handle({"op": "maintainer_number", "number": "+12025550199"})["ok"])
+        m.accept_number(self.g, time.time())
+        self.assertFalse((self.g.state_dir / "maintenance-feedback" / "test" / "maintainer-number.set").exists())
+        with self.g.store.connect() as db:
+            now = db.execute("SELECT * FROM contacts WHERE role='maintainer'").fetchone()
+        self.assertEqual((now["e164"], now["last_inbound"]), ("+12025550199", 0), "a new number has not written yet")
+        self.assertIn("maintenance_incident", json.loads(now["events"]))
+        self.g._install_contacts()                 # a restart reads the contacts file from the first pairing again
+        with self.g.store.connect() as db:
+            self.assertEqual(db.execute("SELECT e164 FROM contacts WHERE role='maintainer'").fetchone()["e164"], "+12025550199")
+        self.note()
+        self.assertEqual(self.rows()[-1]["recipient"], "+12025550199")
 
     def job(self, name, status, when):
         obj = {"id": name, "kind": "doc_search", "device": "test", "state": "done", "status": status,

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -51,6 +52,79 @@ def read(path):
         return {}
 
 
+def warnings(reported: str) -> str:
+    """What the Pi's own heat and power flags (`vcgencmd get_throttled`) mean, in plain words. The number stays at the end, for Nate."""
+    try:
+        flags = int(reported.strip().split("=")[1], 16)
+    except (IndexError, ValueError):
+        return reported.strip() or "unknown"
+    if not flags:
+        return "no warnings"
+    said = []
+    if flags & 0xE:                              # slowed, capped or at its soft heat limit at this moment
+        said.append("It is too hot right now and has slowed itself down.")
+    elif flags & 0xE0000:                        # the same, at some time since it started
+        said.append("It has been too hot since it was switched on and slowed itself down. It is not slowed right now.")
+    if flags & 0x1:
+        said.append("Its power supply is too weak right now.")
+    elif flags & 0x10000:
+        said.append("Its power supply has dipped since it was switched on.")
+    if flags & 0xE or flags & 0xE0000:
+        said.append("Give it more air: check the fan is turning and nothing covers it.")
+    return " ".join(said or ["An unknown warning."]) + f" ({reported.strip()})"
+
+
+def camera_ready(roots, cameras=None):
+    """Whether this Pi could learn and check a face at all: (ready, why not). Looks at files only; the camera is never opened.
+    The same lines are in pi/bench.py for the tester; a test keeps the two the same."""
+    root = next((Path(r) for r in roots if (Path(r) / "verify.py").is_file()), None)
+    if root is None:
+        return False, "the face program was never installed on this Pi"
+    if not (root / "session.py").is_file():
+        return False, "the face program on this Pi is the old one, from before Welcome could use it"
+    if not all((root / "models" / name).is_file() for name in ("yunet.onnx", "sface.onnx")):
+        return False, "the two face models are missing on this Pi"
+    if not (root / ".venv" / "bin" / "python").is_file():
+        return False, "the camera tools (OpenCV) are not installed on this Pi"
+    if not (list(Path("/dev").glob("video*")) if cameras is None else cameras):
+        return False, "no camera is plugged into this Pi"
+    return True, ""
+
+
+FACE_ROOTS = ("/var/lib/winston/face",)
+
+
+SHARED = ("requests", "queue", "approvals", "replies")          # the same list as in update_winston.py; a test keeps the two the same
+
+
+def group_of(number):
+    try:
+        import grp
+        return grp.getgrgid(number).gr_name
+    except (ImportError, KeyError):
+        return str(number)
+
+
+def yes_can_land(group="winston-jobs"):
+    """Whether a yes from his PC can become a job: (fine, what is wrong). His PC's account and the gateway's own both write in these
+    folders, so the group they share must own them and may write. Looks at the folders only."""
+    wrong = []
+    for name in SHARED:
+        try:
+            now = (JOBS / name).stat()
+        except FileNotFoundError:
+            wrong.append(f"{name} is missing")
+            continue
+        except OSError:
+            wrong.append(f"{name} can't be looked at")
+            continue
+        if group_of(now.st_gid) != group:
+            wrong.append(f"{name} belongs to the group {group_of(now.st_gid)}")
+        elif now.st_mode & 0o2070 != 0o2070:
+            wrong.append(f"{name} is closed to the group")
+    return not wrong, "; ".join(wrong)
+
+
 # ------------------------------------------------------------------ 1
 def health():
     good = True
@@ -58,7 +132,16 @@ def health():
         now = shell("systemctl", "is-active", name) or "unknown"
         good = good and (now == "active" or name == "winston-touch")          # the touch pad isn't wired in yet
         say(f"  {name}: {now}")
-    say("  temperature:", shell("vcgencmd", "measure_temp") or "unknown", "| power and heat warnings:", {"throttled=0x0": "none"}.get(t := shell("vcgencmd", "get_throttled"), t or "unknown"))
+    heat = shell("vcgencmd", "measure_temp") or "unknown"
+    degrees = re.search(r"([\d.]+)", heat)
+    # A Pi 5 runs at 50 to 60 C when it is working and only slows itself at 80 C, so nothing is said below 65.
+    say("  temperature:", heat + ("  (warm: worth a look if it stays above 65)" if degrees and float(degrees[1]) >= 65 else "  (normal)" if degrees else ""))
+    say("  heat and power:", warnings(shell("vcgencmd", "get_throttled")))
+    fine, wrong = yes_can_land()
+    say("  a yes from his PC can start work:", "yes" if fine else f"NO, because {wrong}. Run the update again; it puts this right.")
+    good = good and fine
+    ready, why = camera_ready([os.environ["WINSTON_FACE_ROOT"]] if os.environ.get("WINSTON_FACE_ROOT") else FACE_ROOTS)
+    say("  Camera for Welcome:", "ready (the face program, both models, OpenCV and a camera are here)" if ready else f"not ready, because {why}.")
     say("  memory:", next((" of ".join((p[6] + " MB free", p[1] + " MB")) for line in shell("free", "-m").splitlines() if (p := line.split()) and p[0] == "Mem:"), "unknown"))
     out = shell("wpctl", "status")
     sinks = [line.strip(" │├└─") for line in out[out.find("Sinks:"):out.find("Sources:")].splitlines()[1:] if line.strip(" │├└─")] if "Sinks:" in out else []
@@ -443,6 +526,198 @@ def background():
     return all(results.values())
 
 
+# ------------------------------------------------------------------ x: everything that can be tried in silence, changing nothing
+PIPER_ROOT = Path(os.environ.get("WINSTON_PIPER_DIR", "/var/lib/winston/piper"))
+PRACTICE_LINE = "Sixty tenants sent their rent to the bank, but six bills are still pending."
+
+
+def result(tool, route, status, detail=""):
+    """One line Nathan's laptop gathers into the overnight report: PASS, NOT READY, FAIL or SKIPPED."""
+    say(f"RESULT|{tool}|{route}|{status}|{str(detail)[:240]}")
+
+
+def piper_sound(line=PRACTICE_LINE, root=None, run=subprocess.run):
+    """Piper says the line into memory, never a speaker: (samples as bytes, sample rate), or raises."""
+    root = Path(root or PIPER_ROOT)
+    rate = int(((read(root / "voice.onnx.json") or {}).get("audio") or {}).get("sample_rate", 0))
+    made = run([str(root / ".venv" / "bin" / "python"), "-m", "piper", "--model", str(root / "voice.onnx"), "--output-raw"],
+               input=line.encode(), capture_output=True, timeout=90)
+    if made.returncode or not made.stdout or not rate:
+        raise RuntimeError((made.stderr or b"no sound came out").decode("utf-8", "replace")[-160:])
+    return made.stdout, rate
+
+
+class Heat:
+    """The tests themselves must not overheat him: on 29 December Piper, Whisper and Qwen one after the other did. The heat is read
+    first, a heavy test waits until he has cooled down, and above 75 C the rest is left out."""
+    COOL, HOT = 62.0, 75.0
+
+    def __init__(self, reader=None, sleep=time.sleep, wait=150):
+        self.reader, self.sleep, self.wait = reader or (lambda: shell("vcgencmd", "measure_temp")), sleep, wait
+        self.highest, self.over = 0.0, threading.Event()
+
+    def now(self):
+        found = re.search(r"([\d.]+)", self.reader() or "")
+        value = float(found[1]) if found else None
+        self.highest = max(self.highest, value or 0.0)
+        return value
+
+    def watch(self):
+        """Also while a test runs, for the highest figure."""
+        def run():
+            while not self.over.wait(2):
+                self.now()
+        threading.Thread(target=run, daemon=True).start()
+        return self
+
+    def may(self, tool, route) -> bool:
+        """Before a heavy test. False, and said so, when he stays too warm."""
+        waited, value = 0, self.now()
+        while value is not None and value > self.COOL and waited < self.wait:
+            self.sleep(5)
+            waited += 5
+            value = self.now()
+        if value is not None and value > self.HOT:
+            result(tool, route, "SKIPPED", f"{value:.0f} C after waiting {waited} s: too warm to test this now")
+            return False
+        return True
+
+
+def exercise(warm=None):
+    """Every part that can be tried with nobody there and no sound, changing nothing. Asking him a question is left out on
+    purpose: he would answer out loud and act on it."""
+    good = True
+    for name in SERVICES:
+        now = shell("systemctl", "is-active", name) or "unknown"
+        result("service " + name, "desk unit", "PASS" if now == "active" else "FAIL", now)
+        good = good and now == "active"
+    fine, wrong = yes_can_land()
+    result("a yes from his PC can start work", "all routes", "PASS" if fine else "FAIL", wrong or "both accounts can write in the job folders")
+    good = good and fine
+    warm = warm or Heat().watch()
+    before = warm.now()
+    result("heat before the tests", "desk unit", "PASS" if before is not None and before < 65 else "NOT READY", f"{before} C" if before is not None else "unknown")
+    state = read(JOBS / "talk" / "state.json") or {}
+    age = time.time() - state.get("at", 0)
+    result("desk microphones", "tap and voice", "PASS" if state and age < 90 and state.get("state") != "off" and not state.get("mic") else "FAIL",
+           f"{state.get('state', 'no state')}, told {age:.0f} s ago" + (f", {state['mic']}" if state.get("mic") else ""))
+    trouble = str(state.get("voice") or "")
+    result("his own voice (ElevenLabs)", "voice", "NOT READY" if trouble else "PASS", trouble or "no trouble reported; not spoken, it is night")
+    try:
+        fine = way_in()
+        result("WhatsApp's way in", "WhatsApp", "PASS" if fine else "FAIL", "the gateway answers here and from outside" if fine else "see the lines above")
+    except Exception as error:
+        result("WhatsApp's way in", "WhatsApp", "FAIL", type(error).__name__)
+    ready, why = camera_ready([os.environ["WINSTON_FACE_ROOT"]] if os.environ.get("WINSTON_FACE_ROOT") else FACE_ROOTS)
+    result("camera for Welcome and taps", "face", "PASS" if ready else "NOT READY", why or "program, models, OpenCV and a camera are here")
+    if ready:
+        try:
+            import hardware_check as h
+            seen = hardware("camera")
+            bad = [name for name, fine, _ in h.results if fine is False]
+            if seen:
+                result("camera opens", "face", "PASS", "opened and closed, no picture kept")
+            elif bad == ["picture"] and any(name == "picture" and "dark" in str(text) for name, _, text in h.results):     # at night the room is dark; the camera itself answered
+                result("camera opens", "face", "PASS", "it opened and gave pictures; they are dark, as the room is at night. No picture kept")
+            else:
+                result("camera opens", "face", "FAIL", "not right: " + ", ".join(bad or ["no answer"]))
+        except Exception as error:
+            result("camera opens", "face", "FAIL", f"{type(error).__name__}: {error}")
+    out = shell("wpctl", "status")
+    sinks = [line.strip(" │├└─") for line in out[out.find("Sinks:"):out.find("Sources:")].splitlines()[1:] if line.strip(" │├└─")] if "Sinks:" in out else []
+    chosen = next((line for line in sinks if line.startswith("*")), "")
+    if not sinks:
+        result("speaker", "voice", "FAIL", "no sound output at all")
+    elif "built-in" in chosen.lower() or len(sinks) == 1 and "built-in" in sinks[0].lower():
+        result("speaker", "voice", "NOT READY", "his speaker is not connected (off, asleep or out of reach): sound would go to the Pi's own socket, where nobody hears it")
+    else:
+        result("speaker", "voice", "PASS", "sound goes to " + re.sub(r"\s*\[vol.*$", "", chosen.lstrip("* ").strip()))
+    sound = None
+    try:
+        if not (PIPER_ROOT / "voice.onnx").is_file():
+            result("Piper, the stand-in voice", "voice", "NOT READY", "her voice file is not on this desk unit (the update installs it)")
+        elif warm.may("Piper, the stand-in voice", "voice"):
+            began = time.time()
+            sound = piper_sound()
+            result("Piper, the stand-in voice", "voice", "PASS", f"{len(sound[0]) / 2 / sound[1]:.1f} s of speech made in {time.time() - began:.1f} s, not played")
+    except PermissionError:
+        result("Piper, the stand-in voice", "voice", "SKIPPED", "this account may not read her folder")
+    except Exception as error:
+        result("Piper, the stand-in voice", "voice", "FAIL", f"{type(error).__name__}: {error}")
+    if sound and not warm.may("speech to words (Whisper)", "voice"):
+        pass
+    elif sound:
+        try:
+            import numpy as np
+            import winston_ears
+            samples = np.frombuffer(sound[0], dtype="<i2").astype("float32") / 32768
+            wanted = int(len(samples) * 16000 / sound[1])
+            samples = np.interp(np.linspace(0, len(samples) - 1, wanted), np.arange(len(samples)), samples).astype("float32")
+            began = time.time()
+            heard = winston_ears.Ears().words(samples)
+            marks = score(PRACTICE_LINE, heard["text"])
+            result("speech to words (Whisper)", "voice", "PASS" if marks >= 70 else "FAIL", f"{marks}% of Piper's practice sentence right in {time.time() - began:.1f} s")
+        except Exception as error:
+            result("speech to words (Whisper)", "voice", "FAIL", f"{type(error).__name__}: {error}")
+    else:
+        result("speech to words (Whisper)", "voice", "SKIPPED", "needs Piper's practice sentence")
+    try:
+        if warm.may("local model (Qwen)", "all routes"):
+            fine = local_model()
+            result("local model (Qwen)", "all routes", "PASS" if fine else "FAIL", "see the lines above")
+    except Exception as error:
+        result("local model (Qwen)", "all routes", "FAIL", f"{type(error).__name__}: {error}")
+    try:
+        fine = about_him()
+        result("newest version and no failed services", "desk unit", "PASS" if fine else "FAIL", "see the lines above")
+    except Exception as error:
+        result("newest version and no failed services", "desk unit", "FAIL", type(error).__name__)
+    rehearsal()
+    warm.now()
+    warm.over.set()
+    result("highest heat during the tests", "desk unit", "PASS" if warm.highest <= warm.HOT else "NOT READY",
+           (f"{warm.highest:.0f} C" if warm.highest else "unknown") + "; " + warnings(shell("vcgencmd", "get_throttled")))
+    return good
+
+
+# Practice words and the tool he should reach for. He decides and does nothing: see "rehearse" in winston_whatsapp.py.
+PRACTICE = (("Look at my screen and tell me what this error means.", ("look_at_screen",), "looking at his screen"),
+            ("Read me the latest email from Antonio.", ("read_email",), "reading his email"),
+            ("Read my fuzio mail from today.", ("read_email",), "reading the fuzio mailbox"),
+            ("What is in my calendar tomorrow morning?", ("read_calendar",), "reading his calendar"),
+            ("Look up what the repo rate is at the moment.", ("look_up_online",), "looking something up"),
+            ("Draft an email to Zerilda saying the geyser at unit twelve is fixed.", ("write_email",), "drafting an email"),
+            ("Find the garden service contract for Genesis.", ("search_files",), "finding a file"),
+            ("Print the levy statement for unit four.", ("print_document", "search_files"), "printing"),
+            ("Sign the lease renewal that is in my Documents folder.", ("sign_document",), "signing a PDF"),
+            ("Is my Wi-Fi all right? The PC feels slow.", ("check_pc",), "checking his PC"),
+            ("Just let Nate know that the printer keeps jamming.", ("get_help",), "a note to Nate"),
+            ("Please speak a little slower from now on.", ("change_preference",), "changing how he behaves"))
+
+
+def rehearsal(ask=None):
+    """What he would do with each practice request, asked of the running service, which holds Claude's key. Nothing is done."""
+    if ask is None:
+        import winston_talk
+        ask = winston_talk.Mind()._ask
+    for spoken, route in ((True, "voice"), (False, "typed and WhatsApp")):
+        for words, wanted, what in PRACTICE if spoken else PRACTICE[::3]:
+            try:
+                answer = ask({"op": "rehearse", "text": words, "spoken": spoken})
+            except (OSError, ValueError, KeyError) as error:
+                result("what he does with a request", route, "SKIPPED", f"I couldn't ask the service ({type(error).__name__})")
+                return
+            if not answer.get("ok"):
+                if answer.get("error") in ("ValueError", "KeyError"):
+                    result("what he does with a request", "voice, typed, WhatsApp", "SKIPPED", "this desk unit is from before the silent rehearsal (it comes with build four)")
+                    return
+                result(what, route, "FAIL", f"no decision: {answer.get('error')}")
+                continue
+            result(what, route, "PASS" if answer.get("tool") in wanted else "FAIL",
+                   f"he would use {answer.get('tool')}" + ("" if answer.get("tool") in wanted else f", not {' or '.join(wanted)}"))
+
+
+
 # ------------------------------------------------------------------ 7
 def live(seconds=1800):
     """Follows him while Nathan uses him: what the services report, what he is doing, and what he answers at the desk."""
@@ -491,7 +766,8 @@ TESTS = {"1": ("Is everything running, and is there a speaker", health), "2": ("
          "8": ("Whisper against ElevenLabs, on the same sentences", compare),
          "9": ("The touch pad", lambda: hardware("touch")), "0": ("The webcam", lambda: hardware("camera")),
          "v": ("Make the six voices he chooses from (ElevenLabs)", make_voices),
-         "b": ("Everything that needs nobody, in the background", background)}
+         "b": ("Everything that needs nobody, in the background", background),
+         "x": ("Everything that can be tried in silence, changing nothing", exercise)}
 
 
 def run(which) -> bool:

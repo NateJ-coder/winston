@@ -72,6 +72,9 @@ PREFERENCES = (
     # ---- keeping quiet
     Preference("calls", "quiet", "Keep quiet while you're on a call", r"(?:during|on|in|while i'?m (?:on|in)|when i'?m (?:on|in)) (?:a |the |my )?(?:calls?|phone|meetings?)", ON_OFF, "on",
                "I can tell when another program is using your microphone, like Teams or WhatsApp. I can't tell when you're on your cellphone."),
+    Preference("rest", "quiet", "Rest when I'm not needed", r"(?:you )?(?:rest(?:ing)?|doz(?:e|ing)|sleep(?:ing)?|go(?:ing)? dormant)(?: when (?:i'?m|you'?re|you are) not (?:needed|busy|being used))?", ON_OFF, "on",
+               "After the time below with nobody using me, I close my microphones and stop listening, so my desk unit stays cool and nothing is used up. "
+               "One touch on my case wakes me. WhatsApp still reaches me.", store="rest_enabled"),
     Preference("quiet_for", "quiet", "When you tell me to be quiet, stay quiet for", r"how long you(?:'re| are| stay) quiet|(?:stay|be|keep) quiet for",
                ((15, "15 minutes", r"15|fifteen|quarter"), (30, "30 minutes", r"30|thirty|half an hour"), (60, "An hour", r"60|sixty|(?:an|one|1) hour"), (120, "Two hours", r"120|(?:two|2) hours")), 60),
     Preference("quiet_shows", "quiet", "While I'm quiet", r"(?:while|when) you(?:'re| are) quiet",
@@ -80,6 +83,15 @@ PREFERENCES = (
     Preference("evenings", "quiet", "Quiet in the evening", r"(?:in the |my )?evenings?|after (?:hours|work)|at night",
                (("off", "No", ""), ("17:00", "After 17:00", r"17(?::00)?|5(?: ?pm)?|five"), ("18:00", "After 18:00", r"18(?::00)?|6(?: ?pm)?|six"),
                 ("19:00", "After 19:00", r"19(?::00)?|7(?: ?pm)?|seven"), ("20:00", "After 20:00", r"20(?::00)?|8(?: ?pm)?|eight")), "off", "Until 07:00 the next morning."),
+    Preference("when_desk", "quiet", "When I'm at my desk", r"when i'?m at (?:my|the) desk",
+               (("speak", "Tell me aloud, with a card", r"aloud|out loud|speak|talk|say it"), ("card", "Show a card only", r"cards?|screen|show"), ("hold", "Wait until I ask", r"wait|hold|nothing")), "speak",
+               "For what I start myself, like an update. I count you as at your desk when you used the PC, tapped me or spoke to me in the last five minutes."),
+    Preference("when_busy", "quiet", "When I'm on a call", r"when i'?m (?:on a call|in a meeting|busy|presenting)",
+               (("card", "Show a card, say nothing", r"cards?|screen|show"), ("hold", "Wait until I'm done", r"wait|hold|nothing|later")), "card"),
+    Preference("when_away", "quiet", "When I'm away", r"when i'?m (?:away|out|not (?:here|there|in))",
+               (("matters", "WhatsApp me if it matters. Keep the rest", r"matters|important|urgent"), ("whatsapp", "WhatsApp me everything", r"everything|always|whatsapp"),
+                ("hold", "Keep it all until I'm back", r"keep|hold|wait|back|nothing")), "matters",
+               "What I keep, I tell you once, together, when you're back. WhatsApp only works if you wrote to me there in the last 24 hours."),
     # ---- on your screen
     Preference("card_size", "screen", "Size of my cards", r"(?:(?:your|the|those|these|my) )?(?:cards?|pop-?ups?|messages on (?:my|the) screen|boxes)(?! payment)",
                (("normal", "Normal", r"normal|small(?:er|est)?|original"), ("large", "Large", r"large|big"), ("larger", "Largest", r"largest|biggest|huge|very (?:big|large)")), "normal",
@@ -121,6 +133,9 @@ PREFERENCES = (
     Preference("help_send", "help", "Sending email", r"sending (?:my )?e-?mails?", ON_OFF, "on", "When you say “send”, it goes. “Draft” never sends.", guarded=True),
     Preference("help_pc", "help", "Working out what's wrong with this PC", r"(?:checking|fixing) (?:my|the|this) (?:pc|computer)", ON_OFF, "on", guarded=True),
     # ---- switches that have their own place in Settings
+    Preference("share_setup", "help", "Share my setup choices with Nate so he can tune me", r"shar(?:e|ing) my (?:setup|set-up|settings|choices)(?: choices)? with nate", ON_OFF, "off",
+               "Nate can collect a short record of faults from this PC: what kind of thing failed and why, never what an email or anything you said was about. "
+               "With this on, it also holds the choices you made in Welcome and your own notes.", store="share_setup", guarded=True),
     Preference("screen_look", "", "Looking at your screen", r"look(?:ing)? at my screen|see(?:ing)? my screen", ON_OFF, "off", store="screen_analysis_enabled", guarded=True),
     Preference("screen_ai", "", "Letting Claude explain your screen", r"(?:send(?:ing)?|show(?:ing)?) (?:pictures of )?my screen to claude|claude (?:see|seeing|explain|explaining) my screen", ON_OFF, "off", store="screen_ai_enabled", guarded=True),
     Preference("learn_day", "", "Learning what you use each day", r"learn(?:ing)? (?:my day|what i (?:do|use))|track(?:ing)? (?:me|what i (?:do|use))|watch(?:ing)? what i (?:do|use)", ON_OFF, "off", store="learn_day_enabled", guarded=True),
@@ -130,7 +145,8 @@ GROUPS = (("speak", "How I speak"), ("quiet", "Keeping quiet"), ("screen", "On y
           ("help", "What I help with"), ("taps", "Tapping my head"), ("keys", "On your keyboard"))
 # The jobs each of these switches stops.
 JOBS = {"help_find": {"doc_search", "doc_retrieve", "filepath_search", "screen_open_file", "file_ocr"}, "help_edit": {"file_edit_copy"},
-        "help_web": {"browser_task"}, "help_send": {"outlook_confirmed_send"}, "help_pc": {"troubleshoot"}}
+        "help_web": {"browser_task"}, "help_send": {"outlook_confirmed_send"}, "help_pc": {"troubleshoot"},
+        "screen_look": {"screen_observe", "screen_watch", "screen_describe_latest", "screen_point"}}
 
 
 class NotAllowed(ValueError):
@@ -281,6 +297,8 @@ def switched_off(cfg, kind: str) -> str:
     """Why this kind of job may not run, when he has switched it off."""
     for key, kinds in JOBS.items():
         if kind in kinds and get(cfg, key) == "off":
+            if BY_KEY[key].default == "off":           # he may never have had it on
+                return f"{BY_KEY[key].name} is switched off. You can switch it on in Settings."
             return f"You've switched this off: {BY_KEY[key].name}. You can switch it on again in Settings."
     return ""
 
@@ -323,7 +341,8 @@ def for_pi(app) -> dict:
     from . import quiet
     cfg = app.cfg
     return {"name": get(cfg, "name"), "manner": get(cfg, "manner"), "manner_prompt": MANNERS[get(cfg, "manner")][1], "voice": get(cfg, "voice"), "about": about(cfg),
-            "quiet": bool(quiet.reason(cfg)), "idle_minutes": int(cfg.get("idle_minutes", 15) or 15)}
+            "quiet": bool(quiet.reason(cfg)), "idle_minutes": int(cfg.get("idle_minutes", 15) or 15),
+            "rest": get(cfg, "rest") == "on"}
 
 
 def view(app) -> dict:
@@ -412,7 +431,8 @@ def understand(app, text: str) -> dict | None:
     if named and len(named[1].split()) <= 4:
         return {"changes": [("name", named[1])]}
     if REFUSED.search(line) and not re.search(r"\b(?:card|tag|notification)", line):
-        return {"no": "I'll always ask before I send, open or change something. That one isn't a setting."}
+        return {"no": "I'll always ask before I send something, and for anything private. For everyday things, like looking at your screen, sign in to me on Today "
+                      "or in Settings, and I won't ask for five hours while I can see it's you."}
     swap = re.fullmatch(r"swap (.+?) (?:and|with) (.+)", line)
     if swap:
         taps = [next((p.key for p in PREFERENCES if p.group == "taps" and _longest(p.names, side)), None) for side in swap.groups()]

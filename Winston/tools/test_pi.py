@@ -44,13 +44,15 @@ def follow(stream, log, screen=None) -> None:
 
 
 def main() -> int:
-    env = finish_pi.unlock()
+    # "Let Claude test tonight" (watch.py) has already unlocked Nathan's key for its own window: use that, and leave it open.
+    lent = os.environ.get("WINSTON_KEY_OPEN") == "1" and os.environ.get("SSH_AUTH_SOCK") and os.environ.get("WINSTON_SSH")
+    env = {name: os.environ[name] for name in ("SSH_AUTH_SOCK", "SSH_AGENT_PID", "WINSTON_SSH") if os.environ.get(name)} if lent else finish_pi.unlock()
     try:
         host = update_pi.find_pi()
         if not host:
             print("I can't reach Winston's Pi. Is it switched on?")
             return 1
-        ssh = [env.get("WINSTON_SSH", "ssh"), "-o", f"HostName={host}", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", update_pi.ALIAS]
+        ssh = [env.get("WINSTON_SSH", "ssh"), "-o", f"HostName={host}", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", *(["-o", "BatchMode=yes"] if lent else []), update_pi.ALIAS]
         if subprocess.run([*ssh, f"umask 077 && mkdir -p ~/{FOLDER} && tar xzf - -C ~/{FOLDER}"], input=bundle(), env=os.environ | env).returncode:
             print("The tests didn't reach the Pi. Nothing was changed there.")
             return 1
@@ -65,8 +67,9 @@ def main() -> int:
             log.write(time.strftime("Ended %H:%M\n"))
             return running.wait()
     finally:
-        finish_pi.lock(env)
-        print("\nYour key is locked again.")
+        if not lent:
+            finish_pi.lock(env)
+            print("\nYour key is locked again.")
 
 
 if __name__ == "__main__":

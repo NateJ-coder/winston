@@ -1,0 +1,10 @@
+[Unit]
+Description=Finish an interrupted Winston update after a start, and look for a new one once a day
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=6h
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

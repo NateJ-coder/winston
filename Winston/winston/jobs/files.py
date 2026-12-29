@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from .. import fileindex, filetools, navindex, notebook, ocr, paths, screenbundle, screenoverlay, screenvision, showme
+from .. import fileindex, filetools, finder, navindex, notebook, ocr, paths, screenbundle, screenoverlay, screenvision, showme
 from .. import docsearch
 from ..docsearch import winsearch
 from .azores import JobError
@@ -42,6 +42,16 @@ def _resolve_ref(ref: str) -> tuple[str, dict]:
     except fileindex.CatalogError as exc:
         return ref, {"status": "invalid_reference", "message": str(exc)}
     return bound["ref"], docsearch.retrieve(bound["ref"])
+
+
+def _nowhere(job_id, ctx, places):
+    """Nothing matched: say where he looked and what he was not given, and remember the card for "open that setting"."""
+    from .. import reach
+    try:
+        ctx.w.store.enqueue_desktop_request("files-card:" + job_id, "blocked_setting", {"card": "files"})
+    except AttributeError:
+        pass
+    return reach.not_found([Path(place).name or str(place) for place in places])
 
 
 def run_search(job_id, params, ctx):
@@ -86,7 +96,7 @@ def run_search(job_id, params, ctx):
                 }
             },
         }
-    candidates = list(local_report.get("candidates") or [])
+    candidates = finder.listed(query.strip(), root=root if root in local_roots else None, limit=limit)      # called what he said first, and only files still there
     windows_search = None
     if root and root.startswith("local-disk-") and root in local_roots:
         base = Path(local_roots[root]).resolve()
@@ -134,6 +144,7 @@ def run_search(job_id, params, ctx):
             "source": "company_navigation",
         })
     candidates = notebook.chosen_first(query, candidates)
+    best = finder.clear(candidates)
     report = {
         **local_report,
         "outcome": "match" if candidates else local_report["outcome"],
@@ -142,6 +153,7 @@ def run_search(job_id, params, ctx):
             f"and company navigation index."
         ),
         "candidates": candidates,
+        "best": best["ref"] if best else None,
         "navigation": nav_report,
         "windows_search": windows_search,
     }
@@ -156,7 +168,7 @@ def run_search(job_id, params, ctx):
         "job_id": job_id,
         "kind": SEARCH_KIND,
         "job_status": "partial" if not report["coverage"]["complete"] else "completed",
-        "headline": report["message"],
+        "headline": report["message"] if report.get("candidates") else _nowhere(job_id, ctx, list(local_roots.values())),
         "summary": report,
         "report": report,
     }

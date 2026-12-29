@@ -23,6 +23,7 @@ face_spec = importlib.util.spec_from_file_location(
 face = importlib.util.module_from_spec(face_spec)
 face_spec.loader.exec_module(face)
 sys.path.insert(0, str(ROOT / "Winston"))
+import unseen  # noqa: E402,F401 - nothing here is drawn on the real screen
 from winston.worker import Worker  # noqa: E402
 from winston.config import Config  # noqa: E402
 sys.path.insert(0, str(ROOT / "pi"))

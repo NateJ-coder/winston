@@ -31,6 +31,26 @@
     </div>
 
     <h2>Your things</h2>
+    <!-- A question from Winston that is waiting for him: at the top, where he is looking, and never inside a card. -->
+    <div class="card" id="meetingActions" hidden>
+      <p id="meetingStatus"></p>
+      <div class="row"><button class="button primary" id="meetingConfirm">Begin recording</button><button class="button secondary" id="meetingDecline">Not now</button></div>
+    </div>
+    <details class="card" id="people">
+      <summary>People I know<span class="now" id="peopleNow"></span></summary>
+      <p>Whose email address I know, so a name is enough when you ask me to write to someone.</p>
+      <div id="peopleProposed" hidden>
+        <h3>Nate suggests adding these</h3>
+        <ul id="peopleProposedRows"></ul>
+        <div class="row"><button class="button primary" type="button" id="peopleYes">Add them</button><button class="button secondary" type="button" id="peopleNo">No</button></div>
+      </div>
+      <ul id="peopleRows"></ul>
+      <form id="peopleForm" class="row" autocomplete="off">
+        <input type="text" id="personName" placeholder="Name" aria-label="Name" autocomplete="off">
+        <input type="email" id="personAddress" placeholder="name@example.com" aria-label="Email address" autocomplete="off">
+        <button class="button secondary" type="submit">Add</button>
+      </form>
+    </details>
     <details class="card" id="microsoft">
       <summary>Email and calendar<span class="now" id="m365Now"></span></summary>
       <div data-m365>
@@ -45,20 +65,78 @@
         </div>
         <p class="muted" data-m365-status role="status"></p>
       </div>
+      <section id="calendars" hidden>
+        <h3>Which calendars I read</h3>
+        <p class="muted" id="calendarAbout"></p>
+        <div id="calendarRows"></div>
+        <details id="calendarAdd" hidden>
+          <summary>A shared calendar isn’t in this list</summary>
+          <form id="calendarForm" autocomplete="off">
+            <p class="muted">Some calendars that were shared inside Outlook only don’t show here. Type the email address of the person or room it belongs to.</p>
+            <div class="row">
+              <input type="email" id="calendarAddress" placeholder="name@example.com" aria-label="Whose calendar" autocomplete="off">
+              <button class="button secondary" type="submit">Add</button>
+            </div>
+          </form>
+        </details>
+        <p class="muted" id="calendarSaid" role="status"></p>
+      </section>
+      <section id="otherMail">
+        <h3>Other mailboxes</h3>
+        <p class="muted">For a mailbox that isn’t with Microsoft. You type its password yourself. Windows locks it to your account on this PC, and it goes nowhere else.</p>
+        <div id="mailboxRows"></div>
+        <details id="mailboxAdd">
+          <summary>Add a mailbox</summary>
+          <form id="mailboxForm" autocomplete="off">
+            <label>Which kind?<select id="mailboxKind"><option value="fuzio">fuzio.co.za</option><option value="proton">Proton Mail, through the Bridge on this PC</option></select></label>
+            <label>Email address<input type="email" id="mailboxAddress" autocomplete="off"></label>
+            <label><span id="mailboxPasswordLabel">Password</span><input type="password" id="mailboxPassword" autocomplete="new-password"></label>
+            <p class="muted" id="mailboxAbout"></p>
+            <div id="mailboxServers">
+              <label>Server for reading<input type="text" id="mailboxImapHost" autocomplete="off"></label>
+              <label>Its port<input type="text" id="mailboxImapPort" inputmode="numeric" autocomplete="off"></label>
+              <label>Server for sending<input type="text" id="mailboxSmtpHost" autocomplete="off"></label>
+              <label>Its port<input type="text" id="mailboxSmtpPort" inputmode="numeric" autocomplete="off"></label>
+            </div>
+            <div id="mailboxCertRow" hidden>
+              <button class="button secondary" type="button" id="mailboxCert">Choose the Bridge’s certificate…</button>
+              <span class="muted" id="mailboxCertName">None chosen</span>
+            </div>
+            <label class="switch"><input type="checkbox" id="mailboxMayRead"><span></span>Winston may read this</label>
+            <p class="muted" id="mailboxReadAbout"></p>
+            <button class="button primary" type="submit">Add this mailbox</button>
+          </form>
+        </details>
+        <p class="muted" id="mailboxSaid" role="status"></p>
+      </section>
     </details>
 
     <details class="card" id="files">
       <summary>Your documents<span class="now" id="filesNow"></span></summary>
-      <p>I only look in the folder you choose, and I never move or change your files.</p>
+      <p>I only look in the folders you choose here, and I never move or change your files. You can give me as many as you like.</p>
       <div id="folderInfo" class="kv"></div>
+      <div id="moreFolders"></div>
       <div class="row">
         <button class="button primary" id="chooseFolder">Choose a folder…</button>
+        <button class="button secondary" id="addFolder">Add another folder…</button>
+        <button class="button secondary" id="addUsual">Add Documents, Desktop, Downloads and OneDrive</button>
         <button class="button secondary" id="openDrafts">Open my drafts folder</button>
       </div>
       <div id="draftsInfo" class="kv"></div>
     </details>
 
     <h2>Winston</h2>
+    <details class="card" id="signin">
+      <summary>Signing in to me<span class="now" id="signinNow"></span></summary>
+      <p id="signinAbout"></p>
+      <div class="row"><button class="button primary" id="signinBegin" type="button">Sign in for 5 hours</button><button class="button secondary" id="signinEnd" type="button" hidden>Sign out of Winston</button></div>
+      <p class="bad-text" id="signinTrouble" role="status"></p>
+      <h3>What goes ahead while I can see it’s you</h3>
+      <ul class="notes" id="signinGoes"></ul>
+      <h3>What I still ask you each time</h3>
+      <ul class="notes" id="signinAsks"></ul>
+      <p class="muted">You sign in with Windows: your fingerprint, face or PIN. It ends after five hours, or sooner when this PC is locked, asleep or switched off. If I can’t see you, I ask as I do now. No picture is kept.</p>
+    </details>
     <details class="card" id="likes">
       <summary>How you like things<span class="now">My voice, my cards, quiet times</span></summary>
       <p>Change anything here, or tell me what you don’t like. You can say the same to me in Ask Winston.</p>
@@ -92,19 +170,17 @@
       <button class="text-button danger" id="forgetAll" type="button">Forget everything</button>
     </details>
     <details class="card" id="micCard">
-      <summary>Microphone<span class="now" id="micNow"></span></summary>
-      <div data-microphone></div>
+      <summary>My microphones<span class="now" id="micNow"></span></summary>
+      <p>My microphones are on Winston, on your desk. This PC’s own microphone isn’t used.</p>
+      <p id="deskMicSaid" role="status"></p>
+      <div class="row"><button class="button secondary" id="deskMicCheck" type="button">Check them now</button><button class="button secondary" id="deskMicHear" type="button">Listen to me now</button><button class="button secondary" id="deskMicToggle" type="button">Switch them on or off</button></div>
+      <p class="muted">One tap on my head does the same as the last button.</p>
     </details>
     <details class="card" id="taps">
       <summary>Tapping my head<span class="now">What each tap does</span></summary>
       <div id="tapRows"></div>
       <p class="muted">Touching me while I talk always stops me, and one tap stops a task I’m busy with.</p>
       <button class="button secondary" id="tapSettings">Try them</button>
-      <!-- Shown only while a hold is waiting for his answer. -->
-      <div id="meetingActions" hidden>
-        <p id="meetingStatus"></p>
-        <div class="row"><button class="button primary" id="meetingConfirm">Begin recording</button><button class="button secondary" id="meetingDecline">Not now</button></div>
-      </div>
     </details>
     <details class="card" id="typed">
       <summary>If a tap doesn’t work<span class="now" id="typedNow"></span></summary>
@@ -163,8 +239,11 @@
       <summary>Recognising your face<span class="now" id="cameraTag"></span></summary>
       <p id="cameraStatus"></p>
       <label class="switch"><input type="checkbox" id="cameraChecks"><span></span>Use my camera to check it’s you</label>
-      <p class="muted">A photo can fool a camera, so your face alone never lets anything important happen. I still ask you first.</p>
-      <button class="text-button danger" id="deleteFace">Delete my face from Winston</button>
+      <p class="muted">It also tells me you’re at your desk when I have something for you. A photo can fool a camera, so your face alone never signs you in and never lets anything important happen.</p>
+      <div class="row">
+        <button class="button secondary" id="learnFace" type="button">Teach me your face</button>
+        <button class="text-button danger" id="deleteFace">Delete my face from Winston</button>
+      </div>
     </details>
     <details class="card" id="welcomeCard">
       <summary>Welcome<span class="now">Go through it again</span></summary>
@@ -230,6 +309,28 @@
       </section>
 
       <section>
+        <h3>Updates from Nate</h3>
+        <p class="muted">I look once a day for a build Nate has signed, and never install one without a yes. The GitHub key here can only read that one repository.</p>
+        <p class="muted" id="updateNow" role="status"></p>
+        <form id="updateForm" class="row" autocomplete="off">
+          <input type="password" id="updateKey" placeholder="Read-only GitHub key" aria-label="Read-only GitHub key" autocomplete="off">
+          <button class="button secondary" type="submit">Save key</button>
+          <button class="text-button danger" type="button" id="updateForget" hidden>Remove key</button>
+        </form>
+        <button class="button secondary" type="button" id="updateCheck">Check now</button>
+      </section>
+
+      <section>
+        <h3>Where my alerts for Nate go</h3>
+        <p class="muted" id="nateNumberNow"></p>
+        <form id="nateNumberForm" class="row" autocomplete="off">
+          <input type="tel" id="nateNumber" placeholder="+27 82 123 4567" aria-label="Nate's WhatsApp number" autocomplete="off">
+          <button class="button secondary" type="submit">Save number</button>
+        </form>
+        <p class="muted" id="nateNumberSaid" role="status"></p>
+      </section>
+
+      <section>
         <h3>YouTube <span class="tag" id="tubeTag"></span></h3>
         <p class="muted">Lets Lookup find videos that go with an answer. It's a free Google key with YouTube Data API v3 switched on. Without it, Lookup shows a video only when the web search comes across one.</p>
         <form id="tubeForm" class="row" autocomplete="off">
@@ -272,6 +373,15 @@
   </div>
   <img class="avatar" src="winston-avatar.png" alt="">
   </main>
+
+  <section id="asleep" class="asleep" hidden aria-live="polite">
+    <div class="asleep-picture">
+      <img src="winston-avatar.png" alt="">
+      <iframe id="asleepWinston" title="" tabindex="-1" aria-hidden="true"></iframe>
+    </div>
+    <h1>Winston is asleep.</h1>
+    <p>Touch his case to wake him.</p>
+  </section>
 
   <footer class="foot">
     <span class="muted">Closing this window doesn’t stop Winston.</span>

@@ -62,7 +62,7 @@ const planned = () => left().filter(item => plan.has(item.id));
 const daysTo = date => Math.round((Date.parse(date) - Date.parse(day.brief.date)) / 864e5);
 const nextEvent = () => day.events.find(e => e.day === 0 && e.at > clock());
 /** Winston's own questions come before everything: he can't carry on without an answer. */
-const needs = () => LIVE ? [...day.questions.map(q => ({ ...q, ask: "question", title: q.question })), ...day.approvals.map(a => ({ ...a, ask: "approval" }))] : [];
+const needs = () => LIVE ? [...day.questions.map(q => ({ ...q, ask: "question", title: q.question })), ...day.approvals.map(a => ({ ...a, ask: "approval" })), ...(day.update ? [{ ...day.update, ask: "update" }] : [])] : [];
 
 /** The two strongest reasons, as a person would say them. */
 function why(item) {
@@ -188,6 +188,12 @@ function needBlock(need) {
     const stop = button("Stop looking into it", () => send("troubleshoot-reply", { job_id: need.id, action: "cancel" }, "Stopped.", stop));
     return mainBlock(h("p", { className: "lead" }, `About: ${need.symptom || "the problem you told me about"}`), heading(need.title), answer, h("div", { className: "actions" }, go, stop));
   }
+  if (need.ask === "update") {
+    const pick = (label, choice, said, look) => { const b = button(label, () => send("update-answer", { choice }, said, b), look); return b; };
+    return mainBlock(h("p", { className: "lead" }, "From Nate"), heading(need.title), h("p", { className: "why" }, need.about),
+      h("div", { className: "actions" }, pick(need.yes, "now", "Thank you. I'll be back in about two minutes.", "main"),
+        pick(need.later, "tonight", "All right. I'll do it this evening."), pick(need.no, "no", "All right, not now.")));
+  }
   const yes = button(need.yes || "Yes, go ahead", () => send("approval-confirm", { approval_id: need.id }, need.yes ? "Thank you. It's going now." : "Thank you. I'm on it.", yes), "main");
   const no = button(need.no || "No", () => send("approval-decline", { approval_id: need.id }, "All right, I won't.", no));
   yes.disabled = need.state === "confirming";
@@ -217,7 +223,7 @@ const scenes = {
       const events = day.events.filter(e => e.day === 0), n = items.filter(i => !done.has(i.id) && !later.has(i.id)).length;
       return [mainBlock(h("p", { className: "lead" }, hello("morning")),
         heading(n ? `${count(n, "thing")} to start with today` : "Nothing needs you today"),
-        h("p", { className: "why" }, !events.length ? "Your calendar is clear."
+        h("p", { className: "why" }, !events.length ? unread() || "Your calendar is clear."
           : `You have ${count(events.length, "appointment").toLowerCase()}${events.length > 1 ? ". First" : ""}: ${events[0].text} at ${events[0].at}.`),
         h("div", { className: "actions" }, n ? [button(n > 1 ? "Go through them" : "Show me", go, "main"), button("Skip for now", start)] : button("Start my day", start, "main")))];
     }
@@ -256,7 +262,7 @@ const scenes = {
     const event = nextEvent(), waiting = left();
     if (LIVE) {
       const free = waiting.filter(i => i.status !== "waiting").slice(0, AT_ONCE), rest = waiting.length - free.length;
-      const next = event ? `Next: ${event.text} at ${event.at}.` : day.calendar.state === "ready" ? "No more appointments today." : "";
+      const next = event ? `Next: ${event.text} at ${event.at}.` : day.calendar.state === "ready" ? unread() || "No more appointments today." : "";
       return [mainBlock(h("p", { className: "time" }, clock()), heading(waiting.length ? "Nothing is due right now" : "Your list is clear"),
         next && h("p", { className: "why" }, next),
         h("div", { className: "actions" }, button("Add a task", () => { go("tasks"); $("add").focus(); }, "main"))),
@@ -310,7 +316,27 @@ function liveSays() {
   if (missed) return [h("p", {}, `I asked about “${missed.title}” but the time ran out, so I didn't do it. Ask me again if you still want it.`), hide("missed." + missed.id, "All right")];
   if (day.calendar.state === "problem") return [h("p", {}, "I couldn't read your calendar just now. I'll try again.")];
   if (day.calendar.state === "off" && !keep.get("calendar")) return [h("p", {}, "Shall I show your appointments here? I need you to sign in to Microsoft once."), settings("Open Settings"), hide("calendar", "Not now")];
-  return [];
+  return signingIn(hide);
+}
+/** A calendar that couldn't be read is named, so a day never looks clear when it may not be. */
+function unread() {
+  const missing = day.calendar?.missing || [];
+  return missing.length ? `I couldn't read ${missing.join(" and ")} just now, so there may be more.` : "";
+}
+/** Signing in to Winston: how long it lasts, or the offer, only when his face is known so that it would do something. */
+function signingIn(hide) {
+  const now = day.signin;
+  if (!now) return [];
+  if (now.on) return [h("p", {}, now.camera ? `You're signed in until ${now.until}, but my camera can't see you just now, so I still ask.` : `You're signed in until ${now.until}. I won't ask about everyday things while I can see it's you.`),
+    button("Sign out", async () => { await api("signin-end").catch(() => {}); await load(true); tell("You're signed out. I'll ask each time."); }, "link")];
+  if (now.camera || keep.get("signin") === day.brief.date) return [];
+  const go = button("Sign in", async () => {
+    go.disabled = true;
+    tell("Windows is asking for your fingerprint or PIN.");
+    try { const done = await api("signin-begin"); await load(true); tell(`You're signed in until ${done.until}.`); } catch (error) { go.disabled = false; tell(error.message); }
+  }, "link");
+  return [h("p", {}, "Sign in once, and for five hours I won't ask about everyday things while I can see it's you."), go,
+    button("Not today", () => { keep.set("signin", day.brief.date); draw(); }, "link")];
 }
 
 /** The only thing allowed to interrupt. It leads Today until he answers, and stays in sight on the other pages. */
@@ -348,7 +374,7 @@ const pages = {
   },
   calendar() {
     const list = n => day.events.filter(e => e.day === n).map(e => h("li", { className: n === 0 && e.at && e.at < clock() ? "past" : "" }, h("div", { className: "at" }, h("span", {}, e.at || "All day"), h("span", {}, e.text, h("small", {}, e.where)))));
-    return [heading("Calendar"), ["Today", "Tomorrow"].map((title, n) => block(h("h2", {}, title),
+    return [heading("Calendar"), unread() && h("p", { className: "why" }, unread()), ["Today", "Tomorrow"].map((title, n) => block(h("h2", {}, title),
       list(n).length ? h("ul", { className: "list" }, list(n)) : h("p", { className: "lead" }, "Nothing planned.")))];
   },
   email() {
@@ -617,6 +643,13 @@ async function answerHim() {
       tell("I couldn’t load the capability guide. Your question is still here.");
       return;
     } finally { question.readOnly = false; }
+  }
+  if (LIVE) {
+    // Anything else goes to the same conversation as a spoken question, when my desk unit can take it.
+    try {
+      const result = await api("ask-desk", { text: question.value.trim() });
+      if (result.handled) { question.value = ""; return tell(result.said); }
+    } catch { /* not reachable: the choices below still help */ }
   }
   if (LIVE) {
     const said = question.value.trim();

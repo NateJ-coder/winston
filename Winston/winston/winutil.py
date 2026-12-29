@@ -137,6 +137,23 @@ def find_windows(title=WINDOW_TITLE):
     return found
 
 
+def window_titles() -> list:
+    """The titles of the windows that are open and not minimised. Read just before a look at the screen, never kept."""
+    found = []
+    EnumProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def cb(hwnd, _):
+        if user32.IsWindowVisible(hwnd) and not user32.IsIconic(hwnd):
+            buf = ctypes.create_unicode_buffer(400)
+            if user32.GetWindowTextW(hwnd, buf, 400):
+                found.append(buf.value)
+        return True
+
+    if not user32.EnumWindows(EnumProc(cb), 0):
+        raise OSError("the windows can't be listed")
+    return found
+
+
 def focus_window(hwnd):
     SW_RESTORE = 9
     if user32.IsIconic(hwnd):
@@ -183,6 +200,21 @@ def choose_folder(title="Choose a folder", initial=None):
         try:
             p = filedialog.askdirectory(parent=root, title=title, initialdir=initial or str(Path.home()),
                                         mustexist=True)
+        finally:
+            root.destroy()
+        return str(Path(p)) if p else None
+
+
+def choose_file(title="Choose a file", kinds=(("All files", "*.*"),)):
+    """Native file picker. Returns a path string or None if cancelled."""
+    with _picker_lock:
+        import tkinter
+        from tkinter import filedialog
+        root = tkinter.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        try:
+            p = filedialog.askopenfilename(parent=root, title=title, initialdir=str(Path.home()), filetypes=list(kinds))
         finally:
             root.destroy()
         return str(Path(p)) if p else None

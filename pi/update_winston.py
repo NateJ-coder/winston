@@ -35,7 +35,20 @@ WHATSAPP = ("winston_whatsapp.py", "whatsapp_dialogue.py", "winston_maintenance.
             "permissions.py", "winston_workshop.py", "winston_fallback.py",
             "phone.html", "phone.css", "phone.js", "phone.webmanifest", "phone-192.png", "phone-512.png")
 VOICE = ("sherpa_onnx.whl", "sherpa_onnx_core.whl", "voice-model.onnx")       # sent when the laptop has them
+# Welcome's face step. The program files come with every update; the models come along when the laptop has them.
+FACE = {"face_verify.py": "verify.py", "face_session.py": "session.py"}
+FACE_MODELS = {"face-yunet.onnx": ("yunet.onnx", "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"),
+               "face-sface.onnx": ("sface.onnx", "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79")}
+FACE_TRIAL = "home/winstonadmin/winston-acceptance-20261207/face"      # where it was proven on 7 December
+# Piper, who stands in when Winston's own voice can't be used (winston_talk.py): one voice file and its description, sent when the laptop has them.
+PIPER = {"piper-voice.onnx": "voice.onnx", "piper-voice.onnx.json": "voice.onnx.json"}
+# What fetches a signed update when his PC asks (winston_update.py). Installed with every update, for root only to change.
+FETCHER = ("winston_update.py", "update_winston.py", "release.py", "release.json")
+FETCHER_UNITS = ("winston-update.service", "winston-update.path", "winston-update.timer")
 GATE_USER, GROUP = "winston-worker", "winston-jobs"
+# Two accounts work in these: the gateway's own and the one that listens for his PC, which turns his yes into a job. On 29 December
+# "requests" belonged to one of them alone, and every yes from his PC failed with "Permission denied".
+SHARED = ("requests", "queue", "approvals", "replies")
 UNITS = {"touch": "winston-touch.service", "whatsapp": "winston-whatsapp.service"}
 
 
@@ -71,6 +84,9 @@ class Updater:
         self.jobs = self.root / "var/lib/winston/jobs"
         self.backups = self.root / "var/backups/winston"
         self.voice = self.root / "opt/winston/voiceid"
+        self.face = self.root / "var/lib/winston/face"
+        self.piper = self.root / "var/lib/winston/piper"
+        self.trial = self.root / FACE_TRIAL
         self.drop_in = self.root / "etc/systemd/system/winston-whatsapp.service.d/phone.conf"
 
     # ---- looking
@@ -166,12 +182,13 @@ class Updater:
         around = self._around()
         if not changes and env_text is None and not around:
             self.say("The Pi already has this version.")
+            self._note_version(json.dumps({"version": manifest["version"][:12], "number": manifest.get("number", 0)}))
             return
         self.rehearse(changes)
         running = {part: self.active(unit) for part, unit in UNITS.items()}
         backup = self.backups / time.strftime("%Y%m%d-%H%M%S")
         backup.mkdir(parents=True, mode=0o700)
-        record = {"version": manifest["version"], "tools": [], "current": "", "env": False, "running": running}
+        record = {"version": manifest["version"], "tools": [], "current": "", "env": False, "running": running, "installed": self._version_now()}
         for kind, what, where in changes:
             if kind == "tool":
                 existed = where.exists()
@@ -188,8 +205,8 @@ class Updater:
         self.say(f"Backed up to {backup}")
         try:
             for part, install in around.items():
-                install()
-                self.say(f"Installed the {part}")
+                if install() is not False:
+                    self.say(f"Installed the {part}")
             for kind, what, where in changes:
                 if kind == "tool":
                     self.replace(self.stage / what, where)
@@ -205,6 +222,7 @@ class Updater:
             self.say(f"That didn't work ({exc or type(exc).__name__}), so I'm putting the old version back.")
             self.restore(backup)
             raise UpdateProblem("The update was undone. Winston is running the version he had before.") from None
+        self._note_version(json.dumps({"version": manifest["version"][:12], "number": manifest.get("number", 0)}))
         self._refresh_gate()
         self.say(f"Done. The Pi is on version {manifest['version'][:12]}.")
 
@@ -214,9 +232,42 @@ class Updater:
 ReadWritePaths=/var/lib/winston/jobs/phone /var/lib/winston/jobs/approvals
 """
 
+    def _group(self):
+        """The group both accounts are in. On anything but the real Pi, whatever the job folder has."""
+        if self.root == Path("/"):
+            import grp
+            try:
+                return grp.getgrnam(GROUP).gr_gid
+            except KeyError:
+                pass
+        return self.jobs.stat().st_gid
+
+    def _closed(self):
+        """The shared job folders one of the two accounts can't work in. Left out when this account may not look."""
+        try:
+            group, out = self._group(), []
+            for name in SHARED:
+                now = (self.jobs / name).stat() if (self.jobs / name).is_dir() else None
+                if now is None or now.st_gid != group or now.st_mode & 0o2070 != 0o2070:
+                    out.append(name)
+            return out
+        except OSError:
+            return []
+
+    def _open_folders(self):
+        """The group may work in them, and what is made there stays the group's. Owners, files and everybody else's rights stay as they are."""
+        for name in self._closed():
+            place = self.jobs / name
+            place.mkdir(exist_ok=True)
+            if os.geteuid() == 0:
+                os.chown(place, -1, self._group())
+            os.chmod(place, place.stat().st_mode & 0o7777 | 0o2070)
+
     def _around(self):
         """What still has to be put in place, as {name: how}."""
         out = {}
+        if self.jobs.is_dir() and self._closed():
+            out["rights on the job folders"] = self._open_folders
 
         def right(folder, file, text):
             """There, the same, and open to the ordinary accounts. A strict umask on the Pi once made these root's only."""
@@ -232,7 +283,94 @@ ReadWritePaths=/var/lib/winston/jobs/phone /var/lib/winston/jobs/approvals
                 out["voice learning"] = lambda: self._voice_place(mark)
         else:
             self.say("Note: the voice files didn't come along, so Winston can't learn voices yet.")
+        if all((self.stage / n).is_file() for n in (*FACE, "requirements-face.txt")):
+            mark = hashlib.sha256("".join([sha(self.stage / n) for n in (*FACE, "requirements-face.txt")] + [d for _n, d in FACE_MODELS.values()]).encode()).hexdigest()
+            if not ((self.face / "private").is_dir() and right(self.face, self.face / "version", mark)):
+                if all(self._face_model(staged, name, digest) for staged, (name, digest) in FACE_MODELS.items()):
+                    out["face step"] = lambda: self._face_place(mark)
+                else:
+                    self.say("Note: the two face models didn't come along and aren't on this Pi, so Welcome can't learn a face yet. "
+                             "Run the update again while the laptop is online.")
+        if all((self.stage / n).is_file() for n in PIPER):
+            mark = hashlib.sha256("".join(sha(self.stage / n) for n in PIPER).encode()).hexdigest()
+            if not right(self.piper, self.piper / "version", mark):
+                out["Piper, the stand-in voice"] = lambda: self._piper_place(mark)
+        if all((self.stage / n).is_file() for n in (*FETCHER, *FETCHER_UNITS)):
+            place, units = self.root / "usr/local/lib/winston-update", self.root / "etc/systemd/system"
+            if not all((folder / n).is_file() and sha(folder / n) == sha(self.stage / n) for folder, names in ((place, FETCHER), (units, FETCHER_UNITS)) for n in names):
+                out["signed updates"] = self._fetcher_place
         return out
+
+    def _fetcher_place(self):
+        """The fetcher and its three units. Nothing listens: it runs when his PC leaves a request, after a start, and to look."""
+        place, units, command = self.root / "usr/local/lib/winston-update", self.root / "etc/systemd/system", self.root / "usr/local/sbin/winston-update"
+        for folder in (place, units, command.parent):
+            folder.mkdir(parents=True, exist_ok=True)
+        os.chmod(place, 0o755)
+        for folder, names in ((place, FETCHER), (units, FETCHER_UNITS)):
+            for name in names:
+                self.replace(self.stage / name, folder / name)
+                os.chmod(folder / name, 0o644)
+                if os.geteuid() == 0:
+                    os.chown(folder / name, 0, 0)
+        command.write_text('#!/bin/sh\nexec /usr/bin/python3 /usr/local/lib/winston-update/winston_update.py "$@"\n', encoding="ascii")
+        os.chmod(command, 0o755)
+        asked = self.jobs / "release"
+        asked.mkdir(exist_ok=True)
+        if os.geteuid() == 0:
+            os.chown(asked, 0, self.jobs.stat().st_gid)
+            os.chmod(asked, 0o2770)
+        subprocess.run([self.systemctl, "daemon-reload"], check=True)
+        for unit in FETCHER_UNITS[1:]:
+            subprocess.run([self.systemctl, "enable", "--now", unit], check=True)
+
+    def _note_version(self, text):
+        """What runs here, for the next update to be newer than."""
+        place = self.root / "var/lib/winston-update"
+        place.mkdir(parents=True, exist_ok=True)
+        os.chmod(place, 0o755)
+        fresh = place / "installed.new"
+        fresh.write_text(text, encoding="utf-8")
+        os.chmod(fresh, 0o644)
+        os.replace(fresh, place / "installed.json")
+
+    def _version_now(self) -> str:
+        try:
+            return (self.root / "var/lib/winston-update/installed.json").read_text(encoding="utf-8")
+        except OSError:
+            return "{}"
+
+    def _piper_place(self, mark):
+        """Piper's voice file and a small Python of her own with the piper-tts package (MIT), owned by root. She is tried once here:
+        if she can't say a word on this Pi, nothing is put in place and Winston simply stays silent when his own voice is out."""
+        fresh = self.piper.with_name("piper.new")
+        shutil.rmtree(fresh, ignore_errors=True)
+        fresh.mkdir(parents=True)
+        for staged, name in PIPER.items():
+            shutil.copyfile(self.stage / staged, fresh / name)
+        python = fresh / ".venv" / "bin" / "python"
+        made = subprocess.run([sys.executable, "-m", "venv", str(fresh / ".venv")], capture_output=True, text=True, timeout=180)
+        if not made.returncode:
+            subprocess.run([str(python), "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "piper-tts"], capture_output=True, text=True, timeout=900)
+        try:
+            spoken = b"" if made.returncode else subprocess.run([str(python), "-m", "piper", "--model", str(fresh / "voice.onnx"), "--output-raw"],
+                                                                input=b"Piper here.\n", capture_output=True, timeout=180).stdout
+        except (OSError, subprocess.SubprocessError):
+            spoken = b""
+        if len(spoken) < 8000:                   # less than a fifth of a second of sound: she didn't speak
+            shutil.rmtree(fresh, ignore_errors=True)
+            self.say("Note: Piper, the stand-in voice, couldn't be set up on this Pi (it needs the internet once). Winston's own voice is not affected.")
+            return False
+        (fresh / "version").write_text(mark, encoding="utf-8")
+        for path in (fresh, *(p for p in fresh.rglob("*") if not p.is_symlink())):
+            os.chmod(path, 0o755 if path.is_dir() or os.access(path, os.X_OK) else 0o644)
+        old = self.piper.with_name("piper.old")
+        shutil.rmtree(old, ignore_errors=True)
+        if self.piper.exists():
+            self.piper.rename(old)
+        fresh.rename(self.piper)
+        shutil.rmtree(old, ignore_errors=True)
+        return True
 
     def _phone_place(self):
         for name in ("phone", "approvals"):
@@ -272,6 +410,68 @@ ReadWritePaths=/var/lib/winston/jobs/phone /var/lib/winston/jobs/approvals
             # audio for the microphones; video for the camera; gpio for the touch pad (a group that may not exist yet)
             groups = ",".join(g for g in ("audio", "video", "gpio") if subprocess.run(["getent", "group", g], capture_output=True).returncode == 0)
             subprocess.run(["usermod", "-aG", groups, GATE_USER], check=True)
+
+    def _face_model(self, staged, name, digest):
+        """A model with the fingerprint it was proven with: the one sent along, else the Pi's own copy from the trial. None if neither."""
+        for path in (self.stage / staged, self.trial / "models" / name, self.face / "models" / name):
+            if path.is_file() and sha(path) == digest:
+                return path
+        return None
+
+    def _face_tools(self, python, models):
+        """Whether OpenCV starts here and loads both models."""
+        return subprocess.run([str(python), "-c", "import sys, cv2, numpy; cv2.FaceDetectorYN.create(sys.argv[1] + '/yunet.onnx', '', (640, 480)); "
+                               "cv2.FaceRecognizerSF.create(sys.argv[1] + '/sface.onnx', '')", str(models)],
+                              capture_output=True, text=True, timeout=180, env=os.environ | {"PYTHONDONTWRITEBYTECODE": "1"}).returncode == 0
+
+    def _face_place(self, mark):
+        """What Welcome's face step needs, beside the job folder: the two programs, the two models and OpenCV, owned by root;
+        and a private folder only the account that listens for the PC can open. His template, if there is one, is kept."""
+        fresh = self.face.with_name("face.new")
+        shutil.rmtree(fresh, ignore_errors=True)
+        (fresh / "models").mkdir(parents=True)
+        for staged, name in FACE.items():
+            shutil.copyfile(self.stage / staged, fresh / name)
+        for staged, (name, digest) in FACE_MODELS.items():
+            shutil.copyfile(self._face_model(staged, name, digest), fresh / "models" / name)
+        made = subprocess.run([sys.executable, "-m", "venv", "--system-site-packages", str(fresh / ".venv")], capture_output=True, text=True, timeout=180)
+        python = fresh / ".venv" / "bin" / "python"
+        works = lambda: python.exists() and self._face_tools(python, fresh / "models")
+        if not made.returncode and not works():
+            # The camera tools from the 7 December trial are the proven ones: copy them. Only if they are gone, fetch the same versions.
+            packages = next(iter(sorted((fresh / ".venv" / "lib").glob("python*/site-packages"))), None)
+            proven = next(iter(sorted((self.trial / ".venv" / "lib").glob("python*/site-packages"))), None)
+            if packages and proven and (proven / "cv2").is_dir():
+                shutil.copytree(proven, packages, dirs_exist_ok=True, symlinks=True)
+            if not works():
+                subprocess.run([str(python), "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-r", str(self.stage / "requirements-face.txt")],
+                               capture_output=True, text=True, timeout=900)
+        if made.returncode or not works():
+            # Welcome's face step waits; everything else in this update still goes on.
+            shutil.rmtree(fresh, ignore_errors=True)
+            self.say("Note: the camera tools (OpenCV) don't start on this Pi, so Welcome can't learn a face yet.")
+            return False
+        (fresh / "version").write_text(mark, encoding="utf-8")
+        for path in (fresh, *(p for p in fresh.rglob("*") if not p.is_symlink())):          # whatever the umask was
+            os.chmod(path, 0o755 if path.is_dir() or os.access(path, os.X_OK) else 0o644)
+        private = self.face / "private"
+        if private.is_dir():
+            shutil.move(str(private), str(fresh / "private"))        # his template and his choice stay exactly as they were
+        else:
+            (fresh / "private").mkdir()
+        os.chmod(fresh / "private", 0o700)
+        old = self.face.with_name("face.old")
+        shutil.rmtree(old, ignore_errors=True)
+        if self.face.exists():
+            self.face.rename(old)
+        fresh.rename(self.face)
+        shutil.rmtree(old, ignore_errors=True)
+        if os.geteuid() == 0 and self.root == Path("/"):
+            shutil.chown(self.face / "private", GATE_USER, GROUP)
+            for path in (self.face / "private").iterdir():
+                shutil.chown(path, GATE_USER, GROUP)
+            if subprocess.run(["getent", "group", "video"], capture_output=True).returncode == 0:
+                subprocess.run(["usermod", "-aG", "video", GATE_USER], check=True)
 
     def replace_text(self, path, text):
         with tempfile.TemporaryDirectory() as folder:
@@ -360,6 +560,8 @@ ReadWritePaths=/var/lib/winston/jobs/phone /var/lib/winston/jobs/approvals
             self.point(Path(record["current"]))
         if record["env"]:
             self.replace(backup / "whatsapp.env", self.env)
+        if "installed" in record:
+            self._note_version(record["installed"])
         if record.get("drop_in"):
             self.drop_in.unlink(missing_ok=True)
             subprocess.run([self.systemctl, "daemon-reload"], check=False)

@@ -35,6 +35,19 @@ FILES = {name: f"pi/{name}" for name in (
     "capabilityguide.py": "Winston/winston/capabilityguide.py", "coverage.json": "Winston/winston/ui/Practice/coverage.json",
     "mailwords.py": "Winston/winston/mailwords.py", "lookup_web.py": "Winston/winston/lookup_web.py", "passkey.py": "Winston/winston/passkey.py", "asks.py": "Winston/winston/asks.py", "permissions.py": "Winston/winston/permissions.py"} | {
     name: f"pi/phone/{name}" for name in ("phone.html", "phone.css", "phone.js", "phone.webmanifest", "phone-192.png", "phone-512.png")}
+# Welcome's face step: the verifier proven on the Pi's webcam on 7 December, and the program that shows the preview and takes the poses.
+# What fetches a signed update when his PC asks for one.
+FILES |= {name: f"pi/{name}" for name in ("winston_update.py", "winston-update.service", "winston-update.path", "winston-update.timer")} | {
+    "release.py": "Winston/winston/release.py", "release.json": "Winston/winston/release.json"}
+FILES |= {"face_verify.py": "pi/briefing_arrival/verify.py", "face_session.py": "pi/briefing_arrival/session.py",
+          "requirements-face.txt": "pi/briefing_arrival/requirements-face.txt"}
+# The two face models (OpenCV Zoo: YuNet, MIT; SFace, Apache 2.0), with the fingerprints recorded when they were proven.
+FACE = {
+    "face-yunet.onnx": ("https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
+                        "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"),
+    "face-sface.onnx": ("https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx",
+                        "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79"),
+}
 # What knows voices: sherpa-onnx (Apache 2.0) and WeSpeaker's model (CC BY 4.0). Fetched once to this laptop, and only these exact files.
 VOICE = {
     "sherpa_onnx.whl": ("sherpa-onnx==2.0.4", "e6d37cbc0c68f944e22dd920b26dcabf7a83c395ed05d99165c06ab8c1fc83e8"),
@@ -42,6 +55,10 @@ VOICE = {
     "voice-model.onnx": ("https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx",
                          "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b"),
 }
+# Piper, the stand-in voice: one British woman's voice for piper-tts (rhasspy/piper-voices, "cori", medium quality, 22 kHz, about 63 MB).
+# No fingerprint was recorded for it when this was written, so the first copy fetched is remembered beside it and any later copy must match.
+PIPER = {"piper-voice.onnx": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/cori/medium/en_GB-cori-medium.onnx",
+         "piper-voice.onnx.json": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/cori/medium/en_GB-cori-medium.onnx.json"}
 KEPT = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Winston" / "Deploy" / "voiceid"
 
 
@@ -75,12 +92,68 @@ def voice_files(kept=KEPT) -> dict:
     return out
 
 
-def bundle(ref="main", extra=None) -> tuple[str, bytes]:
-    """The committed files, never half-finished edits, with a fingerprint of each."""
-    version = git("rev-parse", ref).decode().strip()
+def face_files(kept=None) -> dict:
+    """The two face models, checked against their fingerprints every time. Nothing when they can't be fetched: the Pi then
+    uses the copies from its own 7 December trial, if they are still there and still the same."""
+    kept = kept or KEPT.with_name("face")
+    kept.mkdir(parents=True, exist_ok=True)
+    out = {}
+    try:
+        for name, (source, digest) in FACE.items():
+            path = kept / name
+            if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+                print(f"Fetching {name}. This happens once.", flush=True)
+                data = urllib.request.urlopen(source, timeout=180).read()
+                if hashlib.sha256(data).hexdigest() != digest:
+                    raise ValueError(f"{name} isn't the file it should be")
+                path.write_bytes(data)
+            out[name] = path.read_bytes()
+    except (OSError, ValueError) as exc:
+        print(f"Note: the face models couldn't be fetched ({exc}), so the Pi will look for its own copies.", file=sys.stderr)
+        return {}
+    return out
+
+
+def piper_files(kept=None, fetch=None) -> dict:
+    """Piper's voice, fetched once to this laptop. Nothing when it can't be fetched: Winston's own voice doesn't need it."""
+    kept = kept or KEPT.with_name("piper")
+    fetch = fetch or (lambda source: urllib.request.urlopen(source, timeout=300).read())
+    kept.mkdir(parents=True, exist_ok=True)
+    out = {}
+    try:
+        for name, source in PIPER.items():
+            path, mark = kept / name, kept / (name + ".sha256")
+            if not path.is_file() or not mark.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != mark.read_text(encoding="utf-8").strip():
+                print(f"Fetching {name}. This happens once.", flush=True)
+                data = fetch(source)
+                if name.endswith(".json"):
+                    if int(json.loads(data)["audio"]["sample_rate"]) != 22050:
+                        raise ValueError("Piper's voice isn't the kind Winston's speaker line plays")
+                elif len(data) < 20_000_000 or data[:4] == b"<htm":
+                    raise ValueError(f"{name} isn't a voice file")
+                if mark.is_file() and hashlib.sha256(data).hexdigest() != mark.read_text(encoding="utf-8").strip():
+                    raise ValueError(f"{name} has changed since it was first fetched")
+                path.write_bytes(data)
+                mark.write_text(hashlib.sha256(data).hexdigest(), encoding="utf-8")
+            out[name] = path.read_bytes()
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"Note: Piper, the stand-in voice, couldn't be fetched ({exc}). Winston's own voice is not affected.", file=sys.stderr)
+        return {}
+    return out
+
+
+def number(version) -> int:
+    """When it was committed, in seconds. A later build has a higher one, which is how "newer" is decided."""
+    return int(git("show", "-s", "--format=%ct", version).decode().strip())
+
+
+def bundle(ref=None, extra=None) -> tuple[str, bytes]:
+    """The committed files, never half-finished edits, with a fingerprint of each. The main branch, unless WINSTON_PI_REF
+    names another one: that is how a build that isn't merged yet is tried on the Pi."""
+    version = git("rev-parse", ref or os.environ.get("WINSTON_PI_REF") or "main").decode().strip()
     files = {name: data if name.endswith(".png") else data.replace(b"\r\n", b"\n") for name, path in FILES.items() for data in [git("show", f"{version}:{path}")]}
     files |= extra or {}
-    files["manifest.json"] = json.dumps({"version": version, "files": {
+    files["manifest.json"] = json.dumps({"version": version, "number": number(version), "files": {
         n: hashlib.sha256(d).hexdigest() for n, d in files.items()}}, indent=1).encode()
     out = io.BytesIO()
     with tarfile.open(fileobj=out, mode="w:gz") as tar:
@@ -142,7 +215,7 @@ def main(argv=None) -> int:
     if not host:
         print("I can't reach Winston's Pi. Is it switched on?", file=sys.stderr)
         return 1
-    version, data = bundle(extra=voice_files())
+    version, data = bundle(extra=voice_files() | face_files() | piper_files())
     folder = f"winston-updates/{re.sub('[^0-9a-f]', '', version)[:12]}"
     print(f"Found the Pi at {host}. Sending version {version[:12]}…", flush=True)
     if ssh(host, f"umask 077 && mkdir -p ~/{folder} && tar xzf - -C ~/{folder}", data):

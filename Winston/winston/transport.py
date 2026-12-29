@@ -11,6 +11,7 @@ that must match a locally registered job kind.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import queue
 import subprocess
@@ -65,6 +66,18 @@ def classify_ssh_failure(stderr: str) -> TransportError:
     return TransientError(tail[:160])
 
 
+SPARE_NAME = "winston.local"         # the desk unit's own name on the office network
+
+
+def spare_for(host) -> str:
+    """The name to try when the enrolled address doesn't answer: a router may have given the desk unit another number."""
+    try:
+        address = ipaddress.ip_address(str(host))
+    except ValueError:
+        return ""
+    return SPARE_NAME if address.version == 4 and address.is_private and not address.is_loopback else ""
+
+
 class SshTransport:
     simulated = False
     label = "Pi over SSH"
@@ -77,10 +90,25 @@ class SshTransport:
         self._response_lock = threading.Lock()
         self._write_lock = threading.Lock()
         self._stderr = []
+        self.reached_as = self.host
 
     def connect(self):
+        """The enrolled address first, then the desk unit's name. Only the key that was pinned at pairing is accepted on either."""
+        try:
+            return self._connect(self.host)
+        except (TransientError, IdentityChanged) as first:      # another machine may have been given the old number
+            spare = spare_for(self.host)
+            if not spare:
+                raise
+            try:
+                return self._connect(spare, pinned_as=self.host)
+            except TransportError:
+                raise first from None
+
+    def _connect(self, host, pinned_as=""):
         self.close()
-        args = sshtools.ssh_base_args(self.host, self.port, self.user) + ["winston-jobs-v1"]
+        self.reached_as = host
+        args = sshtools.ssh_base_args(host, self.port, self.user, pinned_as) + ["winston-jobs-v1"]
         try:
             self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                          stderr=subprocess.PIPE, text=True, encoding="utf-8", bufsize=1,

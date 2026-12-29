@@ -263,6 +263,10 @@ def score(q: dict, f: dict) -> dict:
             elif syn & name_stems:
                 hits += 0.5
         s += 25 * hits / len(q["topics"])
+        # He called it by its name. Without a year, a unit or a person in the request nothing else can reach the 30 a match needs.
+        if len(q["topics"]) > 1 and all(_expand(t) & name_stems for t in q["topics"]):
+            s += 20
+            ev.append("the file name has every word he used")
         if best is None:
             for t in q["topics"]:
                 found = _expand(t) & doc_stems

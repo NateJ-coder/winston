@@ -25,6 +25,18 @@ class DesktopUnavailable(RuntimeError):
     pass
 
 
+NO_DESK = "I can’t reach my microphones on the desk just now."
+WAITING_FOR_MEETING = "I’m waiting for your answer about recording the meeting. Answer it at the top of my Settings window, or tap me again in a minute."
+MEETING_ANSWER_SECONDS = 60
+# Why a tap did nothing, when he has the face check on. Keyed by what the desk unit's camera reported.
+REFUSED = {
+    "no_match": "I couldn’t see that it was you, so I’ve stayed closed. Look at me and tap again.",
+    "camera_unavailable": "My camera isn’t working, so I couldn’t check it’s you and I’ve stayed closed. You can switch the face check off: it’s in Settings, under “Recognising your face”.",
+    "disabled": "The face check is on here, but my desk unit hasn’t picked that up yet, so I’ve stayed closed. Give it a minute and tap again.",
+}
+REFUSED["error"] = REFUSED["timeout"] = REFUSED["camera_unavailable"]
+
+
 class DesktopHelper:
     def __init__(self, app):
         self.app = app
@@ -58,6 +70,15 @@ class DesktopHelper:
             "failed": sum(r["status"] == "failed" for r in requests),
             "last_error": self.last_error,
         }
+
+    def _tell(self, text: str):
+        """One plain line for him: on Winston's card, or as a Windows notification when the card can't be shown."""
+        from . import screenoverlay
+        if screenoverlay.notice("", text) is not None:
+            return
+        tray = getattr(self.app, "tray", None)
+        if tray is not None and getattr(getattr(tray, "icon", None), "visible", False):
+            tray.notify(text, "Winston")
 
     def notify_listening(self, active: bool):
         self._queue_listening_notice({"active": active})
@@ -156,47 +177,57 @@ class DesktopHelper:
             from . import commands
             commands.run(self.app, {"touch_quiet": "quiet_toggle", "touch_stop": "stop", "touch_bar": "bar"}[kind])
             return
+        if kind == "blocked_setting":             # a job was stopped by a setting: remember its card for "open that setting"
+            card = str(payload.get("card") or "")
+            if card in ("likes", "microsoft", "camera", "files"):
+                self.app.blocked_setting = card
+            return
+        if kind == "open_setting":                # asked aloud or on WhatsApp: the card of the setting that last stopped him
+            from . import settingshelp
+            settingshelp.open_last(self.app)
+            return
+        if kind == "sign_open":                   # the page that shows him where his signature would go; it signs nothing by itself
+            self.app.show_sign(str(payload.get("mark") or ""))
+            return
+        if kind == "lookup_open":                 # a question he asked aloud: the page shows what Winston is saying
+            self.app.show_lookup(str(payload.get("question") or "")[:300])
+            return
         if kind == "touch_interrupt":
             if self._cut_off_speech():
                 self._speech_cut_at = time.monotonic()
             self.voice.interrupt()
             self.worker.event("First contact requested speech interruption; it does not toggle listening")
             return
+        if kind == "touch_refused":
+            self._tell(REFUSED.get(str(payload.get("presence")), REFUSED["no_match"]))
+            self.worker.event(f"A tap was refused: the face check said {str(payload.get('presence'))[:30]}", "warn")
+            return
         if kind in ("touch_listen_toggle", "touch_listen_wake", "touch_listen_off"):
-            if not self.voice.active() and not self.app.cfg.get("meeting_recording", False) and not self.app.cfg.get("meeting_prompt_pending", False):
-                now = self.worker.desk_talk({"touch_listen_toggle": "toggle", "touch_listen_wake": "wake", "touch_listen_off": "close"}[kind])
-                if now:                              # the microphones on his desk, with the whole of Winston behind them
-                    from . import screenoverlay
-                    if not payload.get("quietly"):
-                        screenoverlay.mic("Mic on" if now == "open" else "Mic off")
-                    return
-            with self.app.microphone_lock:
-                # A tap that cuts him off also closes the microphone; it never opens it. The first-contact
-                # notice and the finished tap can arrive in either order, so both are looked at.
-                cut_off = kind == "touch_listen_toggle" and (
-                    self._cut_off_speech() or time.monotonic() - self._speech_cut_at < 5)
-                self._speech_cut_at = float("-inf")
-                if self.voice.active() and kind != "touch_listen_wake":
-                    self.voice.stop()
-                    if not payload.get("quietly"):          # "Quiet until 14:30" is already on the screen
-                        self.notify_listening(False)
-                elif cut_off:
-                    self.notify_listening(False)
-                elif kind == "touch_listen_off":
-                    return
-                elif not self.voice.active():
-                    if (self.app.cfg.get("meeting_recording", False)
-                            or self.app.cfg.get("meeting_prompt_pending", False)):
-                        self.notify_listening_unavailable()
-                        raise UnsupportedDesktopAction(
-                            "Finish the meeting confirmation or recording before starting local desk commands."
-                        )
-                    if self.app.audio.busy():
-                        self.notify_listening_unavailable()
-                        raise UnsupportedDesktopAction(
-                            "Stop the current microphone test before starting local desk commands."
-                        )
-                    self.voice.start()
+            # The microphones on his desk are the only ones. This PC's own microphone is never opened for a tap.
+            if self.voice.active():
+                self.voice.stop()
+            cfg = self.app.cfg
+            if kind != "touch_listen_off":
+                # Nothing records a meeting in this version, so a recording flag left set, or a meeting question nobody
+                # answered, must never keep the desk microphones shut. A question he was only just asked is the one real reason to wait.
+                if cfg.get("meeting_recording", False):
+                    cfg.set("meeting_recording", False)
+                    self.worker.event("A recording flag was left set with nothing recording; cleared", "warn")
+                if cfg.get("meeting_prompt_pending", False):
+                    if time.time() - float(cfg.get("meeting_prompt_at", 0) or 0) < MEETING_ANSWER_SECONDS:
+                        self._tell(WAITING_FOR_MEETING)
+                        raise UnsupportedDesktopAction("Waiting for his answer to the meeting question.")
+                    cfg.set("meeting_prompt_pending", False)
+                    self.worker.event("A meeting question nobody answered was dropped")
+            now = self.worker.desk_talk({"touch_listen_toggle": "toggle", "touch_listen_wake": "wake", "touch_listen_off": "close"}[kind])
+            self.app.cfg.set("listening_available", now == "open")
+            if not now:
+                self.worker.event("A tap could not reach the microphones on the desk", "warn")
+                if not payload.get("quietly"):
+                    self._tell(NO_DESK)
+            elif not payload.get("quietly"):             # "Quiet until 14:30" is already on the screen
+                from . import screenoverlay
+                screenoverlay.mic("Mic on" if now == "open" else "Mic off")
             return
         if kind == "listening_notification":
             unavailable = payload.get("unavailable") is True
@@ -213,8 +244,8 @@ class DesktopHelper:
             if tray is None or icon is None or not icon.visible:
                 raise DesktopUnavailable("signed-in desktop notification UI is not ready")
             message = (
-                "Microphone unavailable. Check your input and meeting settings."
-                if unavailable else "Active" if active else "Inactive"
+                "My microphones can't be reached just now."
+                if unavailable else "Mic on" if active else "Mic off"
             )
             tray.notify(message, "Winston")
             return
@@ -253,7 +284,9 @@ class DesktopHelper:
             if bool(self.app.cfg.get("meeting_recording", False)):
                 return
             self.app.cfg.set("meeting_prompt_pending", True)
+            self.app.cfg.set("meeting_prompt_at", time.time())        # an answer is waited for only this long
             self.app.cfg.set("meeting_recording", False)
+            self._tell("Shall I record this meeting? Answer at the top of my Settings window. Nothing is recorded yet.")
             self.worker.event("Meeting recording asked for confirmation; recording did not start")
             return
         if kind in ("select_screen", "watch_screen"):
@@ -265,7 +298,8 @@ class DesktopHelper:
                 if kind == "select_screen":
                     cfg = getattr(self.app, "cfg", None)
                     if cfg is not None and not cfg.get("screen_analysis_enabled", False):
-                        self._on_card("", "Looking at your screen is switched off. You can turn it on in Settings.")
+                        from . import settingshelp
+                        self._on_card("", settingshelp.blocked("screen_look", self.app))
                         raise UnsupportedDesktopAction(
                             "Screen selection is disabled in Settings. Turn on explicit screen analysis "
                             "and tap again."

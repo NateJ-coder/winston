@@ -2,16 +2,18 @@
 
     .venv\\Scripts\\python.exe tools\\check_build.py            after build.ps1, before it goes on his PC
 
-The tests run from the source and can't see what is missing from the build. It opens a small practice window for a moment.
+The tests run from the source and can't see what is missing from the build. Nothing is shown on the screen, so somebody can go on
+working there. Add --show for the part that has to be seen: it opens a small practice window and points at something in it.
 """
 import json, os, shutil, subprocess, sys, tempfile, time, urllib.request, urllib.error
 from pathlib import Path
 WINSTON = Path(__file__).resolve().parents[1]
-exe = Path(sys.argv[1]) if len(sys.argv) > 1 else WINSTON / "App" / "Winston" / "Winston.exe"; home = Path(tempfile.mkdtemp(prefix="winston-smoke-")); good = bad = 0
+show = "--show" in sys.argv; given = [a for a in sys.argv[1:] if a != "--show"]
+exe = Path(given[0]) if given else WINSTON / "App" / "Winston" / "Winston.exe"; home = Path(tempfile.mkdtemp(prefix="winston-smoke-")); good = bad = 0
 def check(name, ok, more=""):
     global good, bad
     good, bad = good + bool(ok), bad + (not ok); print(("ok   " if ok else "FAIL ") + name, more if not ok or more else "", flush=True)
-env = dict(os.environ, WINSTON_HOME=str(home), WINSTON_DRAFTS=str(home / "Drafts"), WINSTON_TEST_API="1", WINSTON_DEMO_STEP_DELAY="0")
+env = dict(os.environ, WINSTON_HOME=str(home), WINSTON_DRAFTS=str(home / "Drafts"), WINSTON_TEST_API="1", WINSTON_DEMO_STEP_DELAY="0", **({"WINSTON_TEST_SHOW": "1"} if show else {}))
 t = time.time(); p = subprocess.Popen([str(exe), "--background"], env=env)
 inst = home / "instance.json"
 while not inst.is_file() and time.time() - t < 60: time.sleep(.2)
@@ -73,13 +75,14 @@ sys.path.insert(0, str(WINSTON))
 from winston.browser import chrome_path
 from winston import winutil
 page = home / "p.html"; page.write_text("<title>Practice portal</title><h1>Practice portal</h1><label>Email<input></label><label>Password<input type=password></label><button>Sign in</button>", encoding="utf-8")
-subprocess.Popen([chrome_path(), f"--app={page.as_uri()}", f"--user-data-dir={home/'c'}", "--window-size=800,600", "--no-first-run"])
+if show: subprocess.Popen([chrome_path(), f"--app={page.as_uri()}", f"--user-data-dir={home/'c'}", "--window-size=800,600", "--no-first-run"])
 h = 0
-for _ in range(60):
+for _ in range(60 if show else 0):
     time.sleep(.25); h = win32gui.FindWindow(None, "Practice portal")
     if h: break
-time.sleep(2); winutil.focus_window(h); time.sleep(.6)
-if win32gui.GetForegroundWindow() == h:
+if show: time.sleep(2); winutil.focus_window(h); time.sleep(.6)
+if not show: print("not tried: show me where, because it has to be seen (--show)")
+elif win32gui.GetForegroundWindow() == h:
     api("show-me", {"question": "I can't log in here"}); said = ""
     for _ in range(40):
         time.sleep(.5); said = " | ".join(e["text"] for e in status()["events"] if "where to click" in e["text"])

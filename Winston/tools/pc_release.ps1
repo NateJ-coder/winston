@@ -3,7 +3,9 @@
 #   stage   unpack a new version beside the others; the running Winston is not touched
 #   switch  quit the old one, back up his settings, start the new one; goes back by itself if it doesn't answer
 #   back    the version and settings from before the last switch
-param([ValidateSet('look', 'stage', 'switch', 'back')][string]$Do = 'look', [string]$Version = '', [string]$Sha = '')
+# -FromApp  Winston himself started it, for an update Nate signed (winston/updates.py). It may then be running inside his own
+#           scheduled task, so that task is never stopped as a whole: that would end this script in the middle.
+param([ValidateSet('look', 'stage', 'switch', 'back')][string]$Do = 'look', [string]$Version = '', [string]$Sha = '', [switch]$FromApp)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 trap { Write-Output "PROBLEM: $($_.Exception.Message)"; exit 1 }
@@ -40,7 +42,11 @@ function Quit-Winston {
     } catch { }
     for ($n = 0; $n -lt 30 -and (Ours); $n++) { Start-Sleep 1 }
     if (Ours) {
-        Stop-ScheduledTask -TaskName $Task -ErrorAction SilentlyContinue      # the watchdog first, or it starts another
+        # the watchdog first, or it starts another
+        if ($FromApp) {
+            $watch = Get-CimInstance Win32_Process -Filter "Name='Winston.exe'" | Where-Object { $_.CommandLine -like '*--watchdog*' } | ForEach-Object ProcessId
+            Ours | Where-Object { $watch -contains $_.Id } | Stop-Process -Force
+        } else { Stop-ScheduledTask -TaskName $Task -ErrorAction SilentlyContinue }
         Ours | Stop-Process -Force
         Start-Sleep 2
     }

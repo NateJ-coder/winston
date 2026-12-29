@@ -1,0 +1,27 @@
+<!doctype html>
+<!-- Winston at rest, for the window of the app while he is dormant: the real 3D Winston has his tea once, then keeps still.
+     The page behind this one shows his still picture and the words, so if 3D cannot load nothing is missing. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Winston is asleep</title>
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+  .winston { position: absolute; inset: 0; }
+  .winston canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .8s; }
+  .winston.ready canvas { opacity: 1; }
+</style>
+<script type="importmap">{"imports":{"three":"../assets/three/three.module.min.js"}}</script>
+</head>
+<body>
+<div class="winston" aria-hidden="true"><canvas></canvas></div>
+<script>
+  // He sips once when the window opens. gestures.js lets him have tea again at most every 45 minutes, so nothing here loops.
+  window.winstonMoods = [{ to: 'tea', about: 'asleep ' + Date.now() }];
+  setInterval(() => document.dispatchEvent(new CustomEvent('winston:mood', { detail: { to: 'tea', about: 'asleep ' + Date.now() } })), 5 * 60e3);
+  new MutationObserver(() => { if (document.querySelector('.winston.ready')) parent.postMessage('winston-3d-ready', '*'); })
+    .observe(document.querySelector('.winston'), { attributes: true, attributeFilter: ['class'] });
+</script>
+<script type="module" src="winston.js"></script>
+</body>
+</html>

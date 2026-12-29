@@ -871,9 +871,21 @@ def run_overlay(events):
     OverlayRenderer(events).run()
 
 
+def _unseen(events):
+    """While a build is being checked on somebody's PC: Tk must start, and then nothing is drawn, so no practice answer is taken for a real one."""
+    root = tk.Tk()
+    root.withdraw()
+    root.update()
+    root.destroy()
+    while True:
+        painted = getattr(events.get(), "painted", None)
+        if painted is not None:
+            painted.set()
+
+
 def start_overlay(events):
     thread = threading.Thread(
-        target=run_overlay, args=(events,), name="winston-screen-overlay", daemon=True
+        target=_unseen if os.environ.get("WINSTON_TEST_API") and not os.environ.get("WINSTON_TEST_SHOW") else run_overlay, args=(events,), name="winston-screen-overlay", daemon=True
     )
     thread.start()
     return thread

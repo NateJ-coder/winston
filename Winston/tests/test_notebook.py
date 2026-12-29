@@ -15,6 +15,7 @@ from unittest.mock import patch
 os.environ["WINSTON_HOME"] = tempfile.mkdtemp(prefix="winston-notebook-")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import unseen  # noqa: E402,F401 - nothing here is drawn on the real screen
 from winston import browserai, day, helper, notebook as nb, screenoverlay  # noqa: E402
 from winston.config import Config  # noqa: E402
 from winston.jobs import web  # noqa: E402

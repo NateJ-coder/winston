@@ -143,6 +143,7 @@ class Appointments:
     def __init__(self, outlook):
         self.outlook, self.lock = outlook, threading.Lock()
         self.events, self.state, self.next, self.busy, self.day = [], "off", 0.0, False, None
+        self.missing = []                      # calendars that couldn't be read just now, by name
 
     def view(self) -> dict:
         try:
@@ -161,7 +162,7 @@ class Appointments:
                 if not self.busy and time.time() >= self.next:
                     self.busy = True
                     threading.Thread(target=self._read, args=(mailbox, today), name="winston-calendar", daemon=True).start()
-            return {"state": self.state, "events": list(self.events)}
+            return {"state": self.state, "events": list(self.events)} | ({"missing": list(self.missing)} if self.missing and mailbox else {})
 
     def _read(self, mailbox, today):
         start = datetime.combine(today, datetime.min.time(), LOCAL_TZ)
@@ -173,6 +174,7 @@ class Appointments:
             if self.day == today:
                 self.events = self.events if events is None else [e for e in events if e]
                 self.state = state
+                self.missing = list(getattr(self.outlook, "missing", None) or []) if state == "ready" else []
                 self.next = time.time() + (self.EVERY if state == "ready" else self.RETRY)
             self.busy = False
 
@@ -188,7 +190,7 @@ def event_view(event: dict, today: date) -> dict | None:
     if days > 1:
         return None
     return {"day": days, "at": "" if whole or at.date() < today else at.strftime("%H:%M"), "text": event.get("subject") or "Appointment",
-            "where": (event.get("location") or {}).get("displayName") or ""}
+            "where": ", ".join(filter(None, [event.get("calendar") or "", (event.get("location") or {}).get("displayName") or ""]))}
 
 
 # ------------------------------------------------------------------ the whole day
@@ -235,6 +237,7 @@ def view(app) -> dict:
         "brief": {"date": today.isoformat(), "first": [t | {"kind": "task"} for t in ranked if t["status"] != "to_confirm"], "more": [],
                   "to_confirm": [t for t in ranked if t["status"] == "to_confirm"], "sources_behind": [], "sources_missing": []},
         "later": list(later), "done": done, "calendar": app.appointments.view(),
+        "update": app.updates.card() if getattr(app, "updates", None) is not None and not demo else None,
         "approvals": [a for a in approvals if a["state"] in ("pending", "confirming")],
         "unsure": [a for a in approvals if a["state"] in ("unresolved", "unresolved_decline")],
         "missed": [a for a in approvals if a["state"] == "expired" and a["at"] >= midnight.timestamp()],
@@ -242,6 +245,7 @@ def view(app) -> dict:
         "working": current, "jobs": jobs, "midnight": midnight.timestamp(),
         "link": {"ok": ok, "says": says, "paused": bool(status.get("paused")), "code": status["code"]},
         "folders": bool(cfg["roots"] or fileindex.roots()),
+        "signin": {k: v for k, v in app.signin.view().items() if k in ("on", "until", "camera")} if getattr(app, "signin", None) is not None and not demo else None,
     }
 
 

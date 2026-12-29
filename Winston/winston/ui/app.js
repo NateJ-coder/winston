@@ -2,7 +2,7 @@
 // Settings. Today (desk/index.html) has his day, Winston's questions and Winston's work.
 (() => {
   const hashToken = new URLSearchParams(location.hash.slice(1)).get("t");
-  const wanted = hashToken ? "" : location.hash.slice(1);          // "/#files" opens that setting
+  const wanted = hashToken ? (new URLSearchParams(location.hash.slice(1)).get("open") || "") : location.hash.slice(1);          // "/#files" opens that setting
   if (hashToken) { sessionStorage.setItem("winston-token", hashToken); history.replaceState(null, "", "/" + location.search); }
   const token = sessionStorage.getItem("winston-token") || "";
   const $ = (id) => document.getElementById(id);
@@ -29,6 +29,15 @@
   };
   $("quitBtn").onclick = () => { if (confirm("Turn Winston off?\n\nHe won't do anything on this PC until you open him again.")) api("quit").catch(() => {}); };
   $("deleteSignature").onclick = () => confirm("Delete your signature from this PC?") && act("signature-delete", {}, "Deleted. I don't have your signature any more.");
+  $("signinBegin").onclick = async () => {
+    $("signinBegin").disabled = true;
+    $("signinTrouble").textContent = "";
+    toast("Windows is asking for your fingerprint or PIN.");
+    try { const d = await api("signin-begin"); toast(`You're signed in until ${d.until}.`); } catch (error) { $("signinTrouble").textContent = error.message; }
+    $("signinBegin").disabled = false;
+    refresh();
+  };
+  $("signinEnd").onclick = () => act("signin-end", {}, "You're signed out. I'll ask each time.");
   $("saveAbout").onclick = async () => { await act("welcome-settings", { settings: { about: $("aboutWords").value } }, "Saved. I'll go by that."); delete $("aboutWords").dataset.edited; };
   $("aboutWords").oninput = () => { $("aboutWords").dataset.edited = "1"; };
   $("tapSettings").onclick = () => { location.href = "/Welcome%20UI/taps.html#t=" + encodeURIComponent(token); };
@@ -41,12 +50,138 @@
   $("meetingDecline").onclick = () => act("meeting-decline");
   $("openDrafts").onclick = () => act("open-drafts");
   $("chooseFolder").onclick = () => act("choose-folder", {}, "Saved. I'll look in that folder from now on.");
+  $("addFolder").onclick = () => act("add-folder", {}, "Added. I'll look there too.");
+  $("addUsual").onclick = () => act("add-usual-folders", {}, "Added the ones that are on this PC.");
+  $("moreFolders").onclick = (e) => { const id = e.target && e.target.dataset && e.target.dataset.forget; if (id) act("remove-folder", { id }, "Removed. I won't look there any more."); };
   $("startAtSignIn").onchange = (e) => act("start-at-sign-in", { enabled: e.target.checked }, e.target.checked ? "I'll start by myself when this PC is turned on." : "I won't start by myself.");
   $("screenAnalysis").onchange = (e) => act("screen-analysis", { enabled: e.target.checked }, e.target.checked ? "Tap three times to show me a part, or type “show me where” in Ask Winston." : "I won't look at your screen.");
   $("screenAi").onchange = (e) => act("screen-ai", { enabled: e.target.checked }, e.target.checked ? "I'll explain what you show me." : "Nothing on your screen will be sent to Claude.");
   $("helperOn").onchange = (e) => act("helper", { enabled: e.target.checked }, e.target.checked ? "Claude will step in when I'm stuck." : "I'll stop when I'm stuck, and tell you.");
   $("learnDay").onchange = async (e) => { await act("notebook-learn", { enabled: e.target.checked }, e.target.checked ? "I'll start today. Give me a few days." : "I've stopped. What I already know is still here."); notebook(); };
   $("forgetAll").onclick = async () => { if (confirm("Forget everything in my notebook?\n\nThat's what you asked for, what you told me and what I know about your day. I can't bring it back.")) { await act("notebook-forget", { all: true }, "Forgotten."); notebook(); } };
+  // ---- which of his Outlook calendars are read
+  let calendarBox = "", calendarAsked = 0;
+  function drawCalendars(d) {
+    calendarBox = d.accounts[0] || "";
+    $("calendars").hidden = !calendarBox;
+    const may = d.standing === "ready";
+    $("calendarAdd").hidden = !may;
+    $("calendarAbout").textContent = may ? "I only read these. I never add or change anything in a calendar somebody shares with you, and a private appointment in one I only call “busy”."
+      : d.standing === "refused" ? "Microsoft hasn’t agreed to shared calendars yet. Press the button above and finish the Microsoft page. If it asks for an administrator, tell Nate."
+      : "To let me read calendars other people share with you, open “Choose exactly what I may use” above, tick “Shared calendars” and press the button below it.";
+    $("calendarRows").replaceChildren(...d.calendars.filter(c => c.may).map(c => {
+      const row = document.createElement("div"); row.className = "row";
+      const tick = document.createElement("label"); tick.className = "switch";
+      const input = document.createElement("input"); input.type = "checkbox"; input.checked = c.on;
+      input.onchange = async () => { try { await api("calendar-switch", { mailbox: c.mailbox, key: c.key, on: input.checked }); } catch (error) { input.checked = !input.checked; $("calendarSaid").textContent = error.message; } };
+      const words = document.createElement("div"), whose = document.createElement("small");           // no <span>: a switch draws itself with one
+      whose.className = "muted"; whose.textContent = c.shared || c.main ? " " + c.address : "";
+      words.append(c.name[0].toUpperCase() + c.name.slice(1), whose);
+      tick.append(input, document.createElement("span"), words); row.append(tick);
+      if (c.added) {
+        const gone = document.createElement("button"); gone.type = "button"; gone.className = "text-button danger"; gone.textContent = "Remove"; gone.setAttribute("aria-label", "Remove " + c.name);
+        gone.onclick = () => calendars("calendar-remove", { mailbox: c.mailbox, address: c.address });
+        row.append(gone);
+      }
+      return row;
+    }));
+    $("calendarSaid").textContent = d.message || (d.missing ? "I couldn’t get the whole list from Microsoft just now. Close this card and open it again to retry." : "");
+  }
+  async function calendars(name = "calendars", body = {}) {
+    calendarAsked = Date.now();
+    try { drawCalendars(await api(name, body)); return true; } catch (error) { $("calendars").hidden = false; $("calendarSaid").textContent = error.message; return false; }
+  }
+  $("calendarForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const address = $("calendarAddress").value.trim();
+    if (!address) return;
+    $("calendarSaid").textContent = "Asking Microsoft…";
+    if (await calendars("calendar-add", { mailbox: calendarBox, address })) $("calendarAddress").value = "";
+  };
+  $("microsoft").addEventListener("toggle", () => { if ($("microsoft").open) calendars(); });
+  document.addEventListener("m365:status", (e) => { if ($("microsoft").open && !e.detail.working && Date.now() - calendarAsked > 4000) calendars(); });
+  // ---- his other mailboxes
+  let mailInfo = null, mailCert = "", mailDrawn = "";
+  function mailKind() {
+    if (!mailInfo) return;
+    const kind = $("mailboxKind").value, preset = mailInfo.presets[kind], proton = kind === "proton";
+    $("mailboxAddress").value = preset.address;
+    $("mailboxImapHost").value = preset.imap_host; $("mailboxImapPort").value = preset.imap_port;
+    $("mailboxSmtpHost").value = preset.smtp_host; $("mailboxSmtpPort").value = preset.smtp_port;
+    $("mailboxImapHost").readOnly = $("mailboxSmtpHost").readOnly = proton;
+    $("mailboxCertRow").hidden = !proton;
+    $("mailboxMayRead").checked = !proton;
+    $("mailboxPasswordLabel").textContent = proton ? "The Bridge’s own password for this mailbox (in the Bridge, under Mailbox details), not your Proton password" : "Password";
+    $("mailboxAbout").textContent = proton
+      ? "Proton Mail Bridge must be running on this PC, as it is for Outlook. I only accept the certificate the Bridge exported: in the Bridge, open Settings, Advanced settings, Export TLS certificates, then choose cert.pem here."
+      : "The server names are the usual ones for fuzio.co.za. Change them only if Nate says so.";
+    mailAbout();
+  }
+  function mailAbout() {
+    const shared = $("mailboxAddress").value.trim().toLowerCase() === "admin@fuzio.co.za";
+    $("mailboxReadAbout").textContent = (shared ? mailInfo.shared + " " : "") + mailInfo.anthropic;
+  }
+  function drawMail(info) {
+    const first = !mailInfo; mailInfo = info;
+    if (first) mailKind();
+    const drawn = JSON.stringify(info.added);
+    if (drawn === mailDrawn) return;
+    mailDrawn = drawn;
+    $("mailboxRows").replaceChildren(...info.added.map(box => {
+      const row = document.createElement("div"); row.className = "row";
+      const name = document.createElement("strong"); name.textContent = box.address;
+      const tick = document.createElement("label"); tick.className = "switch";
+      const input = document.createElement("input"); input.type = "checkbox"; input.checked = box.may_read;
+      input.onchange = async () => { try { await api("mailbox-read", { id: box.id, may_read: input.checked }); } catch (error) { $("mailboxSaid").textContent = error.message; } };
+      tick.append(input, document.createElement("span"), "Winston may read this");
+      const gone = document.createElement("button"); gone.type = "button"; gone.className = "text-button danger"; gone.textContent = "Remove";
+      gone.onclick = async () => { try { $("mailboxSaid").textContent = (await api("mailbox-remove", { id: box.id })).message; } catch (error) { $("mailboxSaid").textContent = error.message; } };
+      const about = document.createElement("p"); about.className = "muted"; about.textContent = (box.shared ? info.shared + " " : "") + info.anthropic;
+      const wrap = document.createElement("div"); row.append(name, tick, gone); wrap.append(row, about);
+      return wrap;
+    }));
+  }
+  $("mailboxKind").onchange = mailKind;
+  $("mailboxAddress").oninput = () => mailInfo && mailAbout();
+  $("mailboxCert").onclick = async () => {
+    try { const d = await api("mailbox-certificate", {}); if (d.path) { mailCert = d.path; $("mailboxCertName").textContent = d.path.split(/[\\/]/).pop(); } }
+    catch (error) { $("mailboxSaid").textContent = error.message; }
+  };
+  $("mailboxForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const password = $("mailboxPassword").value; $("mailboxPassword").value = "";
+    $("mailboxSaid").textContent = "Trying it…";
+    try {
+      const d = await api("mailbox-add", { kind: $("mailboxKind").value, address: $("mailboxAddress").value, password, imap_host: $("mailboxImapHost").value, imap_port: $("mailboxImapPort").value,
+        smtp_host: $("mailboxSmtpHost").value, smtp_port: $("mailboxSmtpPort").value, certificate: mailCert, may_read: $("mailboxMayRead").checked });
+      $("mailboxSaid").textContent = d.message; $("mailboxAdd").open = false;
+    } catch (error) { $("mailboxSaid").textContent = error.message; }
+  };
+  // ---------------------------------------------------------------- people I know
+  let suggested = [];
+  function drawPeople(d) {
+    if (!d || !d.people) return;
+    const row = (p, more) => { const li = document.createElement("li"); li.append(p.name + "  "); const a = document.createElement("span"); a.className = "muted"; a.textContent = p.address + (more || ""); li.append(a); return li; };
+    $("peopleNow").textContent = d.proposed.length ? "Nate has a suggestion" : d.people.length ? `${d.people.length} ${d.people.length === 1 ? "person" : "people"}` : "Nobody yet";
+    $("peopleRows").replaceChildren(...d.people.map(p => { const li = row(p), b = document.createElement("button"); b.type = "button"; b.className = "text-button danger"; b.textContent = "Remove"; b.setAttribute("aria-label", "Remove " + p.name);
+      b.onclick = async () => { if (confirm(`Forget ${p.name}'s address?`)) drawPeople(await act("people-remove", { name: p.name }, "Forgotten")); }; li.append(" ", b); return li; }));
+    suggested = d.proposed.map(p => [p.name, p.address]);
+    $("peopleProposed").hidden = !suggested.length;
+    $("peopleProposedRows").replaceChildren(...d.proposed.map(p => row(p, p.now ? ` (now ${p.now})` : "")));
+  }
+  $("peopleForm").onsubmit = async (e) => { e.preventDefault(); const d = await act("people-add", { name: $("personName").value, address: $("personAddress").value }, "Added"); if (d) { $("personName").value = $("personAddress").value = ""; drawPeople(d); } };
+  $("peopleYes").onclick = async () => drawPeople(await act("people-proposed", { yes: true, rows: suggested }, "Added"));
+  $("peopleNo").onclick = async () => drawPeople(await act("people-proposed", { yes: false, rows: suggested }, "All right. Nobody was added."));
+  api("people").then(drawPeople).catch(() => {});
+  $("people").addEventListener("toggle", () => { if ($("people").open) api("people").then(drawPeople).catch(() => {}); });
+  $("updateForm").onsubmit = async (e) => { e.preventDefault(); const key = $("updateKey").value.trim(); if (!key) return; $("updateKey").value = ""; await act("update-key", { key }, "Key saved"); };
+  $("updateForget").onclick = () => confirm("Remove the update key from this PC?") && act("update-key", {}, "Key removed");
+  $("updateCheck").onclick = async () => { $("updateCheck").disabled = true; try { const d = await act("update-check", {}, ""); if (d && d.message) toast(d.message); } finally { $("updateCheck").disabled = false; } };
+  $("nateNumberForm").onsubmit = async (e) => {
+    e.preventDefault();
+    try { const d = await api("nate-number", { number: $("nateNumber").value }); $("nateNumberSaid").textContent = d.error || d.message || ""; if (!d.error) $("nateNumber").value = ""; }
+    catch (error) { $("nateNumberSaid").textContent = error.message || "I couldn’t save that just now."; }
+  };
   $("aiForm").onsubmit = async (e) => { e.preventDefault(); const key = $("aiKey").value.trim(); if (!key) return; $("aiKey").value = ""; await act("ai-key", { key }, "Key saved"); };
   $("aiForget").onclick = () => confirm("Remove the Claude key from this PC?") && act("ai-key", {}, "Key removed");
   $("tubeForm").onsubmit = async (e) => { e.preventDefault(); const key = $("tubeKey").value.trim(); if (!key) return; $("tubeKey").value = ""; await act("youtube-key", { key }, "Key saved"); };
@@ -87,11 +222,15 @@
     const id = "like-" + row.key, about = row.about ? `<small>${esc(row.about)}</small>` : "", words = `<span>${esc(row.name)}${about}</span>`;
     if (row.choices.length === 2 && row.choices[0].value === "off")
       return `<label class="switch like"><input type="checkbox" id="${id}" data-like="${row.key}" ${row.value === "on" ? "checked" : ""}><span></span>${words}</label>`;
-    if (row.kind === "voice" && !row.choices.length) return `<div class="like">${words}<em>Not connected yet</em></div>`;
+    // The voices made for him live on the desk unit. When it hasn't answered with them, say so and let him ask again.
+    if (row.kind === "voice" && !row.choices.length)
+      return `<div class="like">${words}<em id="voiceNone">I can’t reach my voices on the desk just now. <button type="button" class="text-button" data-voice-again>Try again</button></em></div>`;
     const field = row.kind === "text" ? `<input type="text" maxlength="40" id="${id}" data-like="${row.key}" value="${esc(row.value)}">`
       : row.kind === "time" ? `<input type="time" id="${id}" data-like="${row.key}" value="${esc(row.value)}">`
         : `<select id="${id}" data-like="${row.key}">${row.value === "" ? `<option value="">Choose one</option>` : ""}${row.choices.map((c) => `<option value="${esc(c.value)}" ${c.value === row.value ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select>`;
-    return `<label class="like" for="${id}">${words}${field}</label>`;
+    // A voice can be heard before it is chosen: one short line through the speaker on his desk.
+    const listen = row.kind === "voice" ? `<div class="like listen"><span></span><span><button type="button" class="text-button" id="voiceListen" data-voice-listen="${id}">Listen</button> <em id="voiceHeard" role="status"></em></span></div>` : "";
+    return `<label class="like" for="${id}">${words}${field}</label>${listen}`;
   }
   async function likes() {
     let p;
@@ -116,6 +255,40 @@
     for (const pick of result.choices || []) add(pick.label, async () => { const d = await act("preference-set", { key: pick.key, value: pick.value }); if (d) said({ said: "Done. " + d.said, undo: d.changed }); likes(); });
     if (result.undo) add("Undo", async () => { const d = await act("preference-undo"); if (d) said(d); likes(); });
   }
+  // The microphones on his desk: ask how they stand, or switch them as a tap would.
+  for (const [id, body] of [["deskMicCheck", {}], ["deskMicToggle", { do: "toggle" }], ["deskMicHear", { do: "hear" }]]) $(id).onclick = async () => {
+    $("deskMicSaid").textContent = body.do === "hear" ? "Say a few words now. I’m listening for ten seconds, and nothing you say is kept." : "Asking my desk unit…";
+    try { const d = await api("desk-microphones", body); $("deskMicSaid").textContent = d.said; }
+    catch { $("deskMicSaid").textContent = "I can’t reach my microphones on the desk just now."; }
+    refresh();
+  };
+  let listening = 0;
+  document.addEventListener("click", async (e) => {
+    const listen = e.target.closest?.("[data-voice-listen]");
+    if (!listen) return;
+    const voice = $(listen.dataset.voiceListen)?.value, note = $("voiceHeard"), turn = ++listening;
+    if (!voice) { note.textContent = "Choose a voice first."; return; }
+    listen.textContent = "Playing…";
+    note.textContent = "";
+    try { await api("voice-stop", {}); } catch { /* nothing was playing, or the desk unit is away: the next call says so */ }
+    try {
+      await api("voice-preview", { voice });
+      if (turn === listening && listen.isConnected) listen.textContent = "Listen again";
+    } catch {
+      if (turn !== listening) return;                 // he pressed again meanwhile; that press speaks for itself
+      const button = $("voiceListen") || listen;
+      button.textContent = "Try again";
+      ($("voiceHeard") || note).textContent = "I can’t reach my speaker just now.";
+    }
+  });
+  document.addEventListener("click", async (e) => {
+    const again = e.target.closest?.("[data-voice-again]");
+    if (!again) return;
+    again.disabled = true;
+    again.textContent = "Asking…";
+    try { const d = await api("voice-refresh", {}); toast(d.reached ? "Here are my voices." : d.said); } catch (err) { toast(err.message); }
+    likes.drawn = ""; likes();
+  });
   document.addEventListener("change", async (e) => {
     const key = e.target.dataset?.like;
     if (!key) return;
@@ -138,6 +311,7 @@
   likes(); setInterval(likes, 4000);
 
   // ---------------------------------------------------------------- his voice and his phone (Winston/winston/itshim.py)
+  $("learnFace").onclick = () => { location.href = "/Welcome%20UI/welcome.html?face#t=" + encodeURIComponent(token); };
   $("learnVoice").onclick = () => { location.href = "/Welcome%20UI/welcome.html?voice#t=" + encodeURIComponent(token); };
   $("deleteVoice").onclick = () => confirm("Delete your voice from Winston?") && act("voiceid-forget", {}, "Deleted. I don't know your voice any more.");
   async function phones() {
@@ -224,8 +398,23 @@
   }
   /** What a closed row says. `state` is ok, attention or empty; the words carry the meaning. */
   function now(id, text, state = "") { $(id).textContent = text; $(id).dataset.state = state; }
+  /** Where his tea page is: beside the other desk pages in the installed app, at the top when run from the source. */
+  async function teaPage() {
+    for (const page of ["/Desk/Today%20UI/asleep.html", "/Today%20UI/asleep.html"]) {
+      try { if ((await fetch(page)).ok) return page; } catch { /* the next one */ }
+    }
+    return "about:blank";
+  }
+  addEventListener("message", (e) => { if (e.data === "winston-3d-ready") $("asleep").classList.add("three-d"); });
   function render(s) {
     last = s;
+    if ($("asleep").hidden === Boolean(s.resting)) {     // he has gone to rest, or was woken
+      $("asleep").hidden = !s.resting;
+      // The real Winston has his tea once (desk/Today UI/asleep.html). His still picture is underneath, in case 3D cannot load.
+      $("asleep").classList.remove("three-d");
+      $("asleepWinston").src = "about:blank";
+      if (s.resting) teaPage().then((page) => { if (!$("asleep").hidden) $("asleepWinston").src = page; });
+    }
     const w = s.worker, demo = s.mode === "demo";
     $("demoBanner").hidden = !demo;
     $("retryBtn").hidden = !["reconnecting", "auth_failed"].includes(w.code);
@@ -240,9 +429,23 @@
       ? `<span class="k">Folder</span><span class="v">${esc(r.label)}</span><span class="k">Where</span><span class="v">${esc(r.path)}</span>` +
         (r.available ? "" : `<span class="k">Problem</span><span class="v bad-text">It has been moved or renamed. Choose it again and I'll carry on.</span>`)
       : "";
+    const more = Object.entries(s.roots).filter(([id]) => id !== "sample");
+    $("moreFolders").innerHTML = more.map(([id, f]) => `<div class="kv"><span class="k">Also</span><span class="v">${esc(f.label)} <span class="muted">${esc(f.path)}</span>` +
+      (f.available ? "" : ` <span class="bad-text">I can't find it now.</span>`) + ` <button class="button secondary" type="button" data-forget="${esc(id)}">Remove</button></span></div>`).join("");
     $("draftsInfo").innerHTML = `<span class="k">Drafts go to</span><span class="v">${esc(s.drafts_dir)}</span>`;
 
     $("startAtSignIn").checked = s.start_at_sign_in;
+    if (s.mailboxes) drawMail(s.mailboxes);
+    if (s.updates) {
+      const u = s.updates;
+      $("updateNow").textContent = [u.version ? `This is ${u.version}.` : "", !u.on ? "Updates aren't set up in this build yet." : !u.key_saved ? "Save the key first." : u.ready ? `${u.ready} is ready and waits for a yes in Today.` : "",
+        u.outcome ? `Last: ${u.outcome}` : ""].filter(Boolean).join(" ");
+      $("updateForget").hidden = !u.key_saved;
+      $("updateCheck").disabled = !u.on || !u.key_saved || u.busy;
+    }
+    $("nateNumberNow").textContent = s.nate_alert_number
+      ? "WhatsApp alerts about limits and faults go to " + s.nate_alert_number + ", set here."
+      : "WhatsApp alerts about limits and faults go to the number Nate gave when my desk unit was first set up. Type another here to change it.";
     $("screenAnalysis").checked = !!s.capabilities.screen_analysis_enabled;
     $("screenAi").checked = !!s.capabilities.screen_ai_enabled;
     $("screenAiNote").textContent = !s.capabilities.ai_key_saved ? "This needs a Claude key first. Nate can add it below."
@@ -257,13 +460,12 @@
   $("tubeTag").className = "tag " + (s.capabilities.youtube_key_saved ? "ok" : "warn");
   $("tubeForget").hidden = !s.capabilities.youtube_key_saved;
     const mic = s.microphone || {};
-    now("micNow", mic.mode === "pinned" ? (mic.configured_device?.available ? mic.configured_device.name : "Not plugged in")
-      : mic.default_device?.name || "None found", mic.mode === "pinned" && !mic.configured_device?.available ? "attention" : "");
+    now("micNow", s.touch?.listening_available ? "On" : "Off, or not reached");
     document.documentElement.style.zoom = { large: 1.15, larger: 1.3 }[s.text_size] || "";
     $("keysTaken").hidden = !s.keys_taken?.length;
     $("keysTaken").textContent = s.keys_taken?.length ? `Another program already uses ${s.keys_taken.join(" and ")}. Please choose something else.` : "";
     $("meetingActions").hidden = !s.touch?.meeting_prompt_pending;
-    if (s.touch?.meeting_prompt_pending) { $("taps").open = true; $("meetingStatus").textContent = "Begin recording this meeting? Nothing has been recorded."; }
+    if (s.touch?.meeting_prompt_pending) $("meetingStatus").textContent = "Begin recording this meeting? Nothing has been recorded. If you leave this, I’ll drop the question in a minute.";
 
     const camera = s.camera || {}, status = camera.pi_status || "off", waiting = String(status).startsWith("pending");
     $("cameraChecks").checked = !!camera.requested;
@@ -274,6 +476,23 @@
       pending_disable: "Off on this PC, and nothing here will use it. I'm waiting for my desk unit to let go of the camera.",
       pending_delete: "I've asked for your face to be deleted. It isn't gone until my desk unit confirms.",
     }[status] || "The camera is " + String(status).replaceAll("_", " ") + ".";
+
+    const inside = s.signin || { on: false, goes_ahead: [], still_asks: [] };
+    now("signinNow", inside.on ? `Signed in until ${inside.until}` : "Not signed in", inside.on ? "ok" : "");
+    $("signinAbout").textContent = (inside.on ? `You're signed in until ${inside.until}. I won't ask about everyday things while I can see it's you.`
+      : "Sign in once, and for five hours I won't ask about everyday things while my camera can see it's you.") + ({
+      off: " First switch on “Use my camera to check it’s you” below, under Recognising your face.",
+      "not learned": " First teach me your face, below, under Recognising your face.",
+      "no camera": " My camera isn't ready on my desk unit, so I'll keep asking.",
+      old: " My desk unit needs its update first, so I'll keep asking.",
+      away: " I can't reach my desk unit just now, so I'll keep asking.",
+    }[inside.camera] || "");
+    $("signinBegin").textContent = inside.on ? "Start the 5 hours again" : "Sign in for 5 hours";
+    $("signinEnd").hidden = !inside.on;
+    for (const [id, rows] of [["signinGoes", inside.goes_ahead], ["signinAsks", inside.still_asks]]) {
+      const lines = rows.map((line) => `<li>${esc(line)}</li>`).join("");
+      if ($(id).innerHTML !== lines) $(id).innerHTML = lines;
+    }
 
     const signed = s.signature?.saved === true;
     now("signatureNow", signed ? "Saved" : "Not saved", signed ? "ok" : "");

@@ -1,0 +1,11 @@
+[Unit]
+Description=Fetch and install a signed Winston update when his PC asks, and look for one once a day
+After=network-online.target winston-whatsapp.service winston-talk.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/winston-update/winston_update.py --requested
+Environment=PYTHONDONTWRITEBYTECODE=1
+TimeoutStartSec=50min
+UMask=0022

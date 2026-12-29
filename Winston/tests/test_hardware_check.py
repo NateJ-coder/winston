@@ -48,7 +48,7 @@ class Touch(unittest.TestCase):
         for idle in (True, False):
             self.assertTrue(pi.judge_taps(2, touches([(1, 1.1), (1.3, 1.4)], 4, idle))[0])
             self.assertFalse(pi.judge_taps(1, touches([], 4, idle))[0])
-            self.assertTrue(pi.judge_taps("hold", touches([(1, 3)], 5, idle))[0])
+            self.assertTrue(pi.judge_taps("hold", touches([(1, 4)], 5, idle))[0])
             self.assertFalse(pi.judge_taps("hold", touches([(1, 1.5), (1.6, 3)], 5, idle))[0])
 
 
