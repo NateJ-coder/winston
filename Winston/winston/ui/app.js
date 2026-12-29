@@ -74,9 +74,9 @@
       const tick = document.createElement("label"); tick.className = "switch";
       const input = document.createElement("input"); input.type = "checkbox"; input.checked = c.on;
       input.onchange = async () => { try { await api("calendar-switch", { mailbox: c.mailbox, key: c.key, on: input.checked }); } catch (error) { input.checked = !input.checked; $("calendarSaid").textContent = error.message; } };
-      const name = document.createElement("span"); name.textContent = c.name[0].toUpperCase() + c.name.slice(1);
-      const whose = document.createElement("span"); whose.className = "muted"; whose.textContent = c.shared || c.main ? " " + c.address : "";
-      const words = document.createElement("span"); words.append(name, whose); words.className = "calendar-name";
+      const words = document.createElement("div"), whose = document.createElement("small");           // no <span>: a switch draws itself with one
+      whose.className = "muted"; whose.textContent = c.shared || c.main ? " " + c.address : "";
+      words.append(c.name[0].toUpperCase() + c.name.slice(1), whose);
       tick.append(input, document.createElement("span"), words); row.append(tick);
       if (c.added) {
         const gone = document.createElement("button"); gone.type = "button"; gone.className = "text-button danger"; gone.textContent = "Remove"; gone.setAttribute("aria-label", "Remove " + c.name);

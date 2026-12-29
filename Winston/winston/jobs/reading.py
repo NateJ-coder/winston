@@ -272,7 +272,8 @@ def run_calendar(job_id, params, ctx):
     if got.events is None:
         if isinstance(got.problem, SignInRequired):
             return _said(job_id, CALENDAR_KIND, ASKED_SHARED if all(row["shared"] for row in rows) else TICK_CALENDAR)
-        raise JobError(f"I couldn’t read {_together([calendars.called(row) for row in got.failed][:4])}. {got.problem}")
+        # Said as it is. A failed job is only told as "ended failed", and would trouble Nate with a hiccup of Microsoft's.
+        return _said(job_id, CALENDAR_KIND, f"I couldn’t read {_together([calendars.called(row) for row in got.failed][:4])}, so I can’t say what is on. {got.problem}", events=[])
     found = events(got.events)
     read = [row for row in rows if row not in got.failed]
     where, time_ = _where(read), period(when, start)

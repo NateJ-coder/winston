@@ -5,7 +5,6 @@ PLAYED: Microsoft (it answers only what it was asked for with the right permissi
 """
 from __future__ import annotations
 
-import json
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -131,9 +130,10 @@ class Desk(unittest.TestCase):
                                "In Zerilda Hattingh’s calendar, 09:00 to 10:00: busy. 10:00 to 11:00: Trustees. In the Maintenance calendar, 15:00 to 16:00: Lift service. "
                                "In Zerilda Hattingh’s calendar, 16:00 to 17:00: Leave form.")
         self.assertEqual(self.record(), f"your Section Alts calendar ({ME}), the Maintenance calendar and Zerilda Hattingh’s calendar")
-        kept = json.dumps([self.worker.store.get(j["id"]) for j in desk.wj.list_jobs(desk.STATE, desk.DEVICE)], default=str)
-        self.assertNotIn("Dentist", kept + said)
-        self.assertNotIn("Naidoo", kept)
+        kept = b"".join(f.read_bytes() for f in desk.TMP.rglob("*") if f.is_file() and f.suffix != ".lock")      # both the PC's and the desk unit's own files
+        self.assertIn(b"Leave form", kept)
+        for private in (b"Dentist", b"Naidoo", b"zoom.us/j/9"):
+            self.assertNotIn(private, kept)
 
     def test_one_that_can_not_be_read_is_named_and_the_day_is_never_called_empty(self):
         self.put("c-main", event("Trustees", 0, 10))
