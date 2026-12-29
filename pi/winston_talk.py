@@ -39,6 +39,7 @@ DESK = os.environ.get("WINSTON_DESK_SOCKET", "/var/lib/winston/whatsapp/desk.soc
 MIC_WANTED = Path(os.environ.get("WINSTON_MIC_WANTED", str(JOBS / "mic-wanted")))
 VOICE_PROFILE = Path(os.environ.get("WINSTON_VOICE_PROFILE", "/var/lib/winston/voiceid"))
 OPEN_SECONDS = 25           # after an answer he can go on without saying the name again
+ANSWER_KEPT = 300           # an answer this long after he asked still counts as part of the conversation
 ANSWER_SECONDS = 75         # the gateway tries Claude, then the model on the Pi
 FILLER_SECONDS = 3.0        # silence longer than this gets a "one moment"
 NAME = re.compile(r"\b(?:hey |hello |hi |okay |ok |excuse me,? )?(?:winston|winstan|winsten|winstone)\b[\s,.!?:]*", re.I)
@@ -662,6 +663,7 @@ class Talk:
             self.phrase("goodbye")
             return
         self.stay()
+        self.asked_at = self.clock()
         him = bool(self.verify and self.verify(both, seconds))
         self.who["him" if him else "other"], self._told = self.clock(), None
         if scene := self.judge.scene(rest):
@@ -994,8 +996,11 @@ class Talk:
         self.busy = True                                     # from here until he has his answer, the pulse answers taps and keeps the PC told
         try:
             if items:
-                for item in items:
-                    self.speak(item)
+                heard_out = all([self.speak(item) for item in items])
+                # The answer to something he asked a moment ago: he can go on from it without saying the name again. Anything else
+                # Winston says by himself leaves the microphones waiting for the name.
+                if heard_out and self.wanted and not shut and self.clock() - self.asked_at < ANSWER_KEPT:
+                    self.stay()
             else:
                 self.heard(*line)
         finally:
