@@ -1100,13 +1100,15 @@ class WhatsappGateway:
             return parts[-1][:100] + (f", in {parts[-2][:60]}" if len(parts) > 1 else "") if parts else "a file"
         params = status.get("params") or {}
         wanted = str(params.get("query") or params.get("description") or "that")[:80]
-        missed = " Some files could not be checked." if status["state"] == "partial" or (result.get("coverage") or {}).get("complete") is False else ""
+        unsure = status["state"] == "partial" or (result.get("coverage") or {}).get("complete") is False
         if not candidates:
-            return f"I didn't find a file like “{wanted}” on your PC.{missed} Try a word that's in its name, or who it's from."
+            return f"I didn't find a file like “{wanted}” on your PC. Try a word that's in its name, or who it's from." + (
+                " Some files could not be checked, so it may still be there." if unsure else "")
         best = next((c for c in candidates if result.get("best") and c.get("ref") == result["best"]), candidates[0] if len(candidates) == 1 else None)
         if best:
             others = len(candidates) - 1
-            return f"I found {where(best)}." + (f" {others} other{'' if others == 1 else 's'} came close." if others else "") + missed
+            return f"I found {where(best)}." + (f" {others} other{'' if others == 1 else 's'} came close." if others else "")\
+                + (" Some files could not be checked." if unsure and status["kind"] == "doc_search" else "")
         some = candidates[:3]
         return (f"I found {len(candidates) if len(candidates) < 20 else 'a lot'} that could be it. The closest: " + "; ".join(
             f"{n}, {where(c)}" for n, c in zip(("first", "second", "third"), some)) + ". Which one do you mean?")
