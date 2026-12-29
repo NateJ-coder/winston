@@ -134,3 +134,10 @@ Emails, calendars and documents you come across are Craige's: don't copy them in
 - In a Linux container, as root, on `8f6906f`: `test_pi_update.py`, `TwoAccounts` included, passed. The updater hasn't changed since.
 - The built app: `check_build.py`, 33 ok, 0 failed, without "show me where".
 - The Settings and Today pages were looked at in Chrome, signed in and out, with and without the shared-calendar tick, wide and narrow.
+
+## Later: a second Pi version
+
+- PC app: `72f794ad841d` (unchanged). Pi: `d0dba10cbe95`. The two numbers differ on purpose.
+- Why: claude-sonnet-5-6, the Pi's planner since five-e, thinks before it answers and that counts towards `max_tokens`. The limits (500 to 1000) were sized for the older model, so an answer could be cut off. They are now 4000 or more, and the wait went from 12 to 25 seconds.
+- The fallback and the toolmaker forced a tool, which this model refuses with HTTP 400. They now ask for it in words and try once more.
+- Run again and passed: test_follow_up, test_find_and_send, test_requirements, test_reading, test_reading_safety, test_fallback, test_workshop, test_brain, test_whatsapp_pilot. Claude was a stand-in in all of them. **Not tried against the real Claude**: the Pi tester's silent rehearsal does that.
