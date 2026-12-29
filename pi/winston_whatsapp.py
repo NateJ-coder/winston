@@ -1109,7 +1109,7 @@ class WhatsappGateway:
             return f"I found {where(best)}." + (f" {others} other{'' if others == 1 else 's'} came close." if others else "") + missed
         some = candidates[:3]
         return (f"I found {len(candidates) if len(candidates) < 20 else 'a lot'} that could be it. The closest: " + "; ".join(
-            f"{n}, {where(c)}" for n, c in zip(("first", "second", "third"), some)) + f".{missed} Which one do you mean?")
+            f"{n}, {where(c)}" for n, c in zip(("first", "second", "third"), some)) + ". Which one do you mean?")
 
     def look_up(self):
         """One question at a time, beside the message loop, so a slow search never holds up his next message."""
