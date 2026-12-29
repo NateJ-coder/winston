@@ -227,7 +227,7 @@ def spoken_look(worker):
     worker.store.finish_approval_request(card["id"], "released")
     until(lambda: len(turn()) > 1, 60, "the spoken answer")
     check("asked aloud, he says yes on his PC and hears the answer, with no bug report", "Say yes on your PC first" in said[0] and "didn’t accept" not in " ".join(said)
-          and "Nate" not in " ".join(said), said)
+          and "Nate" not in " ".join(said) and "The page says error 404." in " ".join(said), said)
     print("     he heard:", ascii(said), flush=True)
 
 
@@ -240,7 +240,10 @@ def screen(worker):
     worker.cfg.set("screen_analysis_enabled", True)
     seen = ask(worker, "screen_observe", {"question": "What does it say?"})
     check("screen_observe reads the words on the screen", "404" in (seen.get("result") or {}).get("observed_text", ""), seen)
-    spoken_look(worker)
+    from unittest.mock import patch
+    from winston import screenvision
+    with patch.object(screenvision, "look", return_value={"answer": "The page says error 404.", "confidence": None, "provider": "claude", "source": ""}):
+        spoken_look(worker)
     watched = ask(worker, "screen_watch", {"question": "What changed?", "duration": 1, "interval": 0.5})
     check("screen_watch watches and stops by itself", (watched.get("result") or {}).get("frames"), watched)
     latest = ask(worker, "screen_describe_latest", {"question": "What was that?"})
