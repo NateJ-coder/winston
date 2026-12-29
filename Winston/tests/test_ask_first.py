@@ -16,6 +16,8 @@ import winston_whatsapp as ww  # noqa: E402
 from winston_job_gate import Gate  # noqa: E402
 
 ARGS = {"look_at_screen": ("what is on my screen", {"question": "What does this error mean?"}),
+        "point_at_screen": ("where can I find the save button", {"question": "Where is the save button?"}),
+        "watch_screen": ("watch my screen", {"question": "What happens?"}),
         "print_document": ("print the levy statement", {"query": "levy statement"}),
         "sign_document": ("sign the lease for unit 4", {"document": "lease for unit 4"}),
         "change_preference": ("please make your cards bigger", {"request": "make your cards bigger"}),
@@ -159,7 +161,7 @@ class AskFirst(unittest.TestCase):
                 said = self.say(words, tool, args)
                 self.assertNotRegex(said, "didn’t accept|couldn’t queue|couldn’t ask|unavailable")
                 got = self.poll()
-                waits = tool == "look_at_screen"
+                waits = tool in ("look_at_screen", "point_at_screen", "watch_screen")
                 self.assertEqual((len(got["approvals"]), bool(got["job"])), (1, False) if waits else (0, True), said)
                 if got["job"]:
                     self.finish(got["job"], headline="Done.")

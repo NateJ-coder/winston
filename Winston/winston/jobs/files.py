@@ -67,7 +67,7 @@ def run_search(job_id, params, ctx):
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
         raise JobError("Invalid 'limit' (expected 1-100)")
     ctx.step("Looking through your files")
-    local_report = fileindex.search(query.strip(), root=root if root in local_roots else None, limit=limit)
+    local_report = fileindex.search(query.strip(), root=root, limit=limit)
     nav_report = None
     try:
         if navindex.index_path().is_file() and (root is None or root in nav_roots):
@@ -96,7 +96,7 @@ def run_search(job_id, params, ctx):
                 }
             },
         }
-    candidates = finder.listed(query.strip(), root=root if root in local_roots else None, limit=limit)      # called what he said first, and only files still there
+    candidates = finder.listed(query.strip(), root=root, limit=limit)      # called what he said first, and only files still there
     windows_search = None
     if root and root.startswith("local-disk-") and root in local_roots:
         base = Path(local_roots[root]).resolve()
@@ -168,7 +168,8 @@ def run_search(job_id, params, ctx):
         "job_id": job_id,
         "kind": SEARCH_KIND,
         "job_status": "partial" if not report["coverage"]["complete"] else "completed",
-        "headline": report["message"] if report.get("candidates") else _nowhere(job_id, ctx, list(local_roots.values())),
+        "headline": report["message"] if report.get("candidates") else _nowhere(
+            job_id, ctx, [root] if root and root not in local_roots else list(local_roots.values())),
         "summary": report,
         "report": report,
     }

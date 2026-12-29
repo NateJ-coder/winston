@@ -12,5 +12,5 @@ def run(job_id, params, ctx):
     if not isinstance(question, str) or not question.strip() or len(question) > 300:
         raise JobError("Invalid 'question'")
     ctx.step("Opening Lookup")
-    ctx.w.store.enqueue_desktop_request("lookup:" + job_id, "lookup_open", {"question": question.strip(), "source": "desk"})
+    ctx.desktop_request("lookup:" + job_id, "lookup_open", {"question": question.strip(), "source": "desk"})
     return {"job_id": job_id, "kind": KIND, "job_status": "completed", "headline": "Lookup is open on your screen."}

@@ -13,7 +13,7 @@ import time
 from . import paths
 
 TERMINAL = {"completed", "partial", "failed", "rejected", "cancelled"}   # cancelled: stopped by Craige at the desk
-ONE_TIME_DESKTOP_ACTIONS = ("open_file", "select_screen", "watch_screen")
+ONE_TIME_DESKTOP_ACTIONS = ("open_file", "select_screen", "watch_screen", "lookup_open")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (

@@ -21,7 +21,7 @@ class DesktopRecoveryTests(unittest.TestCase):
             self.store.mark_desktop_request(request_id, status)
 
     def test_interrupted_one_time_actions_are_not_replayed(self):
-        for kind in ("open_file", "select_screen", "watch_screen"):
+        for kind in ("open_file", "select_screen", "watch_screen", "lookup_open"):
             for status in ("running", "retry"):
                 self.add_request(f"{kind}-{status}", kind, status)
         self.add_request("not-started", "open_file", "pending")
@@ -29,7 +29,7 @@ class DesktopRecoveryTests(unittest.TestCase):
 
         self.assertEqual(self.store.recover_desktop_requests(), 1)
 
-        for kind in ("open_file", "select_screen", "watch_screen"):
+        for kind in ("open_file", "select_screen", "watch_screen", "lookup_open"):
             for status in ("running", "retry"):
                 with self.subTest(kind=kind, status=status):
                     request = self.store.desktop_request(f"{kind}-{status}")

@@ -22,7 +22,7 @@ from whatsapp_dialogue import minimize
 from winston_jobs import (JobToolError, RELEASE_TOOLS, State, decide_approval, device_last_seen, forget_text, job_status, knowledge_module, submit_call,
                           submit_email, request_stop)
 import winston_maintenance as maintenance
-from whatsapp_dialogue import ACTS, asks_to_sign, his_own_ask, plain_ask, restore
+from whatsapp_dialogue import ACTS, asks_to_sign, his_own_ask, plain_ask, refuses_screen_action, restore
 import winston_brain
 from winston_phone import APP, Phone
 
@@ -436,6 +436,12 @@ class WhatsappGateway:
     def _plan_dialogue(self):
         self._seen = None                         # the message this round is about
         if self.dialogue is None:
+            with self.store.connect() as db:
+                item = db.execute("SELECT sid,role,body FROM inbound WHERE state='queued' ORDER BY created,rowid LIMIT 1").fetchone()
+            if item and item["role"] == "operator":
+                plan = plain_ask(item["body"])
+                if plan and plan[0] in ("point_at_screen", "watch_screen"):
+                    return item["sid"], plan
             return None, None
         with self.store.connect() as db:
             item = db.execute("SELECT * FROM inbound WHERE state='queued' ORDER BY created,rowid LIMIT 1").fetchone()
@@ -702,8 +708,10 @@ class WhatsappGateway:
             self._track(db, item["sender"], item["role"], result["job_id"])
             return self._saved_reply("check") if self._pc_away() else "I’m checking the PC now."
         if item["role"] != "operator" or name not in {"print_document", "work_it_out", "answer_step", "keep_that_tool", "search_files", "prepare_azores_draft", "change_preference", "sign_document",
-                                                      "write_email", "send_last_draft", "look_up_online", "read_email", "read_calendar", "open_meeting_link", "look_at_screen"}:
+                                                      "write_email", "send_last_draft", "look_up_online", "read_email", "read_calendar", "open_meeting_link", "look_at_screen", "point_at_screen", "watch_screen"}:
             return "That action is unavailable on this WhatsApp channel."
+        if name in ("point_at_screen", "watch_screen") and refuses_screen_action(item["body"]):
+            return "All right, I won't do that."
         # Checked here in code, whatever the model made of it: an email or invitation that was read to him can't set anything going.
         if name in ACTS and not his_own_ask(name, item["body"]) and db.execute(
                 "SELECT 1 FROM mail_reads WHERE sender=? AND at>?", (item["sender"], time.time() - AFTER_READING)).fetchone():
@@ -759,6 +767,12 @@ class WhatsappGateway:
         elif name == "look_at_screen":
             kind, label = "screen_observe", "look at your screen"
             params = {"question": args["question"][:900]}
+        elif name == "point_at_screen":
+            kind, label = "screen_point", "show you where"
+            params = {"question": args["question"][:500]}
+        elif name == "watch_screen":
+            kind, label = "screen_watch", "watch your screen for 10 seconds"
+            params = {"question": args["question"][:900], "duration": 10}
         elif name == "sign_document":
             # His own word "sign" and his own naming of the document, checked here whatever the model made of it. A bare "yes",
             # "do as it says", or a name that only an email or a document gave, signs nothing. So does this: it only opens the
@@ -1315,6 +1329,15 @@ class WhatsappGateway:
                     seen = result if "summary" not in result else result["summary"] or {}      # the PC sends the summary itself as the result
                     message = str((seen.get("vision") or {}).get("answer") or seen.get("vision_error") or "I’ve looked, but I couldn’t make out an answer to that.")[:900]
                     conversation["read"] = "I looked at his screen once and told him what was showing."   # what was on his screen may be someone else's words: only his own ask acts on it
+                elif status["kind"] == "screen_point" and status["state"] in ("completed", "partial"):
+                    seen = result if "summary" not in result else result["summary"] or {}
+                    message = str(seen.get("said") or "I couldn't confirm where that is on your screen.")[:900]
+                    conversation["read"] = "I looked at his screen once and tried to show him where."
+                elif status["kind"] == "screen_watch" and status["state"] in ("completed", "partial"):
+                    seen = result if "summary" not in result else result["summary"] or {}
+                    message = str((seen.get("vision") or {}).get("answer") or seen.get("vision_error")
+                                  or "I watched, but I couldn't make out what happened.")[:900]
+                    conversation["read"] = "I watched his screen and told him what happened."
                 elif status["kind"] in ("pc_check", "print_file", "pdf_sign") and status["state"] in ("completed", "partial"):
                     message = str(result.get("headline") or "That’s done.")[:900]
                 elif status["kind"] == "preference_change" and status["state"] in ("completed", "partial"):

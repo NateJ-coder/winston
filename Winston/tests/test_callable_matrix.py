@@ -39,7 +39,7 @@ ROWS = [
     ("Look something up, spoken", "look_up_online", None, None, None, ""),
     ("Lookup page on his screen", "look_up_online", "lookup_show", "look up vervet monkeys", None, ""),
     ("Look at his screen", "look_at_screen", "screen_observe", "look", "screen_select", ""),
-    ("Show me where", "work_it_out", "screen_point", "show me where to sign in", None, ""),
+    ("Show me where", "point_at_screen", "screen_point", "show me where to sign in", None, ""),
     ("Find a file", "search_files", "doc_search", None, None, ""),
     ("Print a document", "print_document", "print_file", None, None, ""),
     ("Sign a PDF", "sign_document", "pdf_sign", None, None, ""),
