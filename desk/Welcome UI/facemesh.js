@@ -27,7 +27,7 @@ const FaceMesh = (() => {
     [24, 25], [24, 26], [25, 27], [26, 27], [24, 27], [7, 15], [8, 16],
   ];
   const COLOUR = { found: [158, 204, 228], learning: [190, 224, 255], checking: [190, 224, 255], known: [164, 214, 152] };
-  const WORDS = { found: ["Face in view", `${POINTS.length} points`], learning: ["Learning your face", "one template, 128 numbers"],
+  const WORDS = { found: ["Face in view", "visual guide"], learning: ["Learning your face", "one template, 128 numbers"],
                   checking: ["One fresh check", "comparing"], known: ["It’s you", "saved on Winston"] };
   const APPEAR = 1100;          // ms for the points to light up, once
 
@@ -41,7 +41,7 @@ const FaceMesh = (() => {
     readout = document.createElement("div");
     readout.className = "readout";
     readout.hidden = true;
-    feed.prepend(canvas);
+    feed.insertBefore(canvas, image.nextSibling);
     feed.append(readout);
     watcher = new ResizeObserver(() => { fit(); paint(); });
     watcher.observe(feed);
@@ -58,11 +58,16 @@ const FaceMesh = (() => {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
-  /** Where the frame is drawn inside the feed, in CSS pixels. The image is shown mirrored, so the box flips. */
+  /** The uncropped image bounds inside the preview's object-fit: cover viewport. */
   function frame() {
     const f = feed.getBoundingClientRect();
     const r = image && !image.hidden && image.clientWidth ? image.getBoundingClientRect() : f;
-    return { x: r.left - f.left, y: r.top - f.top, w: r.width, h: r.height };
+    const width = frozen ? frozen.width : image.naturalWidth;
+    const height = frozen ? frozen.height : image.naturalHeight;
+    if (!width || !height) return { x: r.left - f.left, y: r.top - f.top, w: r.width, h: r.height };
+    const scale = Math.max(r.width / width, r.height / height);
+    const w = width * scale, h = height * scale;
+    return { x: r.left - f.left + (r.width - w) / 2, y: r.top - f.top, w, h };
   }
 
   function faceRect() {
@@ -96,7 +101,7 @@ const FaceMesh = (() => {
   function freeze() {
     if (!image || image.hidden || !image.naturalWidth) return;
     const fr = frame();
-    frozen = { fr, img: image };
+    frozen = { width: image.naturalWidth, height: image.naturalHeight, img: image };
     try {
       const keep = document.createElement("canvas");
       keep.width = Math.max(1, Math.round(fr.w)); keep.height = Math.max(1, Math.round(fr.h));
@@ -129,8 +134,9 @@ const FaceMesh = (() => {
     const W = feed.clientWidth, H = feed.clientHeight;
     ctx.clearRect(0, 0, W, H);
     if (frozen) {
+      const fr = frame();
       ctx.globalAlpha = 1;
-      ctx.drawImage(frozen.img, frozen.fr.x, frozen.fr.y, frozen.fr.w, frozen.fr.h);
+      ctx.drawImage(frozen.img, fr.x, fr.y, fr.w, fr.h);
       ctx.fillStyle = "rgba(20, 30, 38, 0.35)";
       ctx.fillRect(0, 0, W, H);
     }
