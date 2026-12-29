@@ -182,6 +182,8 @@ class OverlayController:
         info = task or {}
 
         def build(current):
+            if current.phase == "pointing" and phase in ("talking", "notice"):
+                return None
             now = time.time()
             starts = (fresh or (phase in ("talking", "notice") and current.phase != phase)  # speech gets its own card
                       or (phase == "working" and current.phase in ACTIVITY_PHASES and current.look == "notice"))  # and so does work
@@ -232,7 +234,8 @@ class OverlayController:
                                  if current.phase == "working" else None):
             return joined
         if over:
-            self._apply(lambda current: dict(said_until=0.0, hidden=current.hidden) if current.said_until else None)
+            self._apply(lambda current: dict(said_until=0.0, hidden=current.hidden)
+                        if current.said_until and current.phase != "pointing" else None)
             return self.activity(over, text) if self.state.phase == "talking" or (text and self.state.phase == "idle") else None
         return self.activity("talking", text, fresh=first)
 

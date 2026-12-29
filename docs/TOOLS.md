@@ -80,7 +80,7 @@ How it should feel:
 How it should feel:
 
 - `screen_observe`: One explicit capture. No image is retained or sent outside the local private stack.
-- `screen_watch`: Explicit, bounded and at most twelve changed frames. Never kills unrelated programs.
+- `screen_watch`: Explicit, bounded and at most twelve changed frames. Sampling is spaced across the requested duration when needed to stay within that limit. Never kills unrelated programs.
 - `screen_describe_latest`: Uses two screenshots plus preloaded OCR; the bundle expires after fifteen minutes.
 - `screen_point`: One look at the window in front. The box goes at his first click. Nothing is clicked or typed for him.
 

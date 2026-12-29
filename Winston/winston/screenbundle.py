@@ -183,7 +183,7 @@ def preload_selection(metadata: dict) -> dict:
 def watch_frames(*, duration=10, interval=1.0, stop=None) -> dict:
     """Take a picture each time the screen changes. `stop` (an Event) ends it early."""
     duration = max(1, min(float(duration), 30))
-    interval = max(0.5, min(float(interval), 5))
+    interval = max(0.5, min(float(interval), 5), duration / 12)
     cleanup_expired()
     root = paths.analysis_dir() / "bundles"
     root.mkdir(parents=True, exist_ok=True)

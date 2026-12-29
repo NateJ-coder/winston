@@ -168,6 +168,20 @@ class ScreenTests(unittest.TestCase):
             control.stop_pointing(second.started)
             self.assertEqual((control.state.phase, control.state.target), ("idle", None))
 
+    def test_spoken_answer_and_notification_do_not_replace_the_highlight(self):
+        control = screenoverlay.OverlayController()
+        control.activity_enabled = True
+        with patch.object(control, "_send"):
+            control.activity("talking", "One moment.")
+            point = control.point("Here", (1, 2, 3, 4), (0, 0, 9, 9), 5)
+            control.speech("Press here.", first=True)
+            control.speech("", over="done")
+            self.assertIs(control.state, point)
+            self.assertIsNone(control.notice("Mail", "A message arrived."))
+            self.assertIs(control.state, point)
+            control.activity("working", "Starting another task", fresh=True)
+            self.assertEqual(control.state.phase, "working")
+
 
 class AskingTests(unittest.TestCase):
     def setUp(self):

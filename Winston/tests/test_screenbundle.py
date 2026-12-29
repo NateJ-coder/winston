@@ -21,6 +21,35 @@ def check(name, ok, detail=""):
     print(f"{'PASS' if ok else 'FAIL'} {name}" + (f" — {detail}" if detail else ""), flush=True)
 
 
+def busy_watch():
+    now = [0.0]
+    captures = []
+
+    def capture(**_):
+        captures.append(now[0])
+        return Image.new("RGB", (4, 4), (len(captures), 0, 0))
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    with tempfile.TemporaryDirectory() as folder, \
+            patch.dict("os.environ", {"WINSTON_HOME": folder}), \
+            patch.object(screenbundle, "_delete_later"), \
+            patch.object(screenbundle.time, "time", side_effect=lambda: now[0]), \
+            patch.object(screenbundle.time, "sleep", side_effect=sleep), \
+            patch.object(screenbundle.ImageGrab, "grab", side_effect=capture):
+        watched = screenbundle.watch_frames(duration=30, interval=0.5)
+    return now[0], len(watched["frames"]), captures[-1], watched["interval"]
+
+
+def test_busy_screen_is_watched_for_the_full_requested_period():
+    elapsed, frames, last, interval = busy_watch()
+    assert elapsed == 30
+    assert frames <= 12
+    assert last >= 27
+    assert interval == 2.5
+
+
 def main():
     stage = Path(tempfile.mkdtemp(prefix="winston-screen-bundle-"))
     with patch.dict("os.environ", {"WINSTON_HOME": str(stage)}):
@@ -47,6 +76,8 @@ def main():
         check("watch is bounded and records only changed frames",
               watched["kind"] == "screen_watch" and len(watched["frames"]) == 2
               and watched["expires"] > watched["created"])
+        elapsed, frames, last, interval = busy_watch()
+        check("busy screen is sampled throughout the requested watch", elapsed == 30 and frames <= 12 and last >= 27 and interval == 2.5)
 
     passed = sum(ok for _, ok, _ in RESULTS)
     print(f"RESULTS: {passed}/{len(RESULTS)} PASS")
