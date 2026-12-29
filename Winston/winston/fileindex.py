@@ -218,11 +218,15 @@ def bind_reference(root: str, rel: str, path=None) -> dict:
         if not target.is_file():
             raise CatalogError("Referenced file is no longer available")
         sha = _sha256(target)
-        db.execute(
-            "UPDATE files SET sha256=? WHERE root=? AND rel=?",
-            (sha, root, rel),
-        )
-        db.commit()
+        try:                                    # only a note for the list: a scan that is writing must not stop him getting his file
+            db.execute("PRAGMA busy_timeout=500")
+            db.execute(
+                "UPDATE files SET sha256=? WHERE root=? AND rel=?",
+                (sha, root, rel),
+            )
+            db.commit()
+        except sqlite3.OperationalError:
+            db.rollback()
         return {
             "ref": f"{root}:{rel}#sha256={sha}",
             "sha256": sha,
@@ -251,6 +255,17 @@ def _walk(root: Path, excluded, *, walk_all=False, onerror=None):
             if p.is_symlink():
                 continue
             yield p, (rel_dir / name).as_posix()
+
+
+def _his_first(root: Path, excluded, whole_pc, onerror):
+    """On a whole disk his own folders come first, so they are never behind hours of Windows' and programs' files."""
+    if whole_pc:
+        from .finder import own_folders
+        for folder in own_folders():
+            if root in folder.parents:
+                for path, rel in _walk(folder, excluded, onerror=onerror):
+                    yield path, (folder.relative_to(root) / rel).as_posix()
+    yield from _walk(root, excluded, walk_all=whole_pc, onerror=onerror)
 
 
 def _sha256(path: Path):
@@ -285,6 +300,7 @@ def refresh(device_id: str, *, db_path=None, max_files=None, extract_content=Tru
             progress=None) -> dict:
     excluded = {x.casefold() for x in (excluded or DEFAULT_EXCLUDED)}
     db = _connect(db_path)
+    db.execute("PRAGMA synchronous=NORMAL")     # each file is saved as it is read, so a restart loses nothing and nobody waits for the lock
     started = time.time()
     root_rows = list(db.execute("SELECT name,path,scope FROM roots ORDER BY name"))
     if not root_rows:
@@ -309,11 +325,13 @@ def refresh(device_id: str, *, db_path=None, max_files=None, extract_content=Tru
                 errors.append(f"{root_name}: root unavailable")
                 continue
             seen = set()
-            for file_path, raw_rel in _walk(
-                root, excluded, walk_all=whole_pc,
-                onerror=lambda exc: errors.append(f"{root_name}: directory access {type(exc).__name__}"),
+            for file_path, raw_rel in _his_first(
+                root, excluded, whole_pc,
+                lambda exc: errors.append(f"{root_name}: directory access {type(exc).__name__}"),
             ):
                 rel = _safe_text(raw_rel)
+                if rel in seen:
+                    continue
                 if max_files is not None and stats["files_seen"] >= max_files:
                     break
                 stats["files_seen"] += 1
@@ -368,6 +386,7 @@ def refresh(device_id: str, *, db_path=None, max_files=None, extract_content=Tru
                         "INSERT INTO file_terms(root,rel,name,path_terms,content) VALUES(?,?,?,?,?)",
                         (root_name, rel, _safe_text(file_path.name), path_terms, content),
                     )
+                    db.commit()
                     stats["files_indexed"] += 1
                 except (OSError, PermissionError, UnicodeError) as exc:
                     errors.append(_safe_text(f"{root_name}:{rel}: {type(exc).__name__}"))

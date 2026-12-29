@@ -118,6 +118,37 @@ class FindAndSend(real.RealFiles):
         for words in ("Email Nate that this one is late", "Send an email to Nate saying send that file to Bob", "Tell Nate the file is wrong", "Email Nate the lift is fixed"):
             self.assertFalse(mailwords.that_file(words), words)
 
+    def test_a_file_saved_a_minute_ago_is_found_and_goes_while_the_list_is_being_written(self):
+        """29 December: Candy test.txt was in his Documents and Winston would have needed three hours to see it."""
+        import sqlite3
+        (self.work / "Candy test.txt").write_text("made just now", encoding="utf-8")
+        self.assertEqual(fileindex.named("candy test"), [], "it is not on the list yet")
+        busy = sqlite3.connect(str(fileindex.catalog_path()), isolation_level=None)
+        self.addCleanup(busy.close)
+        busy.execute("BEGIN IMMEDIATE")
+        self.assertIn("I found Candy test.txt", self.find("Find the candy test file", "candy test"))
+        self.assertIn("with Candy test.txt", self.mail_it("Send that file to Nate"))
+        self.assertIn("with Candy test.txt", self.mail_it("Email Nate the candy test"))
+        busy.execute("ROLLBACK")
+        self.say("Send it", "send_last_draft")
+        part, = email.message_from_bytes(self.mail.sent[0], policy=email.policy.default).iter_attachments()
+        self.assertEqual((part.get_filename(), part.get_payload(decode=True)), ("Candy test.txt", b"made just now"))
+
+    def test_on_a_whole_disk_only_his_own_folders_are_looked_through_and_listed_first(self):
+        disk = Path(self.work) / "disk"
+        for place in ("Windows", "home/Documents/Azores", "home/AppData", "home/OneDrive - Fuzio"):
+            (disk / place).mkdir(parents=True)
+            (disk / place / "Gate_MotorQuote 2026.txt").write_text(place, encoding="utf-8")
+        with patch.object(finder, "own_folders", return_value=finder.own_folders(disk / "home")):
+            self.assertEqual(len(finder.own_folders()), 2)
+            order = [rel for _, rel in fileindex._his_first(disk, fileindex.DEFAULT_EXCLUDED, True, None)]
+        self.assertTrue(order[0].startswith("home/Documents/"), order)
+        self.assertTrue(order[1].startswith("home/OneDrive"), order)
+        with patch.object(fileindex, "roots", return_value={"d": str(disk)}):
+            found = finder.live("gate motor quote")
+        self.assertEqual({c["path"].split("/")[0] for c in found}, {"Windows", "home"})
+        self.assertFalse([c for c in found if "AppData" in c["path"]])
+
     def test_nate_is_nathan(self):
         os.remove(writemail._book_file())
         writemail.remember("Nathan", "nathan@example.invalid")

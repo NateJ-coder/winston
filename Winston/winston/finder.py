@@ -1,18 +1,78 @@
 """One file, by what he calls it, quickly.
 
-His PC keeps a list of every file's name and folder (fileindex). When Winston may look at the whole disk, reading that list takes
+First he looks: the names of the files in Craige's own folders, there and then (live). It takes seconds and sees a file saved a minute ago.
+The rest is for what that doesn't find: his PC also keeps a list of every file's name and folder (fileindex). When Winston may look at the whole disk, reading that list takes
 a moment, while opening and reading every document on the disk, as docsearch does for a chosen folder, takes far too long to
 answer him. So on a whole disk a file is found by its name first, then by the words in it, from the list. In chosen folders
 docsearch is used as before.
 """
 from __future__ import annotations
 
+import os
+import re
+import time
 from pathlib import Path
 
 from . import fileindex
 
 PROGRAMS = {".exe", ".bat", ".cmd", ".com", ".ps1", ".psm1", ".vbs", ".js", ".jse", ".wsf", ".msi", ".msp", ".scr", ".lnk", ".url", ".reg", ".dll", ".hta", ".jar", ".tmp", ".part", ".crdownload"}
 CLEARLY = 1.3                    # the same margin the callers use: closer than this and he is asked
+
+
+LIVE_SECONDS = 10                # his own folders took 2 to 4 seconds for 33,000 files (29 December)
+NOT_HIS = {"appdata", "$recycle.bin", "node_modules", "__pycache__", ".git", ".venv", "venv", ".cache"}
+
+
+def words_of(name) -> list:
+    """"AzoresBudget_2027" as azores, budget, 2027."""
+    name = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", str(name))
+    return [w for w in re.findall(r"[^\W_]+", name.casefold()) if w not in fileindex.STOPWORDS]
+
+
+def own_folders(home=None) -> list:
+    home = Path(home or Path.home())
+    try:
+        clouds = [p for p in home.iterdir() if p.name.casefold().startswith("onedrive") and p.is_dir()]
+    except OSError:
+        clouds = []
+    return [p for p in (home / "Desktop", home / "Documents", home / "Downloads", *clouds, home / "Pictures") if p.is_dir()]
+
+
+def live(query, root=None, limit=200, seconds=LIVE_SECONDS) -> list:
+    """Files whose name has every word he said, read from the disk now. On a whole disk only his own folders are looked through."""
+    terms = [t for word in fileindex._query_terms(query) for t in re.findall(r"[^\W_]+", word)]
+    if not terms:
+        return []
+    starts = [t[:-1] if len(t) > 3 and t.endswith("s") else t for t in terms]
+    end, out, seen = time.monotonic() + seconds, [], set()
+    for name, place in fileindex.roots().items():
+        base = Path(place)
+        if root and name != root:
+            continue
+        tops = [p for p in own_folders() if base in p.parents] if base == Path(base.anchor) else [base]
+        for top in tops:
+            for folder, inside, files in os.walk(top):
+                if time.monotonic() > end:
+                    return sorted(out, key=lambda c: (-c["named"], -c["mtime_ns"]))[:limit]
+                inside[:] = [d for d in inside if d.casefold() not in NOT_HIS]
+                for file in files:
+                    said = words_of(Path(file).stem)
+                    ending = Path(file).suffix.casefold().lstrip(".")
+                    if not all(any(w.startswith(s) for w in said) or s == ending for s in starts):
+                        continue
+                    path = Path(folder) / file
+                    try:
+                        about, rel = path.stat(), path.relative_to(base).as_posix()
+                    except (OSError, ValueError):
+                        continue
+                    if (name, rel) in seen:
+                        continue
+                    seen.add((name, rel))
+                    out.append({"root": name, "path": rel, "ref": f"{name}:{rel}", "extension": path.suffix.casefold(), "size": about.st_size, "sha256": None,
+                                "status": "metadata", "mtime_ns": about.st_mtime_ns, "named": round(100 * min(1, len(terms) / max(1, len(said))), 1), "score": 0,
+                                "evidence": "The file's own name matches.", "evidence_units": [], "detail": "Found by looking in his folders just now.",
+                                "sensitivity": fileindex._sensitivity(rel)})
+    return sorted(out, key=lambda c: (-c["named"], -c["mtime_ns"]))[:limit]
 
 
 def whole_disk(ds) -> bool:
@@ -52,7 +112,9 @@ def clear(candidates) -> dict | None:
 
 
 def listed(query, root=None, limit=20) -> list:
-    named = fileindex.named(query, root=root)
+    now = live(query, root=root)
+    here = {(c["root"], c["path"]) for c in now}
+    named = now + [c for c in fileindex.named(query, root=root) if (c["root"], c["path"]) not in here]
     rest = fileindex.search(query, root=root, limit=60).get("candidates") or []
     known = {(c["root"], c["path"]) for c in named}
     return in_order(query, named + [c for c in rest if (c["root"], c["path"]) not in known], limit)
